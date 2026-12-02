@@ -11,6 +11,8 @@ final class UninstallerModel {
     var traces: [String: [AppTrace]] = [:]
     var loading = false
     var loaded = false
+    /// Sizes are all in; until then the list stays in name order so rows don't jump under the pointer.
+    var measured = false
 
     /// Apple apps that come with macOS can't be removed; these can, and the App Store brings them back.
     nonisolated static let removableApple: Set<String> = [
@@ -50,6 +52,7 @@ final class UninstallerModel {
                 lastUsed[app.url.path] = used
                 traces[app.url.path] = tr
             }
+            measured = true
         }
     }
 
@@ -84,6 +87,10 @@ struct UninstallerView: View {
             } else {
                 HStack {
                     TextField("Search apps", text: $search).textFieldStyle(.roundedBorder).frame(maxWidth: 260)
+                    if !u.measured {
+                        ProgressView().controlSize(.small)
+                        Text("Measuring…").font(.rounded(12)).foregroundStyle(Theme.muted)
+                    }
                     Spacer()
                     Picker("Sort by", selection: $sort) {
                         ForEach(Sort.allCases, id: \.self) { Text($0.rawValue) }
@@ -112,6 +119,7 @@ struct UninstallerView: View {
         let list = search.isEmpty ? u.apps : u.apps.filter { $0.name.localizedCaseInsensitiveContains(search) }
         switch sort {
         case .name: return list
+        case _ where !u.measured: return list
         case .size: return list.sorted { (u.total($0) ?? 0) > (u.total($1) ?? 0) }
         case .used: return list.sorted { (u.lastUsed[$0.id] ?? .distantPast) < (u.lastUsed[$1.id] ?? .distantPast) }
         }

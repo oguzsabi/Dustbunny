@@ -28,15 +28,10 @@ fi
 
 UNIVERSAL=1 SIGN_IDENTITY="$IDENTITY" scripts/build-app.sh
 
-# Disk image with a shortcut to Applications, so people can drag the app over
+# Disk image with the drag-to-Applications window
 DMG="build/Dustbunny-${VERSION}.dmg"
-STAGE="build/dmg"
-rm -rf "$STAGE" "$DMG"
-mkdir -p "$STAGE"
-cp -R build/Dustbunny.app "$STAGE/"
-ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "Dustbunny" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
-codesign --force --timestamp --sign "$IDENTITY" "$DMG"
+SIGN_IDENTITY="$IDENTITY" scripts/make-dmg.sh
+
 
 echo "Sending to Apple for notarization (usually a few minutes)…"
 xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait

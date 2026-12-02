@@ -86,6 +86,8 @@ struct AreaView: View {
         switch area {
         case .downloads:
             return ("Tidy your Downloads", "I'll list things in Downloads you haven't opened in 3 months. macOS will ask whether I may look in Downloads; that's expected.", "Look in Downloads")
+        case .privacy:
+            return ("Browser traces", "I'll list the history, cookies and form data your browsers keep. Bookmarks and saved passwords are never touched. Quit a browser before cleaning it. Safari's needs Full Disk Access.", "Look at my browsers")
         case .mail:
             return ("Mail attachments", "I'll find attachments Mail has downloaded. They stay on your mail server, so Mail can fetch them again. Needs Full Disk Access.", "Find attachments")
         default:

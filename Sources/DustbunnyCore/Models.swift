@@ -15,6 +15,8 @@ public enum Area: String, CaseIterable, Codable, Sendable, Identifiable {
     case uninstall
     case duplicates
     case similarImages
+    case loginItems
+    case privacy
 
     public var id: String { rawValue }
 
@@ -33,6 +35,8 @@ public enum Area: String, CaseIterable, Codable, Sendable, Identifiable {
         case .uninstall: return "Uninstaller"
         case .duplicates: return "Duplicates"
         case .similarImages: return "Similar Images"
+        case .loginItems: return "Login & Background"
+        case .privacy: return "Privacy"
         }
     }
 
@@ -51,6 +55,8 @@ public enum Area: String, CaseIterable, Codable, Sendable, Identifiable {
         case .uninstall: return "Apps and everything they left around your Mac."
         case .duplicates: return "Extra copies of the same file."
         case .similarImages: return "Photos that look almost the same."
+        case .loginItems: return "Things that start on their own when you log in."
+        case .privacy: return "Browsing history and cookies your browsers keep."
         }
     }
 
@@ -58,7 +64,7 @@ public enum Area: String, CaseIterable, Codable, Sendable, Identifiable {
     /// because macOS asks permission for those folders.
     public var inSmartScan: Bool {
         switch self {
-        case .largeFiles, .downloads, .mail, .spaceMap, .uninstall, .duplicates, .similarImages: return false
+        case .largeFiles, .downloads, .mail, .spaceMap, .uninstall, .duplicates, .similarImages, .loginItems, .privacy: return false
         default: return true
         }
     }

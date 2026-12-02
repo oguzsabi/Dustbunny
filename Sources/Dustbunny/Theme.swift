@@ -50,6 +50,8 @@ enum Theme {
         case .uninstall: return sky
         case .duplicates: return lavender
         case .similarImages: return pink
+        case .loginItems: return peach
+        case .privacy: return sky
         }
     }
 
@@ -68,6 +70,8 @@ enum Theme {
         case .uninstall: return "xmark.app.fill"
         case .duplicates: return "square.on.square.fill"
         case .similarImages: return "photo.stack.fill"
+        case .loginItems: return "power"
+        case .privacy: return "eye.slash.fill"
         }
     }
 }

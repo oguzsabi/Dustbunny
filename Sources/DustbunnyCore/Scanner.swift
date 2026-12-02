@@ -75,6 +75,7 @@ public struct Scanner: Sendable {
         case .oldDownloads: return oldDownloads(rule)
         case .mailAttachments: return mailAttachments(rule)
         case .orphans: return orphans(rule)
+        case .browserData(let kind): return browserData(rule, kind)
         }
     }
 
@@ -407,6 +408,65 @@ public struct Scanner: Sendable {
                            note: isAgent ? "Starts at login, but its app is gone." : place == "Containers" || place == "Group Containers"
                                ? "macOS may ask before Dustbunny can move this." : nil)
         }
+    }
+
+    // MARK: browsers
+
+    /// Chromium-based browsers: data folder under Application Support, name, bundle ID.
+    static let chromiumBrowsers: [(String, String, String)] = [
+        ("Google/Chrome", "Chrome", "com.google.Chrome"),
+        ("BraveSoftware/Brave-Browser", "Brave", "com.brave.Browser"),
+        ("Microsoft Edge", "Edge", "com.microsoft.edgemac"),
+        ("Arc/User Data", "Arc", "company.thebrowser.Browser"),
+        ("Vivaldi", "Vivaldi", "com.vivaldi.Vivaldi"),
+        ("Chromium", "Chromium", "org.chromium.Chromium"),
+    ]
+    static let browserFiles: [String: [String]] = [
+        "history": ["History", "History-journal", "Visited Links", "Top Sites", "Top Sites-journal"],
+        "cookies": ["Cookies", "Cookies-journal", "Network/Cookies", "Network/Cookies-journal"],
+        "forms": ["Web Data", "Web Data-journal"],
+    ]
+
+    func browserData(_ rule: Rule, _ kind: String) -> [Finding] {
+        let support = env.home.appendingPathComponent("Library/Application Support")
+        var out: [Finding] = []
+        func add(_ url: URL, _ title: String, _ owner: String, note: String? = nil) {
+            guard fm.fileExists(atPath: url.path), !isSymlink(url) else { return }
+            out.append(Finding(ruleID: rule.id, area: rule.area, url: url, title: title,
+                               detail: url.tildePath(home: env.home), bytes: DiskSize.allocated(url),
+                               safety: rule.safety, ownerHints: [owner], note: note))
+        }
+        for (folder, name, bid) in Scanner.chromiumBrowsers {
+            let base = support.appendingPathComponent(folder)
+            let profiles = ((try? fm.contentsOfDirectory(atPath: base.path)) ?? [])
+                .filter { $0 == "Default" || $0.hasPrefix("Profile ") }.sorted()
+            for profile in profiles {
+                for file in Scanner.browserFiles[kind] ?? [] {
+                    let label = profiles.count > 1 ? "\(name) (\(profile))" : name
+                    add(base.appendingPathComponent(profile).appendingPathComponent(file), "\(label) · \(file)", bid,
+                        note: kind == "forms" && !file.hasSuffix("journal")
+                            ? "Also holds saved addresses and cards for autofill." : nil)
+                }
+            }
+        }
+        // Firefox keeps history and bookmarks in one file, so only cookies and form history are offered.
+        let firefox = support.appendingPathComponent("Firefox/Profiles")
+        let ffFiles = ["cookies": ["cookies.sqlite", "cookies.sqlite-wal"], "forms": ["formhistory.sqlite"]][kind] ?? []
+        for profile in ((try? fm.contentsOfDirectory(atPath: firefox.path)) ?? []).sorted() {
+            for file in ffFiles { add(firefox.appendingPathComponent(profile).appendingPathComponent(file), "Firefox · \(file)", "org.mozilla.firefox") }
+        }
+        // Safari: only with Full Disk Access. Without it, peeking into Safari's container makes macOS ask.
+        guard env.fullDiskAccess else { return out }
+        if kind == "history" {
+            for file in ["History.db", "History.db-wal", "History.db-shm"] {
+                add(env.home.appendingPathComponent("Library/Safari").appendingPathComponent(file), "Safari · \(file)", "com.apple.Safari")
+            }
+        }
+        if kind == "cookies" {
+            add(env.home.appendingPathComponent("Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies"),
+                "Safari · Cookies", "com.apple.Safari")
+        }
+        return out
     }
 
     // MARK: helpers

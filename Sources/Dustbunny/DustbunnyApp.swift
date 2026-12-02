@@ -10,7 +10,21 @@ enum Main {
             MainActor.assumeIsolated { renderIcon(to: URL(fileURLWithPath: args[i + 1])) }
             return
         }
+        if let i = args.firstIndex(of: "--render-dmg-background"), i + 1 < args.count {
+            let scale = i + 2 < args.count ? Double(args[i + 2]) ?? 1 : 1
+            MainActor.assumeIsolated { renderDMGBackground(to: URL(fileURLWithPath: args[i + 1]), scale: scale) }
+            return
+        }
         DustbunnyApp.main()
+    }
+
+    /// The picture behind the icons in the disk image window (660×400 points).
+    @MainActor
+    static func renderDMGBackground(to url: URL, scale: Double) {
+        let r = ImageRenderer(content: DMGBackground().environment(\.colorScheme, .light))
+        r.scale = scale
+        guard let cg = r.cgImage else { fputs("render failed\n", stderr); exit(1) }
+        try? NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])?.write(to: url)
     }
 
     @MainActor
@@ -102,7 +116,11 @@ struct RootView: View {
         case .trash: TrashView()
         case .uninstaller: UninstallerView()
         case .duplicates, .similarImages: CopiesView(screen: model.screen).id(model.screen)
-        default: ComingSoonView(screen: model.screen)
+        case .loginItems: LoginItemsView()
+        case .privacy: AreaView(area: .privacy)
+        case .permissions: PermissionsView()
+        case .screenClean: ScreenCleanView()
+        case .maintenance: MaintenanceView()
         }
     }
 }

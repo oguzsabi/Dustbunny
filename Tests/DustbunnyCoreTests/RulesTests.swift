@@ -213,6 +213,21 @@ final class RulesTests: XCTestCase {
         XCTAssertNoThrow(try pathGuard.check(items[0].plist))
     }
 
+    func testBrowserDataLeavesBookmarksAndPasswords() async throws {
+        let chrome = "Library/Application Support/Google/Chrome/Default/"
+        for f in ["History", "Cookies", "Bookmarks", "Login Data", "Web Data"] { try file(chrome + f, bytes: 100) }
+        try file("Library/Application Support/Firefox/Profiles/abc.default/places.sqlite", bytes: 100)
+        try file("Library/Application Support/Firefox/Profiles/abc.default/cookies.sqlite", bytes: 100)
+        let history = await scan("browser-history")
+        let cookies = await scan("browser-cookies")
+        XCTAssertEqual(history.map(\.title), ["Chrome · History"])
+        XCTAssertEqual(Set(cookies.map(\.title)), ["Chrome · Cookies", "Firefox · cookies.sqlite"])
+        XCTAssertEqual(history.first?.ownerHints, ["com.google.Chrome"])
+        let all = history + cookies + (await scan("browser-forms"))
+        XCTAssertFalse(all.contains { ["Bookmarks", "Login Data", "places.sqlite"].contains($0.url.lastPathComponent) })
+        for f in all { XCTAssertNoThrow(try pathGuard.check(f.url)) }
+    }
+
     func testEveryRuleHasUniqueID() {
         XCTAssertEqual(Set(Rules.all.map(\.id)).count, Rules.all.count)
     }

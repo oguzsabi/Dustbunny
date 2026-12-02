@@ -1,6 +1,23 @@
 # Dustbunny
 
-A small, friendly Mac cleaner. Dusty the dust bunny scans for caches, dev leftovers and things you don't use, and moves what you pick to the Trash.
+A small, friendly, open-source Mac cleaner. Dusty the dust bunny finds caches, dev leftovers, old downloads, duplicates and apps you don't use, and moves what you pick to the Trash. A menu bar helper shows storage, memory, CPU, battery and network at a glance.
+
+## Install
+
+Download `Dustbunny-<version>.dmg` from the [Releases](../../releases) page, open it, and drag Dusty into Applications.
+
+## Privacy
+
+- **Nothing leaves your Mac.** There is no network code at all: no analytics, no accounts, no update checks. A test (`PrivacyTests`) fails the build if networking APIs appear in the source.
+- **It doesn't read your stuff.** It looks at file names, sizes and dates. It reads file contents only to compare duplicates and to recognise look-alike photos, on your Mac, with Apple's own Vision framework.
+- **It keeps almost nothing:** your settings and a list of past cleanups (so you can put things back), both stored only on this Mac.
+- **Open source.** Every line is here to check.
+
+## Full Disk Access
+
+Dustbunny works without it. With it, Dustbunny can also see Mail attachments, Safari data, other apps' containers, the Trash and the permissions list, and the Space Map can measure everything without macOS asking folder by folder. Turn it on in System Settings → Privacy & Security → Full Disk Access; the app's "Show me how" walks you through it.
+
+Without it, Dustbunny skips the folders macOS guards (Desktop, Documents, Downloads, other apps' data, the Music and Photos libraries) until you choose to look inside one, so a scan never stalls on a permission dialog.
 
 ## Build and run
 
@@ -28,18 +45,21 @@ One-time setup:
 Each release:
 
 1. Bump `VERSION`.
-2. `scripts/release.sh` builds a universal app, signs it with hardened runtime, puts it in a DMG, notarizes and staples it: `build/Dustbunny-<version>.dmg`.
+2. `scripts/release.sh` builds a universal app, signs it with hardened runtime, makes the drag-to-Applications DMG (`scripts/make-dmg.sh`), notarizes and staples it: `build/Dustbunny-<version>.dmg`. The first run may ask you to let Terminal control Finder, which arranges the DMG window.
 3. Attach the DMG to a GitHub release (the script prints the `gh release create` command).
 
 Not on the Mac App Store: App Store apps must be sandboxed, and a sandboxed app can't clean other apps' caches.
 
 ## Screens
 
-- **Smart Scan**: scans System Junk, Developer Junk, Old Projects and Unused Apps in one go. Only "Safe" items are picked for you.
-- **Large Files**: separate scan of Downloads, Desktop, Documents, Movies, Music and Pictures (macOS asks for permission per folder).
-- **Tips**: space that's better cleared by the app that owns it (simulators, Docker, Homebrew, Photos, Messages, Spotlight, wallpapers).
+- **Smart Scan**: System Junk, Developer Junk, AI Clutter, Old Projects, Unused Apps and Leftovers in one go. Only "Safe" items are picked for you.
+- **Clean up**: System Junk (app caches, logs, caches inside app data), Developer Junk (Xcode, simulators, npm, Gradle, VS Code/Cursor, old nvm Node and Claude Code versions), AI Clutter (Hugging Face, PyTorch, Whisper, Ollama, LM Studio), Old Projects (node_modules and build folders in idle projects), Mail Attachments, Trash.
+- **Applications**: Uninstaller (an app plus the files it keeps, matched by bundle ID), Unused Apps, Leftovers from removed apps, Login & Background items.
+- **Clutter**: Large Files, old Downloads, Duplicates (one copy always stays), Similar Images, and the **Space Map**, a folder-by-folder explorer of any folder or the whole disk.
+- **Care**: Maintenance (flush DNS, rebuild Spotlight and "Open With", remove Time Machine local snapshots and unavailable simulators), Privacy (browser history, cookies, form data; never bookmarks or passwords), Permissions (who may use your camera, microphone, screen, files; read-only), Screen Cleaning mode, Tips.
 - **History**: every cleanup, with "Put back".
-- **Settings** (⌘,): which folders hold your projects; un-hide items you hid.
+- **Menu bar**: storage, memory (pressure, swap, top apps), CPU (load, cores, temperature, uptime, top apps), battery (health, cycles, power) and network. It only measures while you have it open. Turn it off in Settings.
+- **Settings** (⌘,): project folders, menu bar, hidden items.
 
 ## How it stays safe
 
@@ -48,10 +68,17 @@ Not on the Mac App Store: App Store apps must be sandboxed, and a sandboxed app 
 - **Only "Safe" things are picked for you**: caches and build data that rebuild themselves. Anything marked "Check first" (old projects, apps, archives, large files) is never picked for you.
 - **Apps must be closed.** If the app that owns a cache is open, the item is locked ("Quit Xcode first"), and this is checked again right before moving.
 - **Path guard.** Every move goes through `PathGuard`, which refuses anything outside your home folder and the Applications folders, your main folders themselves (Documents, Library, …), Keychains, iCloud Drive, Mail, Messages, Preferences, SSH keys and media libraries. It resolves symlinks so a link can't point it elsewhere.
-- **No sudo, no `rm`, no shell commands.** Tips copy a command for you to run yourself.
+- **Duplicates keep one copy.** You can't pick every copy of a file; the check runs again right before cleaning.
+- **No `rm`, no shell.** The few system tools Maintenance runs (tmutil, mdutil, simctl…) run with fixed arguments, only when you press Run. The ones that need admin rights use macOS's own password dialog; Dustbunny never sees the password. Anything that can't be undone says so and asks first.
 
 ## Layout
 
 - `Sources/DustbunnyCore`: rules, scanner, path guard, cleaner, history. No UI.
-- `Sources/Dustbunny`: the SwiftUI app.
-- `Tests/DustbunnyCoreTests`: run `swift test`. Tests use a fake home folder and a fake Trash.
+- `Sources/Dustbunny`: the SwiftUI app. `Monitor/` is the menu bar helper.
+- `Sources/DustbunnySensors`: reads temperature sensors through IOKit.
+- `Tests`: run `swift test`. Tests use a fake home folder and a fake Trash.
+- `scripts/build-app.sh` builds and signs the app; `scripts/make-dmg.sh` makes the drag-to-Applications disk image; `scripts/release.sh` does both and notarizes.
+
+## Credits
+
+Temperature reading follows the approach of [freedomtan/sensors](https://github.com/freedomtan/sensors) (BSD 3-Clause, see `ThirdParty/freedomtan-sensors-LICENSE.txt`), which [exelban/stats](https://github.com/exelban/stats) also builds on.

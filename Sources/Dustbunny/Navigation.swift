@@ -79,7 +79,7 @@ enum Screen: Hashable {
     /// Screens that show the shared "Clean up" bar at the bottom.
     var showsCleanBar: Bool {
         switch self {
-        case .area, .duplicates, .similarImages, .spaceMap, .uninstaller: return true
+        case .area, .duplicates, .similarImages, .spaceMap, .uninstaller, .loginItems, .privacy: return true
         default: return false
         }
     }
@@ -125,18 +125,5 @@ struct ScreenHeader<Trailing: View>: View {
             Spacer()
             trailing
         }
-    }
-}
-
-struct ComingSoonView: View {
-    let screen: Screen
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            ScreenHeader(screen: screen, subtitle: "Dusty is still building this one.") { EmptyView() }
-            EmptyState(mood: .sleepy, title: "Coming soon", text: "This tool isn't ready yet.") { EmptyView() }
-        }
-        .padding(28)
-        .frame(maxWidth: 820)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }

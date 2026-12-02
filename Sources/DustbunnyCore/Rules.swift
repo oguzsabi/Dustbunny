@@ -23,6 +23,8 @@ public struct Rule: Sendable, Identifiable {
         case mailAttachments
         /// Library items left by apps that are no longer on this Mac.
         case orphans
+        /// Browser files of one kind ("history", "cookies", "forms").
+        case browserData(String)
     }
 
     public struct ToolVersions: Sendable {
@@ -188,6 +190,16 @@ public enum Rules {
         Rule(id: "mail-attachments", title: "Downloaded attachments",
              why: "Attachments Mail keeps on this Mac. With iCloud, Gmail, Exchange or IMAP accounts they stay on the server and Mail fetches them again. With a POP account they may be the only copy, so leave those.",
              symbol: "paperclip", area: .mail, safety: .review, kind: .mailAttachments, owners: ["com.apple.mail"]),
+
+        Rule(id: "browser-history", title: "Browsing history",
+             why: "The sites you visited and what you downloaded, as your browsers remember them. Bookmarks and passwords stay.",
+             symbol: "clock", area: .privacy, safety: .review, kind: .browserData("history"), minBytes: 0),
+        Rule(id: "browser-cookies", title: "Cookies",
+             why: "Small files websites keep to remember you. Removing them signs you out of websites.",
+             symbol: "birthday.cake", area: .privacy, safety: .review, kind: .browserData("cookies"), minBytes: 0),
+        Rule(id: "browser-forms", title: "Form history",
+             why: "Things you typed into forms, which browsers suggest again.",
+             symbol: "character.cursor.ibeam", area: .privacy, safety: .review, kind: .browserData("forms"), minBytes: 0),
 
         Rule(id: "large-files", title: "Large files",
              why: "Files over 500 MB, and installers in Downloads. Check each one: this may be the only copy.",
