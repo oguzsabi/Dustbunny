@@ -32,12 +32,21 @@ fi
 
 UNIVERSAL=1 SIGN_IDENTITY="$IDENTITY" scripts/build-app.sh
 
+# Notarize the app on its own and staple its ticket before it goes into the disk image, so the
+# copy people drag to Applications carries its own ticket and Gatekeeper can check it offline.
+APPZIP="build/Dustbunny-${VERSION}-app.zip"
+ditto -c -k --keepParent build/Dustbunny.app "$APPZIP"
+echo "Sending the app to Apple for notarization (usually a few minutes)…"
+xcrun notarytool submit "$APPZIP" --keychain-profile "$PROFILE" --wait
+xcrun stapler staple build/Dustbunny.app
+rm -f "$APPZIP"
+
 # Disk image with the drag-to-Applications window
 DMG="build/Dustbunny-${VERSION}.dmg"
 SIGN_IDENTITY="$IDENTITY" scripts/make-dmg.sh
 
 
-echo "Sending to Apple for notarization (usually a few minutes)…"
+echo "Sending the disk image to Apple for notarization (usually a few minutes)…"
 xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait
 xcrun stapler staple "$DMG"
 xcrun stapler validate "$DMG"
