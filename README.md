@@ -39,8 +39,9 @@ One-time setup:
 1. Create the certificate: Xcode → Settings → Accounts → your team → Manage Certificates → + → Developer ID Application. (Only the account holder can create one.)
 2. Make an app-specific password at [account.apple.com](https://account.apple.com) → Sign-In and Security → App-Specific Passwords, then save it for notarization:
    ```bash
-   xcrun notarytool store-credentials notary --apple-id <your Apple ID> --team-id DT5FMCGT6G
+   xcrun notarytool store-credentials notary --apple-id <your Apple ID> --team-id <your team ID>
    ```
+   Your team ID is in Xcode → Settings → Accounts, or at [developer.apple.com](https://developer.apple.com/account) → Membership details. To keep it out of the repo, put it in `scripts/release.local` (git-ignored) as `TEAM_ID=XXXXXXXXXX`; `release.sh` then prints this command with your ID filled in.
 
 Each release:
 

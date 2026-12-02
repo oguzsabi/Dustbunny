@@ -12,6 +12,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Optional, git-ignored: scripts/release.local with TEAM_ID=XXXXXXXXXX
+[[ -f scripts/release.local ]] && source scripts/release.local
+
 PROFILE="${NOTARY_PROFILE:-notary}"
 VERSION="$(cat VERSION)"
 
@@ -23,6 +26,7 @@ if [[ -z "$IDENTITY" ]]; then
 fi
 if ! xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; then
   echo "No notarization credentials named '$PROFILE'. See the setup notes at the top of this script." >&2
+  echo "  xcrun notarytool store-credentials $PROFILE --apple-id <your Apple ID> --team-id ${TEAM_ID:-<your team ID>}" >&2
   exit 1
 fi
 
