@@ -85,4 +85,6 @@ Temperature reading follows the approach of [freedomtan/sensors](https://github.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Copyright (C) 2026 Oguz Sabitay
+
+Dustbunny is free software under the [GNU General Public License v3.0](LICENSE). You may use, change and share it, including copies you charge for, as long as what you share stays open source under the same license.

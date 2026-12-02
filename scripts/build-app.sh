@@ -51,7 +51,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSHumanReadableCopyright</key><string>© $(date +%Y) Oguz Sabitay. MIT License.</string>
+  <key>NSHumanReadableCopyright</key><string>© $(date +%Y) Oguz Sabitay. GPL-3.0 License.</string>
   <key>NSAppleEventsUsageDescription</key><string>Dustbunny asks Finder to empty the Trash when you tell it to.</string>
   <key>NSDesktopFolderUsageDescription</key><string>Dustbunny looks for large files on your Desktop. It only looks; nothing moves until you say so.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>Dustbunny looks for large files in Documents. It only looks; nothing moves until you say so.</string>
