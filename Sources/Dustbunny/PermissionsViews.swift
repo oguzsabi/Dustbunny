@@ -91,6 +91,7 @@ struct ServiceCard: View {
                         Image(nsImage: icon(g)).resizable().frame(width: 22, height: 22)
                         Text(name(g)).font(.rounded(13, .medium)).foregroundStyle(Theme.ink).lineLimit(1)
                         if !g.allowed { Pill(text: "refused", color: Theme.muted) }
+                        if isGone(g) { Pill(text: "not installed", color: Theme.peach) }
                         Spacer()
                         if let d = g.lastChanged {
                             Text(d.formatted(date: .abbreviated, time: .omitted)).font(.rounded(11)).foregroundStyle(Theme.muted)
@@ -105,6 +106,10 @@ struct ServiceCard: View {
 
     private func appURL(_ g: PermissionGrant) -> URL? {
         g.clientIsPath ? URL(fileURLWithPath: g.client) : NSWorkspace.shared.urlForApplication(withBundleIdentifier: g.client)
+    }
+    /// The app or tool isn't on this Mac any more; its permission was left behind.
+    private func isGone(_ g: PermissionGrant) -> Bool {
+        g.clientIsPath ? !FileManager.default.fileExists(atPath: g.client) : appURL(g) == nil
     }
     private func name(_ g: PermissionGrant) -> String {
         guard let u = appURL(g) else { return g.client }

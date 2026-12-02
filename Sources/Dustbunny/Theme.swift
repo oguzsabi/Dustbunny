@@ -139,11 +139,21 @@ struct BubbleButtonStyle: ButtonStyle {
 struct SoftButtonStyle: ButtonStyle {
     var tint: Color = Theme.lavender
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold, design: .rounded))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 14).padding(.vertical, 7)
-            .background(tint.opacity(configuration.isPressed ? 0.22 : 0.12), in: Capsule())
+        SoftBody(configuration: configuration, tint: tint)
+    }
+
+    struct SoftBody: View {
+        let configuration: Configuration
+        let tint: Color
+        @Environment(\.isEnabled) private var enabled
+        var body: some View {
+            configuration.label
+                .font(.system(size: 13, weight: .semibold, design: .rounded))
+                .foregroundStyle(tint)
+                .padding(.horizontal, 14).padding(.vertical, 7)
+                .background(tint.opacity(configuration.isPressed ? 0.22 : 0.12), in: Capsule())
+                .opacity(enabled ? 1 : 0.45)
+        }
     }
 }
 
