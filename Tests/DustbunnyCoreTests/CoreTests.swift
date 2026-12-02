@@ -60,6 +60,15 @@ final class CoreTests: XCTestCase {
         }
     }
 
+    func testGuardRefusesTheTrashAndApplicationFoldersThemselves() throws {
+        let t = home.appendingPathComponent(".Trash")
+        try fm.createDirectory(at: t, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try pathGuard.check(t))
+        XCTAssertThrowsError(try pathGuard.check(try file(".Trash/old", bytes: 10)), "already in the Trash")
+        XCTAssertThrowsError(try pathGuard.check(apps))
+        XCTAssertNoThrow(try pathGuard.check(try file("Some.app/Contents/Info.plist", bytes: 10, in: apps).deletingLastPathComponent().deletingLastPathComponent()))
+    }
+
     func testGuardRefusesProtectedTrees() throws {
         for rel in [".ssh/id_ed25519", "Library/Keychains/login.keychain-db", "Library/Mobile Documents/x/y", "Library/Messages/chat.db"] {
             let u = try file(rel, bytes: 10)
@@ -267,10 +276,33 @@ final class CoreTests: XCTestCase {
             .map { Finding(ruleID: "x", area: .junk, url: $0, title: $0.lastPathComponent, detail: "", bytes: 100, safety: .safe) }
         XCTAssertEqual(Cleaner.withoutNested(picks).map(\.title), ["App-abc", "com.example.Other", "App"])
 
-        let session = await Cleaner(pathGuard: pathGuard, trasher: FakeTrasher(trashDir: trash)).clean(Cleaner.withoutNested(Array(picks.prefix(3))))
+        let session = await Cleaner(pathGuard: pathGuard, trasher: FakeTrasher(trashDir: trash)).clean(Array(picks.prefix(3)))
         XCTAssertEqual(session.records.count, 2)
+        XCTAssertEqual(session.failures, [], "the child went with its folder")
         XCTAssertEqual(Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard).restored, 2)
         XCTAssertTrue(fm.fileExists(atPath: child.path))
+    }
+
+    func testPickInsideAFolderThatStaysIsReported() async throws {
+        let child = try file("Library/Caches/com.example.Busy/deep/x", bytes: 100)
+        let folder = home.appendingPathComponent("Library/Caches/com.example.Busy")
+        let picks = [folder, child.deletingLastPathComponent()]
+            .map { Finding(ruleID: "x", area: .junk, url: $0, title: $0.lastPathComponent, detail: "", bytes: 100, safety: .safe,
+                           ownerHints: ["com.example.Busy"]) }
+        let session = await Cleaner(pathGuard: pathGuard, trasher: FakeTrasher(trashDir: trash)).clean(picks) { f in
+            f.title == "com.example.Busy" ? "Busy" : nil
+        }
+        XCTAssertEqual(session.records.count, 0)
+        XCTAssertEqual(session.failures.map(\.title), ["com.example.Busy", "deep"])
+        XCTAssertTrue(fm.fileExists(atPath: child.path))
+    }
+
+    func testTotalBytesCountsAPickInsideAPickedFolderOnce() {
+        let f = { (path: String, bytes: Int64) in
+            Finding(ruleID: "x", area: .junk, url: URL(fileURLWithPath: path), title: "", detail: "", bytes: bytes, safety: .safe)
+        }
+        let picks = [f("/u/Caches/A", 100), f("/u/Caches/A/b", 40), f("/u/Caches/AB", 7), f("/u/Other", 3)]
+        XCTAssertEqual(Cleaner.totalBytes(picks), 110)
     }
 
     func testRestoreIntoAMediaLibrary() async throws {

@@ -215,7 +215,7 @@ struct CleanBar: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         let picked = model.selectedFindings
-        let bytes = picked.reduce(0) { $0 + $1.bytes }
+        let bytes = Cleaner.totalBytes(picked)
         HStack(spacing: 14) {
             DustBunny(mood: picked.isEmpty ? .calm : .happy, size: 34, animated: false)
             VStack(alignment: .leading, spacing: 1) {

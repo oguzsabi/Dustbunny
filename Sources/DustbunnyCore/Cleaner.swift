@@ -50,15 +50,20 @@ public struct Cleaner: Sendable {
     }
 
     /// Moves each finding to the Trash. Nothing is deleted.
+    /// A finding inside another picked folder goes with that folder (see `withoutNested`); if the folder
+    /// stays, it's listed as staying too. `progress` counts the items actually moved.
     /// `blockedBy` is asked again right before each move, so an app opened since the scan still stops it.
     public func clean(_ findings: [Finding], blockedBy: @Sendable (Finding) -> String? = { _ in nil },
                       progress: @Sendable (Int) -> Void = { _ in }) async -> CleanupSession {
+        let outer = Cleaner.withoutNested(findings)
         var records: [TrashRecord] = []
         var failures: [Failure] = []
-        for (i, f) in findings.enumerated() {
+        var stayed: Set<String> = []
+        for (i, f) in outer.enumerated() {
             progress(i)
             if let app = blockedBy(f) {
                 failures.append(Failure(title: f.title, path: f.url.path, reason: "\(app) is open. Quit it and try again."))
+                stayed.insert(PathGuard.resolveParent(f.url).path)
                 continue
             }
             do {
@@ -68,9 +73,20 @@ public struct Cleaner: Sendable {
                                            fileID: landed.flatMap { Cleaner.fileID($0.path) }))
             } catch {
                 failures.append(Failure(title: f.title, path: f.url.path, reason: Cleaner.explain(error)))
+                // Already gone: so is everything inside it.
+                if error as? GuardError != .missing { stayed.insert(PathGuard.resolveParent(f.url).path) }
             }
         }
-        progress(findings.count)
+        if outer.count < findings.count, !stayed.isEmpty {
+            let moved = Set(outer.map(\.id))
+            for f in findings where !moved.contains(f.id) {
+                let parent = PathGuard.resolveParent(f.url).deletingLastPathComponent().path
+                if Cleaner.isGone(parent, in: stayed) {
+                    failures.append(Failure(title: f.title, path: f.url.path, reason: "The folder it's in stayed, so it stayed too."))
+                }
+            }
+        }
+        progress(outer.count)
         return CleanupSession(id: UUID(), date: Date(), records: records, failures: failures, restored: false)
     }
 
@@ -80,6 +96,13 @@ public struct Cleaner: Sendable {
         let paths = findings.map { PathGuard.resolveParent($0.url).path }
         let all = Set(paths)
         return zip(findings, paths).filter { _, p in !isGone((p as NSString).deletingLastPathComponent, in: all) }.map(\.0)
+    }
+
+    /// What picking `findings` frees: an item inside another picked folder counts once, with the folder.
+    /// Compares the paths as picked (no disk access), so it's cheap enough for every redraw.
+    public static func totalBytes(_ findings: [Finding]) -> Int64 {
+        let ids = Set(findings.map(\.id))
+        return findings.filter { !isGone(($0.id as NSString).deletingLastPathComponent, in: ids) }.reduce(0) { $0 + $1.bytes }
     }
 
     /// True if `path` is one of `gone` or sits inside one of them.

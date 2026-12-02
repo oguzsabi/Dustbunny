@@ -164,7 +164,6 @@ final class AppModel {
         var seen = Set<String>()
         return allFindings.filter { selected.contains($0.id) && !ignored.contains($0.id) && seen.insert($0.id).inserted }
     }
-    var selectedBytes: Int64 { selectedFindings.reduce(0) { $0 + $1.bytes } }
 
     func toggle(_ f: Finding) {
         if selected.contains(f.id) { selected.remove(f.id) }
@@ -320,7 +319,7 @@ final class AppModel {
         let cleaner = Cleaner(pathGuard: pathGuard, trasher: SmartTrasher())
         let count = Double(picked.count)
         // Asked again for each item, so an app opened during the clean still stops its files.
-        let session = await cleaner.clean(picked, blockedBy: { RunningAppMatcher.blockingApp(for: $0.ownerHints, running: AppModel.runningApps()) }) { i in
+        let session = await cleaner.clean(all, blockedBy: { RunningAppMatcher.blockingApp(for: $0.ownerHints, running: AppModel.runningApps()) }) { i in
             Task { @MainActor in self.cleanProgress = Double(i) / count }
         }
         let gone = Set(session.records.map(\.originalPath))

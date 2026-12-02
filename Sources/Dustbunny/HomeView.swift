@@ -109,7 +109,7 @@ struct HomeView: View {
 
     private var results: some View {
         let picked = model.selectedFindings
-        let bytes = picked.reduce(0) { $0 + $1.bytes }
+        let bytes = Cleaner.totalBytes(picked)
         return VStack(spacing: 20) {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 3), spacing: 14) {
                 ForEach(Area.smartScan) { area in

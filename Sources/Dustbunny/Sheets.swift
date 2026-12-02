@@ -26,7 +26,7 @@ struct ConfirmSheet: View {
             DustBunny(mood: .calm, size: 80)
             Text("Move \(picked.count) item\(picked.count == 1 ? "" : "s") to the Trash?")
                 .font(.rounded(22, .bold)).foregroundStyle(Theme.ink)
-            Text("\(Bytes.format(model.selectedBytes)) in total")
+            Text("\(Bytes.format(Cleaner.totalBytes(picked))) in total")
                 .font(.rounded(14)).foregroundStyle(Theme.muted)
 
             ScrollView {
