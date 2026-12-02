@@ -44,6 +44,8 @@ struct DustbunnyApp: App {
         Settings {
             SettingsView().environment(model)
         }
+
+        MonitorScenes()
     }
 }
 
@@ -58,15 +60,23 @@ struct RootView: View {
         } detail: {
             ZStack {
                 Backdrop()
-                detail
+                VStack(spacing: 0) {
+                    if !model.hasFullDiskAccess && model.screen.benefitsFromFullDiskAccess && !model.fdaBannerDismissed {
+                        FullDiskAccessBanner()
+                    }
+                    detail.frame(maxHeight: .infinity)
+                }
             }
             .safeAreaInset(edge: .bottom) {
-                if case .area = model.screen, !model.allFindings.isEmpty { CleanBar() }
+                if model.screen.showsCleanBar, !model.selectedFindings.isEmpty || model.screen.isArea { CleanBar() }
             }
         }
         .sheet(isPresented: $model.showConfirm, onDismiss: { model.showResult = false }) {
             CleanFlowSheet().environment(model)
         }
+        .sheet(isPresented: $model.showFullDiskAccessHelp) { FullDiskAccessSheet().environment(model) }
+        .sheet(isPresented: $model.showPrivacy) { PrivacySheet().environment(model) }
+        .sheet(isPresented: $model.showWelcome) { WelcomeSheet().environment(model) }
         .overlay(alignment: .top) {
             if let n = model.notice {
                 Toast(text: n) { model.notice = nil }
@@ -75,6 +85,9 @@ struct RootView: View {
             }
         }
         .animation(.spring, value: model.notice)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshAccess()
+        }
     }
 
     @ViewBuilder
@@ -84,6 +97,7 @@ struct RootView: View {
         case .area(let a): AreaView(area: a)
         case .tips: TipsView()
         case .history: HistoryView()
+        default: ComingSoonView(screen: model.screen)
         }
     }
 }
@@ -92,7 +106,6 @@ struct Sidebar: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        @Bindable var model = model
         List(selection: Binding(get: { model.screen }, set: { if let s = $0 { model.screen = s } })) {
             HStack(spacing: 10) {
                 DustBunny(mood: .calm, size: 30, animated: false)
@@ -101,26 +114,42 @@ struct Sidebar: View {
             .padding(.vertical, 6)
             .selectionDisabled()
 
-            row(.home, "Smart Scan", "sparkle.magnifyingglass", Theme.pink, size: nil)
-
-            Section("Clean up") {
-                ForEach(Area.allCases) { area in
-                    row(.area(area), area.title, Theme.symbol(area), Theme.color(area),
-                        size: model.foundBytes(in: area) > 0 ? model.foundBytes(in: area) : nil)
+            row(.home)
+            ForEach(SidebarSection.all) { section in
+                Section(section.title) {
+                    ForEach(section.screens, id: \.self) { row($0) }
                 }
-            }
-            Section("More") {
-                row(.tips, "Tips", "lightbulb.fill", Theme.butter, size: nil)
-                row(.history, "History", "clock.arrow.circlepath", Theme.mint, size: nil)
             }
         }
         .listStyle(.sidebar)
+        .safeAreaInset(edge: .bottom) {
+            VStack(alignment: .leading, spacing: 6) {
+                if !model.hasFullDiskAccess {
+                    Button { model.showFullDiskAccessHelp = true } label: {
+                        Label("Full Disk Access is off", systemImage: "lock.fill")
+                            .font(.rounded(12, .semibold)).foregroundStyle(Theme.peach)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button { model.showPrivacy = true } label: {
+                    Label("Private by design", systemImage: "hand.raised.fill")
+                        .font(.rounded(12, .semibold)).foregroundStyle(Theme.mint)
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 18).padding(.vertical, 12)
+        }
     }
 
-    private func row(_ screen: Screen, _ title: String, _ symbol: String, _ color: Color, size: Int64?) -> some View {
-        HStack(spacing: 10) {
-            IconBlob(symbol: symbol, color: color, size: 24)
-            Text(title).font(.rounded(13, .semibold)).lineLimit(1).layoutPriority(1)
+    private func row(_ screen: Screen) -> some View {
+        let size: Int64? = {
+            if case .area(let a) = screen, model.foundBytes(in: a) > 0 { return model.foundBytes(in: a) }
+            return nil
+        }()
+        return HStack(spacing: 10) {
+            IconBlob(symbol: screen.symbol, color: screen.color, size: 24)
+            Text(screen.title).font(.rounded(13, .semibold)).lineLimit(1).layoutPriority(1)
             Spacer(minLength: 4)
             if let size {
                 Text(Bytes.format(size)).font(.rounded(10, .semibold)).foregroundStyle(.secondary).monospacedDigit()

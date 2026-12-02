@@ -6,7 +6,9 @@ let package = Package(
     platforms: [.macOS(.v14)],
     targets: [
         .target(name: "DustbunnyCore"),
-        .executableTarget(name: "Dustbunny", dependencies: ["DustbunnyCore"]),
+        .target(name: "DustbunnySensors", linkerSettings: [.linkedFramework("IOKit")]),
+        .executableTarget(name: "Dustbunny", dependencies: ["DustbunnyCore", "DustbunnySensors"]),
+        .executableTarget(name: "sensor-probe", dependencies: ["DustbunnySensors"], path: "Tools/sensor-probe"),
         .testTarget(name: "DustbunnyCoreTests", dependencies: ["DustbunnyCore"]),
     ]
 )

@@ -49,7 +49,7 @@ struct HomeView: View {
         case .idle: return "Hi! I'm Dusty."
         case .scanning: return "Snooping around…"
         case .scanned:
-            let total = Area.allCases.filter { $0 != .largeFiles }.reduce(0) { $0 + model.foundBytes(in: $1) }
+            let total = Area.allCases.filter(\.inSmartScan).reduce(0) { $0 + model.foundBytes(in: $1) }
             return total > 0 ? "I found \(Bytes.format(total)) of fluff" : "Your Mac is already tidy!"
         }
     }
@@ -109,12 +109,12 @@ struct HomeView: View {
 
     private var results: some View {
         VStack(spacing: 20) {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
-                ForEach([Area.junk, .developer, .projects, .apps]) { area in
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 3), spacing: 14) {
+                ForEach([Area.junk, .developer, .aiClutter, .projects, .apps, .leftovers]) { area in
                     AreaCard(area: area)
                 }
             }
-            .frame(maxWidth: 640)
+            .frame(maxWidth: 780)
 
             HStack(spacing: 12) {
                 Button {

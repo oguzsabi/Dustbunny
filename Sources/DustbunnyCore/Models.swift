@@ -4,9 +4,13 @@ import Foundation
 public enum Area: String, CaseIterable, Codable, Sendable, Identifiable {
     case junk
     case developer
+    case aiClutter
     case projects
+    case mail
     case apps
+    case leftovers
     case largeFiles
+    case downloads
 
     public var id: String { rawValue }
 
@@ -14,9 +18,13 @@ public enum Area: String, CaseIterable, Codable, Sendable, Identifiable {
         switch self {
         case .junk: return "System Junk"
         case .developer: return "Developer Junk"
+        case .aiClutter: return "AI Clutter"
         case .projects: return "Old Projects"
+        case .mail: return "Mail Attachments"
         case .apps: return "Unused Apps"
+        case .leftovers: return "Leftovers"
         case .largeFiles: return "Large Files"
+        case .downloads: return "Downloads"
         }
     }
 
@@ -24,9 +32,22 @@ public enum Area: String, CaseIterable, Codable, Sendable, Identifiable {
         switch self {
         case .junk: return "Caches and logs that apps make again on their own."
         case .developer: return "Build output and download caches from your dev tools."
+        case .aiClutter: return "Models and caches from AI tools. They download again when a tool needs them."
         case .projects: return "Dependencies and build folders in projects you haven't touched in a while."
+        case .mail: return "Attachments Mail downloaded. They stay on the mail server, and Mail fetches them again when you open them."
         case .apps: return "Apps you haven't opened in months."
+        case .leftovers: return "Settings and data left behind by apps that are no longer on this Mac."
         case .largeFiles: return "Big files in your personal folders. Only you know if you still need them."
+        case .downloads: return "Things you downloaded a while ago and haven't opened since."
+        }
+    }
+
+    /// Part of the one-click Smart Scan. The others have their own scan button,
+    /// because macOS asks permission for those folders.
+    public var inSmartScan: Bool {
+        switch self {
+        case .largeFiles, .downloads, .mail: return false
+        default: return true
         }
     }
 }

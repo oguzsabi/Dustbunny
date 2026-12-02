@@ -11,9 +11,9 @@ struct AreaView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 header
-                if area == .largeFiles && !model.largeFilesScanned {
-                    largeFilesIntro
-                } else if area != .largeFiles && model.phase != .scanned {
+                if !area.inSmartScan && !model.scannedAreas.contains(area) {
+                    onDemandIntro
+                } else if area.inSmartScan && model.phase != .scanned {
                     notScanned
                 } else if items.isEmpty {
                     allTidy
@@ -68,16 +68,28 @@ struct AreaView: View {
         EmptyState(mood: .happy, title: "All tidy here!", text: "Nothing worth cleaning in this corner.") { EmptyView() }
     }
 
-    private var largeFilesIntro: some View {
-        EmptyState(mood: model.largeFilesScanning ? .busy : .calm,
-                   title: model.largeFilesScanning ? "Looking through your folders…" : "Find big files",
-                   text: "I'll look in Downloads, Desktop, Documents, Movies, Music and Pictures for files over 500 MB and old installers. macOS will ask whether I may look in each folder; that's expected.") {
-            if !model.largeFilesScanning {
-                Button("Look for big files") { Task { await model.scanLargeFiles() } }
+    private var onDemandIntro: some View {
+        let scanning = model.scanningAreas.contains(area)
+        return EmptyState(mood: scanning ? .busy : .calm,
+                          title: scanning ? "Looking…" : intro.title,
+                          text: intro.text) {
+            if !scanning {
+                Button(intro.button) { Task { await model.scanArea(area) } }
                     .buttonStyle(BubbleButtonStyle())
             } else {
                 ProgressView().controlSize(.small)
             }
+        }
+    }
+
+    private var intro: (title: String, text: String, button: String) {
+        switch area {
+        case .downloads:
+            return ("Tidy your Downloads", "I'll list things in Downloads you haven't opened in 3 months. macOS will ask whether I may look in Downloads; that's expected.", "Look in Downloads")
+        case .mail:
+            return ("Mail attachments", "I'll find attachments Mail has downloaded. They stay on your mail server, so Mail can fetch them again. Needs Full Disk Access.", "Find attachments")
+        default:
+            return ("Find big files", "I'll look in Downloads, Desktop, Documents, Movies, Music and Pictures for files over 500 MB and old installers. macOS will ask whether I may look in each folder; that's expected.", "Look for big files")
         }
     }
 }

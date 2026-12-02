@@ -42,6 +42,10 @@ enum Theme {
         case .projects: return peach
         case .apps: return sky
         case .largeFiles: return pink
+        case .aiClutter: return lavender
+        case .mail: return sky
+        case .leftovers: return peach
+        case .downloads: return mint
         }
     }
 
@@ -52,6 +56,10 @@ enum Theme {
         case .projects: return "shippingbox.fill"
         case .apps: return "square.grid.2x2.fill"
         case .largeFiles: return "doc.on.doc.fill"
+        case .aiClutter: return "brain.head.profile"
+        case .mail: return "paperclip"
+        case .leftovers: return "puzzlepiece.fill"
+        case .downloads: return "arrow.down.circle.fill"
         }
     }
 }

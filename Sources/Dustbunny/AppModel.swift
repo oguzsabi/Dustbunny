@@ -2,13 +2,6 @@ import SwiftUI
 import AppKit
 import DustbunnyCore
 
-enum Screen: Hashable {
-    case home
-    case area(Area)
-    case tips
-    case history
-}
-
 /// Tries a normal move to the Trash; if macOS refuses (an app owned by the system),
 /// asks Finder, which can ask for your password.
 struct SmartTrasher: Trasher {
@@ -38,9 +31,10 @@ final class AppModel {
     var scanFraction = 0.0
 
     var findings: [Finding] = []
-    var largeFiles: [Finding] = []
-    var largeFilesScanning = false
-    var largeFilesScanned = false
+    /// Findings from tools with their own scan button (Large Files, Downloads, Mail, Duplicates, Uninstaller…).
+    var extra: [Finding] = []
+    var scanningAreas: Set<Area> = []
+    var scannedAreas: Set<Area> = []
 
     var selected: Set<String> = []
     var ignored: Set<String> {
@@ -53,6 +47,12 @@ final class AppModel {
     var history: [CleanupSession]
     var running: [RunningApp] = []
     var disk: (free: Int64, total: Int64)?
+
+    var hasFullDiskAccess = FullDiskAccess.isGranted()
+    var fdaBannerDismissed = false
+    var showFullDiskAccessHelp = false
+    var showPrivacy = false
+    var showWelcome = !UserDefaults.standard.bool(forKey: "welcomed")
 
     var showConfirm = false
     var cleaning = false
@@ -98,15 +98,30 @@ final class AppModel {
         }
     }
 
+    func refreshAccess() {
+        hasFullDiskAccess = FullDiskAccess.isGranted(home: home)
+    }
+
     func refreshDisk() {
         disk = DiskSize.volume(for: home)
     }
 
-    var allFindings: [Finding] { findings + largeFiles }
+    var allFindings: [Finding] { findings + extra }
 
     func items(in area: Area) -> [Finding] {
-        let source = area == .largeFiles ? largeFiles : findings
+        let source = area.inSmartScan ? findings : extra
         return source.filter { $0.area == area && !ignored.contains($0.id) }
+    }
+
+    /// Replaces the findings of one on-demand area.
+    func setExtra(_ area: Area, _ list: [Finding], preselectSafe: Bool = false) {
+        extra.removeAll { $0.area == area }
+        extra += list
+        selected = selected.filter { id in allFindings.contains { $0.id == id } }
+        if preselectSafe {
+            for f in list where f.safety == .safe && blockedBy(f) == nil && !ignored.contains(f.id) { selected.insert(f.id) }
+        }
+        scannedAreas.insert(area)
     }
 
     func blockedBy(_ f: Finding) -> String? {
@@ -150,7 +165,7 @@ final class AppModel {
         phase = .scanning
         scanFraction = 0
         refreshRunning()
-        let rules = Rules.all.filter { $0.area != .largeFiles }
+        let rules = Rules.all.filter { $0.area.inSmartScan }
         let total = Double(rules.count)
         scanStep = "Peeking into caches…"
         let scanner = Scanner(env: environment())
@@ -165,18 +180,21 @@ final class AppModel {
         scanFraction = 1
         findings = results
         selected = Set(results.filter { $0.safety == .safe && blockedBy($0) == nil && !ignored.contains($0.id) }.map(\.id))
-            .union(selected.filter { id in largeFiles.contains { $0.id == id } })
+            .union(selected.filter { id in extra.contains { $0.id == id } })
         refreshDisk()
         withAnimation(.spring) { phase = .scanned }
     }
 
-    func scanLargeFiles() async {
-        largeFilesScanning = true
+    /// Runs the rules of an area that has its own scan button.
+    func scanArea(_ area: Area) async {
+        guard !scanningAreas.contains(area) else { return }
+        scanningAreas.insert(area)
+        refreshRunning()
         let scanner = Scanner(env: environment())
-        let found = await Task.detached { await scanner.scan([Rules.rule("large-files")!]) }.value
-        largeFiles = found
-        largeFilesScanning = false
-        largeFilesScanned = true
+        let rules = Rules.all.filter { $0.area == area }
+        let found = await Task.detached { await scanner.scan(rules) }.value
+        setExtra(area, found, preselectSafe: true)
+        scanningAreas.remove(area)
     }
 
     // MARK: cleaning (moves to Trash only)
@@ -195,7 +213,7 @@ final class AppModel {
         }
         let gone = Set(session.records.map(\.originalPath))
         findings.removeAll { gone.contains(PathGuardResolved.path($0.url)) }
-        largeFiles.removeAll { gone.contains(PathGuardResolved.path($0.url)) }
+        extra.removeAll { gone.contains(PathGuardResolved.path($0.url)) }
         selected = selected.filter { id in allFindings.contains { $0.id == id } }
         if !session.records.isEmpty {
             history.insert(session, at: 0)
