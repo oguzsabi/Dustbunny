@@ -261,6 +261,7 @@ public struct Scanner: Sendable {
         "Cache", "Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache",
         "GraphiteDawnCache", "GrShaderCache", "ShaderCache", "crx_cache", "component_crx_cache", "stremio-cache",
     ]
+    static let chromiumMarkers: Set<String> = ["Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache", "Local Storage", "Session Storage"]
     /// App data folders handled by their own rules, or never looked into.
     static let appDataSkip: Set<String> = ["Code", "Cursor", "Dustbunny", "MobileSync", "AddressBook", "CallHistoryDB",
                                            "Knowledge", "FileProvider", "CloudDocs"]
@@ -285,9 +286,12 @@ public struct Scanner: Sendable {
                     guard depth > 1 else { continue }  // a top-level "Cache" belongs to no app we can name
                     let size = DiskSize.allocated(item)
                     guard size >= rule.minBytes else { continue }
+                    // Chromium's cache folders are certain. A plain "Cache" is only certain next to them.
+                    let siblings = Set((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
+                    let sure = name != "Cache" || !siblings.isDisjoint(with: Scanner.chromiumMarkers)
                     out.append(Finding(ruleID: rule.id, area: rule.area, url: item,
                                        title: "\(owners.joined(separator: " › ")) · \(name)",
-                                       detail: item.tildePath(home: env.home), bytes: size, safety: rule.safety,
+                                       detail: item.tildePath(home: env.home), bytes: size, safety: sure ? .safe : .review,
                                        ownerHints: Array(owners.prefix(2))))
                     continue
                 }
@@ -400,6 +404,8 @@ public struct Scanner: Sendable {
             let size = DiskSize.allocated(url)
             // Launch agents are tiny but matter: they try to start the missing app at every login.
             let isAgent = url.deletingLastPathComponent().lastPathComponent == "LaunchAgents"
+            // A launch agent counts only when the program it starts is really gone; your own scripts stay.
+            if isAgent && LaunchItems.read(url, scope: .user)?.isBroken != true { return nil }
             guard isAgent || size >= max(rule.minBytes, 10_000) else { return nil }
             let place = url.deletingLastPathComponent().lastPathComponent
             return Finding(ruleID: rule.id, area: rule.area, url: url, title: url.lastPathComponent,

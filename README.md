@@ -65,11 +65,11 @@ Not on the Mac App Store: App Store apps must be sandboxed, and a sandboxed app 
 
 - **Scanning only reads.** Nothing changes until you press Clean up and confirm.
 - **Nothing is deleted.** Everything goes to the Trash. History can put it back until you empty the Trash.
-- **Only "Safe" things are picked for you**: caches and build data that rebuild themselves. Anything marked "Check first" (old projects, apps, archives, large files) is never picked for you.
+- **Only "Safe" things are picked for you**: caches and build data that rebuild themselves. Anything marked "Check first" (old projects, apps, archives, large files, duplicates) is never picked for you. The Uninstaller picks an app's files only when you pick the app.
 - **Apps must be closed.** If the app that owns a cache is open, the item is locked ("Quit Xcode first"), and this is checked again right before moving.
 - **Path guard.** Every move goes through `PathGuard`, which refuses anything outside your home folder and the Applications folders, your main folders themselves (Documents, Library, …), Keychains, iCloud Drive, Mail, Messages, Preferences, SSH keys and media libraries. It resolves symlinks so a link can't point it elsewhere.
 - **Duplicates keep one copy.** You can't pick every copy of a file; the check runs again right before cleaning.
-- **No `rm`, no shell.** The few system tools Maintenance runs (tmutil, mdutil, simctl…) run with fixed arguments, only when you press Run. The ones that need admin rights use macOS's own password dialog; Dustbunny never sees the password. Anything that can't be undone says so and asks first.
+- **Cleaning never uses `rm` or a shell.** Moving to the Trash is done by macOS's file APIs. The only commands are Maintenance's fixed system tools (tmutil, mdutil, simctl, dscacheutil…), run only when you press Run, with no text from you in them. The ones that need admin rights go through `osascript`'s `do shell script … with administrator privileges`, so macOS shows its own password dialog and Dustbunny never sees the password. Anything that can't be undone says so and asks first.
 
 ## Layout
 

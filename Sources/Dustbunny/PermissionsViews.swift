@@ -122,7 +122,7 @@ struct ScreenCleanView: View {
         VStack(alignment: .leading, spacing: 18) {
             ScreenHeader(screen: .screenClean, subtitle: "Turn the screens dark and ignore the keyboard and trackpad while you wipe them.") { EmptyView() }
             EmptyState(mood: .happy, title: "Ready to wipe",
-                       text: "Every screen goes black and your keys and clicks are ignored. To finish, hold Esc for 2 seconds.") {
+                       text: "Every screen goes black and your keys and clicks are ignored. To finish, hold Esc for 2 seconds. It also ends by itself after 2 minutes.") {
                 Button("Start cleaning mode") { ScreenCleaner.shared.start() }.buttonStyle(BubbleButtonStyle())
             }
         }
@@ -140,6 +140,7 @@ final class ScreenCleaner {
     private var monitor: Any?
     private var escDown: Date?
     private var escTimer: Timer?
+    private var safetyTimer: Timer?
 
     func start() {
         guard windows.isEmpty else { return }
@@ -156,9 +157,14 @@ final class ScreenCleaner {
         }
         NSApp.activate()
         NSCursor.hide()
+        // A way out even if Esc never arrives (another app took the keyboard).
+        safetyTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stop() }
+        }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .scrollWheel, .otherMouseDown]) { [weak self] e in
             guard let self else { return nil }
-            if e.keyCode == 53 {  // Esc
+            // keyCode exists only on key events.
+            if (e.type == .keyDown || e.type == .keyUp) && e.keyCode == 53 {  // Esc
                 if e.type == .keyDown && self.escDown == nil {
                     self.escDown = Date()
                     self.escTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: false) { _ in
@@ -175,6 +181,7 @@ final class ScreenCleaner {
 
     func stop() {
         escTimer?.invalidate()
+        safetyTimer?.invalidate()
         escDown = nil
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil

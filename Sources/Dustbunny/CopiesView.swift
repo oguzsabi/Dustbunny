@@ -64,11 +64,7 @@ final class CopiesModel {
                                         bytes: size, safety: .review))
                 }
             }
-            model.setExtra(area, list)
-            // Exact copies: pick every copy but the one to keep. Look-alikes: pick nothing; only you can judge.
-            if kind == .duplicates {
-                for g in found { for f in g.files where f != g.keeper { model.selected.insert(f.path) } }
-            }
+            model.setExtra(area, list)  // nothing is picked for you: "Keep one" picks the extra copies
         }
     }
 
@@ -104,7 +100,17 @@ struct CopiesView: View {
                              ? "Files with exactly the same contents. One copy always stays."
                              : "Photos that look almost the same. Pick the ones you don't need; one always stays.") {
                     if copies.scanned && !copies.scanning {
-                        Button("Look again") { copies.scan(model: model) }.buttonStyle(SoftButtonStyle())
+                        HStack {
+                            if !copies.groups.isEmpty {
+                                Button("Keep one of each") {
+                                    for g in copies.groups {
+                                        for f in g.files { if f == g.keeper { model.selected.remove(f.path) } else { model.selected.insert(f.path) } }
+                                    }
+                                }
+                                .buttonStyle(SoftButtonStyle())
+                            }
+                            Button("Look again") { copies.scan(model: model) }.buttonStyle(SoftButtonStyle())
+                        }
                     }
                 }
                 if copies.scanning {
@@ -189,6 +195,11 @@ struct GroupCard: View {
                     Text(Bytes.format(group.bytes.max() ?? 0) + (copies.kind == .duplicates ? " each" : ""))
                         .font(.rounded(12)).foregroundStyle(Theme.muted)
                     Spacer()
+                    Button("Keep one") {
+                        for f in group.files { if f == group.keeper { model.selected.remove(f.path) } else { model.selected.insert(f.path) } }
+                    }
+                    .buttonStyle(SoftButtonStyle())
+                    .help("Picks every copy except the one marked \(copies.kind == .duplicates ? "oldest" : "biggest")")
                 }
                 .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 6)
                 ForEach(Array(zip(group.files, group.bytes)), id: \.0) { url, size in

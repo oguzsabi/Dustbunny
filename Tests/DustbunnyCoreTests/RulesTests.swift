@@ -45,8 +45,12 @@ final class RulesTests: XCTestCase {
         let found = await scan("app-data-caches")
         XCTAssertEqual(Set(found.map(\.title)), ["discord · Cache", "Google › Chrome › Default · Code Cache",
                                                   "Google › GoogleUpdater · crx_cache"])
-        XCTAssertTrue(found.allSatisfy { $0.safety == .safe })
         XCTAssertEqual(found.first { $0.title.hasPrefix("discord") }?.ownerHints, ["discord"])
+        // "discord/Cache" sits next to "Local Storage", so it's Chromium's; the others are Chromium-only names.
+        XCTAssertTrue(found.allSatisfy { $0.safety == .safe })
+        try file("Library/Application Support/SomeTool/Cache/a")
+        let again = await scan("app-data-caches")
+        XCTAssertEqual(again.first { $0.title == "SomeTool · Cache" }?.safety, .review)
     }
 
     func testOldVersionsKeepsNewestAndLinked() async throws {
@@ -185,7 +189,14 @@ final class RulesTests: XCTestCase {
         try file("Library/Application Support/com.example.gone/a")          // orphan
         try file("Library/Application Support/com.example.known/a")         // macOS knows it elsewhere
         try file("Library/Application Support/com.apple.thing/a")
-        try file("Library/LaunchAgents/com.example.gone.agent.plist", bytes: 10)
+        let agents = home.appendingPathComponent("Library/LaunchAgents")
+        try fm.createDirectory(at: agents, withIntermediateDirectories: true)
+        let broken: [String: Any] = ["Label": "com.example.gone.agent", "Program": "/Applications/Gone.app/Contents/MacOS/gone"]
+        let mine: [String: Any] = ["Label": "com.me.script.job", "ProgramArguments": ["/bin/ls"]]
+        try PropertyListSerialization.data(fromPropertyList: broken, format: .xml, options: 0)
+            .write(to: agents.appendingPathComponent("com.example.gone.agent.plist"))
+        try PropertyListSerialization.data(fromPropertyList: mine, format: .xml, options: 0)
+            .write(to: agents.appendingPathComponent("com.me.script.job.plist"))
         try file("Library/Caches/com.example.gone/a")                       // left to the cache rule
         var e = ScanEnvironment(home: home, applicationFolders: [apps], projectRoots: [])
         e.appExists = { $0 == "com.example.known" }
