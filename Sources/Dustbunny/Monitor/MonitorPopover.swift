@@ -87,7 +87,7 @@ struct MonitorPopover: View {
                     Text("of \(MonitorFormat.bytes(s.total))").font(.rounded(12)).foregroundStyle(Theme.muted)
                 }
                 MeterBar(fraction: s.usedFraction,
-                         colors: s.usedFraction > 0.9 ? [Theme.peach, Theme.pink] : [Theme.mint, Theme.sky])
+                         colors: MonitorTheme.storageColors(s.usedFraction))
             } else {
                 placeholder
             }

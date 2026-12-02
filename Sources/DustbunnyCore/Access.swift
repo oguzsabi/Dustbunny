@@ -3,7 +3,7 @@ import Foundation
 /// Whether macOS has given this app Full Disk Access. There is no API for it,
 /// so this tries to read places only Full Disk Access unlocks.
 public enum FullDiskAccess {
-    public static func probePaths(home: URL) -> [URL] {
+    static func probePaths(home: URL) -> [URL] {
         [
             home.appendingPathComponent("Library/Application Support/com.apple.TCC/TCC.db"),
             home.appendingPathComponent("Library/Safari/Bookmarks.plist"),

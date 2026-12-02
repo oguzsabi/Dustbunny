@@ -51,7 +51,7 @@ struct StorageDetailView: View {
                         .foregroundStyle(Theme.muted).monospacedDigit()
                 }
                 MeterBar(fraction: v.usedFraction,
-                         colors: v.usedFraction > 0.9 ? [Theme.peach, Theme.pink] : [Theme.mint, Theme.sky], height: 12)
+                         colors: MonitorTheme.storageColors(v.usedFraction), height: 12)
                 HStack {
                     StatRow(label: "Used", value: MonitorFormat.bytes(v.total - v.free))
                     Divider().frame(height: 16)

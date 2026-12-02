@@ -49,7 +49,7 @@ struct HomeView: View {
         case .idle: return "Hi! I'm Dusty."
         case .scanning: return "Snooping around…"
         case .scanned:
-            let total = Area.allCases.filter(\.inSmartScan).reduce(0) { $0 + model.foundBytes(in: $1) }
+            let total = Area.smartScan.reduce(0) { $0 + model.foundBytes(in: $1) }
             return total > 0 ? "I found \(Bytes.format(total)) of fluff" : "Your Mac is already tidy!"
         }
     }
@@ -108,9 +108,11 @@ struct HomeView: View {
     }
 
     private var results: some View {
-        VStack(spacing: 20) {
+        let picked = model.selectedFindings
+        let bytes = picked.reduce(0) { $0 + $1.bytes }
+        return VStack(spacing: 20) {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 3), spacing: 14) {
-                ForEach([Area.junk, .developer, .aiClutter, .projects, .apps, .leftovers]) { area in
+                ForEach(Area.smartScan) { area in
                     AreaCard(area: area)
                 }
             }
@@ -127,12 +129,11 @@ struct HomeView: View {
                 Button {
                     model.showConfirm = true
                 } label: {
-                    Label(model.selectedBytes > 0 ? "Clean up \(Bytes.format(model.selectedBytes))" : "Pick something to clean",
-                          systemImage: "sparkles")
+                    Label(bytes > 0 ? "Clean up \(Bytes.format(bytes))" : "Pick something to clean", systemImage: "sparkles")
                         .padding(.horizontal, 10)
                 }
                 .buttonStyle(BubbleButtonStyle())
-                .disabled(model.selectedFindings.isEmpty)
+                .disabled(picked.isEmpty)
             }
         }
     }
@@ -143,6 +144,7 @@ struct AreaCard: View {
     let area: Area
 
     var body: some View {
+        let picked = model.selectedBytes(in: area)
         Button {
             model.screen = .area(area)
         } label: {
@@ -152,8 +154,8 @@ struct AreaCard: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(area.title).font(.rounded(15, .bold)).foregroundStyle(Theme.ink)
                         Text(found).font(.rounded(13)).foregroundStyle(Theme.muted)
-                        if model.selectedBytes(in: area) > 0 {
-                            Text("\(Bytes.format(model.selectedBytes(in: area))) picked")
+                        if picked > 0 {
+                            Text("\(Bytes.format(picked)) picked")
                                 .font(.rounded(12, .semibold))
                                 .foregroundStyle(Theme.color(area))
                         }
@@ -218,16 +220,7 @@ struct DiskMeter: View {
                     Text("\(Bytes.format(d.free)) free of \(Bytes.format(d.total))")
                         .font(.rounded(13)).foregroundStyle(Theme.muted)
                 }
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Theme.wash)
-                        Capsule()
-                            .fill(LinearGradient(colors: used > 0.9 ? [Theme.peach, Theme.pink] : [Theme.mint, Theme.sky],
-                                                 startPoint: .leading, endPoint: .trailing))
-                            .frame(width: max(10, g.size.width * used))
-                    }
-                }
-                .frame(height: 10)
+                MeterBar(fraction: used, colors: MonitorTheme.storageColors(used), height: 10)
             }
             .padding(14)
             .background(Theme.card.opacity(0.7), in: RoundedRectangle(cornerRadius: 14, style: .continuous))

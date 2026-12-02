@@ -25,11 +25,14 @@ struct PermissionsView: View {
                         Button("Full Disk Access…") { model.showFullDiskAccessHelp = true }.buttonStyle(BubbleButtonStyle())
                     }
                     serviceLinks
-                } else if loaded && grouped.isEmpty {
-                    EmptyState(mood: .happy, title: "Nothing to show", text: "No app has asked for these permissions.") { EmptyView() }
                 } else {
-                    ForEach(grouped, id: \.0) { service, list in
-                        ServiceCard(service: service, grants: list)
+                    let groups = grouped
+                    if loaded && groups.isEmpty {
+                        EmptyState(mood: .happy, title: "Nothing to show", text: "No app has asked for these permissions.") { EmptyView() }
+                    } else {
+                        ForEach(groups, id: \.0) { service, list in
+                            ServiceCard(service: service, grants: list)
+                        }
                     }
                 }
             }
@@ -54,7 +57,7 @@ struct PermissionsView: View {
     private var serviceLinks: some View {
         Card {
             VStack(alignment: .leading, spacing: 8) {
-                ForEach(PermissionsReader.services.values.map { $0 }.sorted { $0.0 < $1.0 }, id: \.0) { name, anchor in
+                ForEach(PermissionsReader.services.values.sorted { $0.0 < $1.0 }, id: \.0) { name, anchor in
                     HStack {
                         Text(name).font(.rounded(13, .semibold)).foregroundStyle(Theme.ink)
                         Spacer()
@@ -87,11 +90,12 @@ struct ServiceCard: View {
                 .padding(14)
                 Divider().overlay(Theme.cardLine)
                 ForEach(grants, id: \.self) { g in
+                    let url = appURL(g)
                     HStack(spacing: 10) {
-                        Image(nsImage: icon(g)).resizable().frame(width: 22, height: 22)
-                        Text(name(g)).font(.rounded(13, .medium)).foregroundStyle(Theme.ink).lineLimit(1)
+                        Image(nsImage: icon(url)).resizable().frame(width: 22, height: 22)
+                        Text(name(g, url)).font(.rounded(13, .medium)).foregroundStyle(Theme.ink).lineLimit(1)
                         if !g.allowed { Pill(text: "refused", color: Theme.muted) }
-                        if isGone(g) { Pill(text: "not installed", color: Theme.peach) }
+                        if isGone(g, url) { Pill(text: "not installed", color: Theme.peach) }
                         Spacer()
                         if let d = g.lastChanged {
                             Text(d.formatted(date: .abbreviated, time: .omitted)).font(.rounded(11)).foregroundStyle(Theme.muted)
@@ -108,15 +112,15 @@ struct ServiceCard: View {
         g.clientIsPath ? URL(fileURLWithPath: g.client) : NSWorkspace.shared.urlForApplication(withBundleIdentifier: g.client)
     }
     /// The app or tool isn't on this Mac any more; its permission was left behind.
-    private func isGone(_ g: PermissionGrant) -> Bool {
-        g.clientIsPath ? !FileManager.default.fileExists(atPath: g.client) : appURL(g) == nil
+    private func isGone(_ g: PermissionGrant, _ url: URL?) -> Bool {
+        g.clientIsPath ? !FileManager.default.fileExists(atPath: g.client) : url == nil
     }
-    private func name(_ g: PermissionGrant) -> String {
-        guard let u = appURL(g) else { return g.client }
+    private func name(_ g: PermissionGrant, _ url: URL?) -> String {
+        guard let u = url else { return g.client }
         return g.clientIsPath ? u.lastPathComponent : u.deletingPathExtension().lastPathComponent
     }
-    private func icon(_ g: PermissionGrant) -> NSImage {
-        appURL(g).map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSWorkspace.shared.icon(for: .application)
+    private func icon(_ url: URL?) -> NSImage {
+        url.map { NSWorkspace.shared.icon(forFile: $0.path) } ?? NSWorkspace.shared.icon(for: .application)
     }
 }
 

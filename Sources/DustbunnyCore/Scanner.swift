@@ -9,9 +9,6 @@ public struct ScanEnvironment: Sendable {
     public var appLastUsed: @Sendable (URL) -> Date?
     /// When an app arrived on this Mac.
     public var appAdded: @Sendable (URL) -> Date?
-    public var idleProjectDays: Int = 30
-    public var unusedAppDays: Int = 90
-    public var oldDownloadDays: Int = 90
     /// Whether macOS knows an app with this bundle ID (anywhere on disk).
     public var appExists: @Sendable (String) -> Bool = { _ in false }
     /// Without Full Disk Access, looking inside other apps' containers makes macOS ask each time, so those are left out.
@@ -90,9 +87,7 @@ public struct Scanner: Sendable {
             if isSymlink(item) { return nil }
             let size = DiskSize.allocated(item)
             guard size >= rule.minBytes else { return nil }
-            return Finding(ruleID: rule.id, area: rule.area, url: item, title: prettyName(name),
-                           detail: item.tildePath(home: env.home), bytes: size, safety: rule.safety,
-                           ownerHints: rule.owners + [name])
+            return finding(rule, item, title: prettyName(name), bytes: size, ownerHints: rule.owners + [name])
         }
     }
 
@@ -101,10 +96,8 @@ public struct Scanner: Sendable {
             guard fm.fileExists(atPath: url.path), !isSymlink(url) else { return nil }
             let size = DiskSize.allocated(url)
             guard size >= rule.minBytes else { return nil }
-            let title = rule.kindIsSinglePath ? rule.title : "\(rule.title.replacingOccurrences(of: " caches", with: "")): \(url.lastPathComponent)"
-            return Finding(ruleID: rule.id, area: rule.area, url: url, title: title,
-                           detail: url.tildePath(home: env.home), bytes: size, safety: rule.safety,
-                           ownerHints: rule.owners)
+            let title = urls.count == 1 ? rule.title : "\(rule.title.replacingOccurrences(of: " caches", with: "")): \(url.lastPathComponent)"
+            return finding(rule, url, title: title, bytes: size, ownerHints: rule.owners)
         }
     }
 
@@ -122,10 +115,9 @@ public struct Scanner: Sendable {
         (".test-results", ["package.json"], false, "Test output"),
         ("playwright-report", ["package.json"], false, "Test report"),
     ]
-    static let projectMarkers: Set<String> = ["package.json", "Package.swift", "Cargo.toml", "angular.json"]
-
+    /// A folder is a project when it has what one of the artifact kinds needs (package.json, Package.swift, *.xcodeproj…).
     static func hasMarker(_ names: Set<String>) -> Bool {
-        !names.isDisjoint(with: projectMarkers) || names.contains { $0.hasSuffix(".xcodeproj") || $0.hasSuffix(".xcworkspace") }
+        artifactFolders.contains { meets($0.needs, names) }
     }
 
     /// `needs` entries like "*.xcodeproj" match by extension.
@@ -142,7 +134,7 @@ public struct Scanner: Sendable {
     func projectArtifacts(_ rule: Rule) -> [Finding] {
         var results: [Finding] = []
         var seen = Set<String>()
-        let idleCutoff = env.now.addingTimeInterval(-Double(env.idleProjectDays) * 86_400)
+        let idleCutoff = env.now.addingTimeInterval(-Double(Scanner.idleProjectDays) * 86_400)
 
         func visit(_ dir: URL, depth: Int) {
             guard depth <= 5,
@@ -166,7 +158,7 @@ public struct Scanner: Sendable {
 
     private func artifacts(in project: URL, names: Set<String>, idleCutoff: Date, rule: Rule) -> [Finding] {
         let skip = Set(Scanner.artifactFolders.map(\.name)).union([".git", "dist", ".DS_Store", "DerivedData"])
-        let lastTouched = DiskSize.newestModification(in: project, depth: 2, skipping: skip)
+        let lastTouched = DiskSize.newestModification(in: project, depth: 4, skipping: skip)
         let isIdle = (lastTouched ?? .distantPast) < idleCutoff
         var out: [Finding] = []
         for a in Scanner.artifactFolders where names.contains(a.name) {
@@ -180,9 +172,7 @@ public struct Scanner: Sendable {
             if a.name == "node_modules" && fm.fileExists(atPath: url.appendingPathComponent(".pnpm").path) {
                 note = "pnpm shares these files with its store. Run `pnpm store prune` afterwards to really free the space."
             }
-            out.append(Finding(ruleID: rule.id, area: rule.area, url: url,
-                               title: "\(project.lastPathComponent) · \(a.label)",
-                               detail: url.tildePath(home: env.home), bytes: size, safety: rule.safety,
+            out.append(finding(rule, url, title: "\(project.lastPathComponent) · \(a.label)", bytes: size,
                                lastUsed: lastTouched, note: note))
         }
         return out
@@ -194,14 +184,18 @@ public struct Scanner: Sendable {
         "com.apple.motionapp", "com.apple.Compressor",
     ]
 
+    static let idleProjectDays = 30
+    static let unusedAppDays = 90
+    static let oldDownloadDays = 90
+
     func unusedApps(_ rule: Rule) -> [Finding] {
-        let cutoff = env.now.addingTimeInterval(-Double(env.unusedAppDays) * 86_400)
+        let cutoff = env.now.addingTimeInterval(-Double(Scanner.unusedAppDays) * 86_400)
         var out: [Finding] = []
         for folder in env.applicationFolders {
             guard let items = try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { continue }
             for app in items where app.pathExtension == "app" && !isSymlink(app) {
                 let bid = Bundle(url: app)?.bundleIdentifier ?? ""
-                if bid.hasPrefix("com.apple.") && !Scanner.appleAppsYouCanReinstall.contains(bid) { continue }
+                if AppTraces.isApple(bid.lowercased()) && !Scanner.appleAppsYouCanReinstall.contains(bid) { continue }
                 if bid.lowercased().contains("dustbunny") { continue }
                 let used = env.appLastUsed(app)
                 if let used, used > cutoff { continue }
@@ -209,9 +203,8 @@ public struct Scanner: Sendable {
                 let size = DiskSize.allocated(app)
                 guard size >= rule.minBytes else { continue }
                 let name = app.deletingPathExtension().lastPathComponent
-                out.append(Finding(ruleID: rule.id, area: rule.area, url: app, title: name,
-                                   detail: app.tildePath(home: env.home), bytes: size, safety: rule.safety,
-                                   lastUsed: used, ownerHints: [bid, name].filter { !$0.isEmpty },
+                out.append(finding(rule, app, title: name, bytes: size, lastUsed: used,
+                                   ownerHints: [bid, name].filter { !$0.isEmpty },
                                    note: used == nil ? "No record of you opening it." : nil))
             }
         }
@@ -220,7 +213,6 @@ public struct Scanner: Sendable {
 
     static let largeFileFolders = ["Downloads", "Desktop", "Documents", "Movies", "Music", "Pictures"]
     static let installerExtensions: Set<String> = ["dmg", "pkg", "xip", "iso", "mpkg"]
-    static let mediaLibraries: Set<String> = ["photoslibrary", "musiclibrary", "tvlibrary"]
 
     func largeFiles(_ rule: Rule) -> [Finding] {
         var out: [Finding] = []
@@ -234,20 +226,19 @@ public struct Scanner: Sendable {
             while let url = e.nextObject() as? URL {
                 guard let v = try? url.resourceValues(forKeys: Set(keys)), v.isSymbolicLink != true else { continue }
                 let ext = url.pathExtension.lowercased()
-                if Scanner.mediaLibraries.contains(ext) { continue }
+                if PathGuard.mediaLibraryExtensions.contains(ext) { continue }
                 let isInstaller = folder == "Downloads" && Scanner.installerExtensions.contains(ext)
                 var size: Int64
                 if v.isDirectory == true {
                     guard v.isPackage == true else { continue }
                     size = DiskSize.allocated(url)
                 } else {
-                    size = Int64(v.totalFileAllocatedSize ?? v.fileAllocatedSize ?? 0)
+                    size = v.allocatedBytes
                 }
                 let threshold: Int64 = isInstaller ? 20_000_000 : rule.minBytes
                 guard size >= threshold else { continue }
-                out.append(Finding(ruleID: rule.id, area: rule.area, url: url, title: url.lastPathComponent,
-                                   detail: url.deletingLastPathComponent().tildePath(home: env.home), bytes: size,
-                                   safety: rule.safety, lastUsed: v.contentAccessDate,
+                out.append(finding(rule, url, title: url.lastPathComponent, bytes: size, detail: url.deletingLastPathComponent(),
+                                   lastUsed: v.contentAccessDate,
                                    note: isInstaller ? "Installer. Once the app is installed you don't need this." : nil))
             }
         }
@@ -289,10 +280,8 @@ public struct Scanner: Sendable {
                     // Chromium's cache folders are certain. A plain "Cache" is only certain next to them.
                     let siblings = Set((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
                     let sure = name != "Cache" || !siblings.isDisjoint(with: Scanner.chromiumMarkers)
-                    out.append(Finding(ruleID: rule.id, area: rule.area, url: item,
-                                       title: "\(owners.joined(separator: " › ")) · \(name)",
-                                       detail: item.tildePath(home: env.home), bytes: size, safety: sure ? .safe : .review,
-                                       ownerHints: Array(owners.prefix(2))))
+                    out.append(finding(rule, item, title: "\(owners.joined(separator: " › ")) · \(name)", bytes: size,
+                                       safety: sure ? .safe : .review, ownerHints: Array(owners.prefix(2))))
                     continue
                 }
                 visit(item, depth: depth + 1, owners: owners + [name])
@@ -304,8 +293,25 @@ public struct Scanner: Sendable {
 
     // MARK: old tool versions
 
+    /// The version an alias file names, following alias-to-alias links (nvm's "lts/iron", "lts/*") a few steps.
+    func resolvedAlias(_ aliasFile: String) -> String? {
+        let aliases = env.home.appendingPathComponent(aliasFile).deletingLastPathComponent()
+        var value = try? String(contentsOf: env.home.appendingPathComponent(aliasFile), encoding: .utf8)
+        for _ in 0..<4 {
+            guard let v = value?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty else { return nil }
+            if v.first == "v" || v.first?.isNumber == true { return v }
+            guard !v.contains(".."), !v.hasPrefix("/") else { return nil }
+            value = try? String(contentsOf: aliases.appendingPathComponent(v), encoding: .utf8)
+        }
+        return nil
+    }
+
     func oldVersions(_ rule: Rule, _ t: Rule.ToolVersions) -> [Finding] {
         let dir = SpaceMapScanner.realURL(env.home.appendingPathComponent(t.folder))
+        // The folder may live elsewhere through a symlink (dotfiles), but it must still be the tool's folder:
+        // a link from the versions folder to Documents must not turn your files into "old versions".
+        let tail = "/" + t.folder.split(separator: "/").dropFirst().joined(separator: "/")
+        guard dir.path.hasSuffix(tail) else { return [] }
         guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])
         else { return [] }
         let versions = items.filter { !isSymlink($0) }
@@ -320,9 +326,7 @@ public struct Scanner: Sendable {
                 if let first = rest.split(separator: "/").first { keep.insert(String(first)) }
             }
         }
-        if let aliasFile = t.aliasFile,
-           let alias = try? String(contentsOf: env.home.appendingPathComponent(aliasFile), encoding: .utf8)
-                .trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty {
+        if let aliasFile = t.aliasFile, let alias = resolvedAlias(aliasFile) {
             let bare = alias.hasPrefix("v") ? String(alias.dropFirst()) : alias
             if let match = versions.last(where: {
                 let n = $0.lastPathComponent
@@ -336,9 +340,7 @@ public struct Scanner: Sendable {
             guard !keep.contains(name) else { return nil }
             let size = DiskSize.allocated(v)
             guard size >= rule.minBytes else { return nil }
-            return Finding(ruleID: rule.id, area: rule.area, url: v, title: name,
-                           detail: v.tildePath(home: env.home), bytes: size, safety: rule.safety,
-                           ownerHints: rule.owners)
+            return finding(rule, v, title: name, bytes: size, ownerHints: rule.owners)
         }
     }
 
@@ -349,7 +351,7 @@ public struct Scanner: Sendable {
         let keys: [URLResourceKey] = [.isSymbolicLinkKey, .addedToDirectoryDateKey, .contentModificationDateKey]
         guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])
         else { return [] }
-        let cutoff = env.now.addingTimeInterval(-Double(env.oldDownloadDays) * 86_400)
+        let cutoff = env.now.addingTimeInterval(-Double(Scanner.oldDownloadDays) * 86_400)
         return items.compactMap { item in
             guard let v = try? item.resourceValues(forKeys: Set(keys)), v.isSymbolicLink != true else { return nil }
             let added = v.addedToDirectoryDate ?? v.contentModificationDate
@@ -358,9 +360,7 @@ public struct Scanner: Sendable {
             if let used, used > cutoff { return nil }
             let size = DiskSize.allocated(item)
             guard size >= rule.minBytes else { return nil }
-            return Finding(ruleID: rule.id, area: rule.area, url: item, title: item.lastPathComponent,
-                           detail: item.tildePath(home: env.home), bytes: size, safety: rule.safety,
-                           lastUsed: used ?? added,
+            return finding(rule, item, title: item.lastPathComponent, bytes: size, lastUsed: used ?? added,
                            note: Scanner.installerExtensions.contains(item.pathExtension.lowercased())
                                ? "Installer. Once the app is installed you don't need this." : nil)
         }
@@ -383,11 +383,10 @@ public struct Scanner: Sendable {
                 guard url.pathComponents.contains("Attachments"),
                       let v = try? url.resourceValues(forKeys: Set(keys)),
                       v.isRegularFile == true, v.isSymbolicLink != true else { continue }
-                let size = Int64(v.totalFileAllocatedSize ?? v.fileAllocatedSize ?? 0)
+                let size = v.allocatedBytes
                 guard size >= rule.minBytes else { continue }
-                out.append(Finding(ruleID: rule.id, area: rule.area, url: url, title: url.lastPathComponent,
-                                   detail: url.deletingLastPathComponent().tildePath(home: env.home), bytes: size,
-                                   safety: rule.safety, ownerHints: rule.owners))
+                out.append(finding(rule, url, title: url.lastPathComponent, bytes: size, detail: url.deletingLastPathComponent(),
+                                   ownerHints: rule.owners))
             }
         }
         return Array(out.sorted { $0.bytes > $1.bytes }.prefix(Scanner.mailAttachmentLimit))
@@ -403,15 +402,12 @@ public struct Scanner: Sendable {
             if !env.fullDiskAccess && (folder == "Containers" || folder == "Group Containers") { return nil }
             let size = DiskSize.allocated(url)
             // Launch agents are tiny but matter: they try to start the missing app at every login.
-            let isAgent = url.deletingLastPathComponent().lastPathComponent == "LaunchAgents"
+            let isAgent = folder == "LaunchAgents"
             // A launch agent counts only when the program it starts is really gone; your own scripts stay.
             if isAgent && LaunchItems.read(url, scope: .user)?.isBroken != true { return nil }
             guard isAgent || size >= max(rule.minBytes, 10_000) else { return nil }
-            let place = url.deletingLastPathComponent().lastPathComponent
-            return Finding(ruleID: rule.id, area: rule.area, url: url, title: url.lastPathComponent,
-                           detail: url.tildePath(home: env.home), bytes: size, safety: rule.safety,
-                           ownerHints: [url.lastPathComponent],
-                           note: isAgent ? "Starts at login, but its app is gone." : place == "Containers" || place == "Group Containers"
+            return finding(rule, url, title: url.lastPathComponent, bytes: size, ownerHints: [url.lastPathComponent],
+                           note: isAgent ? "Starts at login, but its app is gone." : folder == "Containers" || folder == "Group Containers"
                                ? "macOS may ask before Dustbunny can move this." : nil)
         }
     }
@@ -438,9 +434,7 @@ public struct Scanner: Sendable {
         var out: [Finding] = []
         func add(_ url: URL, _ title: String, _ owner: String, note: String? = nil) {
             guard fm.fileExists(atPath: url.path), !isSymlink(url) else { return }
-            out.append(Finding(ruleID: rule.id, area: rule.area, url: url, title: title,
-                               detail: url.tildePath(home: env.home), bytes: DiskSize.allocated(url),
-                               safety: rule.safety, ownerHints: [owner], note: note))
+            out.append(finding(rule, url, title: title, bytes: DiskSize.allocated(url), ownerHints: [owner], note: note))
         }
         for (folder, name, bid) in Scanner.chromiumBrowsers {
             let base = support.appendingPathComponent(folder)
@@ -477,6 +471,13 @@ public struct Scanner: Sendable {
 
     // MARK: helpers
 
+    /// A finding for `rule`: its area and safety, and the item's path (or `detail`'s) shown under the title.
+    private func finding(_ rule: Rule, _ url: URL, title: String, bytes: Int64, detail: URL? = nil, safety: Safety? = nil,
+                         lastUsed: Date? = nil, ownerHints: [String] = [], note: String? = nil) -> Finding {
+        Finding(ruleID: rule.id, area: rule.area, url: url, title: title, detail: (detail ?? url).tildePath(home: env.home),
+                bytes: bytes, safety: safety ?? rule.safety, lastUsed: lastUsed, ownerHints: ownerHints, note: note)
+    }
+
     private func isSymlink(_ url: URL) -> Bool {
         (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
     }
@@ -491,9 +492,3 @@ public struct Scanner: Sendable {
     }
 }
 
-extension Rule {
-    var kindIsSinglePath: Bool {
-        if case .paths(let p) = kind { return p.count == 1 }
-        return false
-    }
-}

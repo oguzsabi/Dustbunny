@@ -17,64 +17,54 @@ enum Screen: Hashable {
     case tips
     case history
 
+    /// Screens that show one Area's findings take its title, symbol and colour.
+    private var area: Area? {
+        switch self {
+        case .area(let a): return a
+        case .uninstaller: return .uninstall
+        case .loginItems: return .loginItems
+        case .duplicates: return .duplicates
+        case .similarImages: return .similarImages
+        case .spaceMap: return .spaceMap
+        case .privacy: return .privacy
+        default: return nil
+        }
+    }
+
     var title: String {
+        if let area { return area.title }
         switch self {
         case .home: return "Smart Scan"
-        case .area(let a): return a.title
         case .trash: return "Trash"
-        case .uninstaller: return "Uninstaller"
-        case .loginItems: return "Login & Background"
-        case .duplicates: return "Duplicates"
-        case .similarImages: return "Similar Images"
-        case .spaceMap: return "Space Map"
         case .maintenance: return "Maintenance"
-        case .privacy: return "Privacy"
         case .permissions: return "Permissions"
         case .screenClean: return "Screen Cleaning"
         case .tips: return "Tips"
-        case .history: return "History"
+        default: return "History"
         }
     }
 
     var symbol: String {
+        if let area { return Theme.symbol(area) }
         switch self {
         case .home: return "sparkle.magnifyingglass"
-        case .area(let a): return Theme.symbol(a)
         case .trash: return "trash.fill"
-        case .uninstaller: return "xmark.app.fill"
-        case .loginItems: return "power"
-        case .duplicates: return "square.on.square.fill"
-        case .similarImages: return "photo.stack.fill"
-        case .spaceMap: return "chart.pie.fill"
         case .maintenance: return "wrench.and.screwdriver.fill"
-        case .privacy: return "eye.slash.fill"
         case .permissions: return "checkmark.shield.fill"
         case .screenClean: return "display"
         case .tips: return "lightbulb.fill"
-        case .history: return "clock.arrow.circlepath"
+        default: return "clock.arrow.circlepath"
         }
     }
 
     var color: Color {
+        if let area { return Theme.color(area) }
         switch self {
-        case .home: return Theme.pink
-        case .area(let a): return Theme.color(a)
-        case .trash: return Theme.pink
-        case .uninstaller: return Theme.sky
-        case .loginItems: return Theme.peach
-        case .duplicates: return Theme.lavender
-        case .similarImages: return Theme.pink
-        case .spaceMap: return Theme.lavender
-        case .maintenance: return Theme.mint
-        case .privacy: return Theme.sky
-        case .permissions: return Theme.mint
-        case .screenClean: return Theme.butter
-        case .tips: return Theme.butter
-        case .history: return Theme.mint
+        case .home, .trash: return Theme.pink
+        case .maintenance, .permissions, .history: return Theme.mint
+        default: return Theme.butter
         }
     }
-
-    var isArea: Bool { if case .area = self { return true }; return false }
 
     /// Screens that show the shared "Clean up" bar at the bottom.
     var showsCleanBar: Bool {
@@ -108,7 +98,7 @@ struct SidebarSection: Identifiable {
     ]
 }
 
-/// Header used at the top of every tool screen.
+/// The icon, title and subtitle at the top of a screen, with room for buttons or totals on the right.
 struct ScreenHeader<Trailing: View>: View {
     let screen: Screen
     let subtitle: String

@@ -64,21 +64,28 @@ struct DustBunny: View {
 
     @ViewBuilder
     private func face(_ s: CGFloat) -> some View {
-        TimelineView(.periodic(from: .now, by: 0.15)) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
-            let blinking = animated && mood != .happy && mood != .sleepy && t.truncatingRemainder(dividingBy: 4.2) < 0.18
-            VStack(spacing: s * 0.03) {
-                HStack(spacing: s * 0.2) {
-                    eye(s, blinking: blinking)
-                    eye(s, blinking: blinking)
+        // Only tick the clock when the eyes can blink: happy and sleepy eyes don't.
+        if animated && mood != .happy && mood != .sleepy {
+            TimelineView(.periodic(from: .now, by: 0.15)) { ctx in
+                faceParts(s, blinking: ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4.2) < 0.18)
+            }
+        } else {
+            faceParts(s, blinking: false)
+        }
+    }
+
+    private func faceParts(_ s: CGFloat, blinking: Bool) -> some View {
+        VStack(spacing: s * 0.03) {
+            HStack(spacing: s * 0.2) {
+                eye(s, blinking: blinking)
+                eye(s, blinking: blinking)
+            }
+            ZStack {
+                HStack(spacing: s * 0.36) {
+                    Ellipse().fill(Theme.pink.opacity(0.45)).frame(width: s * 0.12, height: s * 0.065)
+                    Ellipse().fill(Theme.pink.opacity(0.45)).frame(width: s * 0.12, height: s * 0.065)
                 }
-                ZStack {
-                    HStack(spacing: s * 0.36) {
-                        Ellipse().fill(Theme.pink.opacity(0.45)).frame(width: s * 0.12, height: s * 0.065)
-                        Ellipse().fill(Theme.pink.opacity(0.45)).frame(width: s * 0.12, height: s * 0.065)
-                    }
-                    mouth(s)
-                }
+                mouth(s)
             }
         }
     }

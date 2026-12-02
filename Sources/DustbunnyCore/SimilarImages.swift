@@ -1,16 +1,6 @@
 import Foundation
 import Vision
 
-/// Photos that look almost the same (bursts, retakes, edited copies).
-public struct SimilarGroup: Identifiable, Sendable, Hashable {
-    public let files: [URL]
-    public let bytes: [Int64]
-    public var id: String { files.map(\.path).joined(separator: "|") }
-    public var totalBytes: Int64 { bytes.reduce(0, +) }
-    /// The biggest file is kept by default: usually the best quality.
-    public var keeper: URL { zip(files, bytes).max { $0.1 < $1.1 }!.0 }
-}
-
 /// Finds look-alike images on this Mac with Apple's Vision framework. Nothing leaves the Mac.
 public enum SimilarImageFinder {
     public static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "tif", "tiff", "webp", "gif", "bmp"]
@@ -26,7 +16,7 @@ public enum SimilarImageFinder {
                                         options: [.skipsHiddenFiles, .skipsPackageDescendants],
                                         errorHandler: { _, _ in true }) else { continue }
             while let url = e.nextObject() as? URL {
-                if ["photoslibrary", "app"].contains(url.pathExtension.lowercased()) { e.skipDescendants(); continue }
+                if DuplicateFinder.skipExtensions.contains(url.pathExtension.lowercased()) { e.skipDescendants(); continue }
                 guard imageExtensions.contains(url.pathExtension.lowercased()),
                       let v = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
                       v.isRegularFile == true, v.isSymbolicLink != true, (v.fileSize ?? 0) >= 20_000 else { continue }
@@ -45,37 +35,56 @@ public enum SimilarImageFinder {
     }
 
     public static func find(in roots: [URL], threshold: Float = defaultThreshold,
-                            progress: @Sendable (DuplicateProgress) -> Void = { _ in }) -> [SimilarGroup] {
+                            progress: @Sendable (DuplicateProgress) -> Void = { _ in }) -> [CopyGroup] {
+        search(in: roots, threshold: threshold, progress: progress).groups
+    }
+
+    /// The groups, and whether the search stopped at `maxImages` photos.
+    public static func search(in roots: [URL], threshold: Float = defaultThreshold,
+                              progress: @Sendable (DuplicateProgress) -> Void = { _ in }) -> (groups: [CopyGroup], hitLimit: Bool) {
         let files = imageFiles(in: roots)
+        let hitLimit = files.count >= maxImages
         var prints: [(URL, VNFeaturePrintObservation)] = []
         for (i, url) in files.enumerated() {
-            if Task.isCancelled { return [] }
+            if Task.isCancelled { return ([], false) }
             if let fp = featurePrint(url) { prints.append((url, fp)) }
             if i % 10 == 0 { progress(DuplicateProgress(stage: "Looking at photos", done: i, total: files.count)) }
         }
 
-        // Union-find over pairs closer than the threshold.
-        var parent = Array(prints.indices)
-        func root(_ i: Int) -> Int {
-            var i = i
-            while parent[i] != i { parent[i] = parent[parent[i]]; i = parent[i] }
-            return i
-        }
-        for i in prints.indices {
-            if Task.isCancelled { return [] }
-            for j in (i + 1)..<prints.count {
-                var d: Float = 0
-                guard (try? prints[i].1.computeDistance(&d, to: prints[j].1)) != nil, d < threshold else { continue }
-                parent[root(j)] = root(i)
-            }
+        let clusters = groups(count: prints.count, threshold: threshold) { i, j in
+            var d: Float = 0
+            return (try? prints[i].1.computeDistance(&d, to: prints[j].1)) != nil ? d : nil
+        } progress: { i in
             if i % 50 == 0 { progress(DuplicateProgress(stage: "Comparing", done: i, total: prints.count)) }
         }
-        var clusters: [Int: [URL]] = [:]
-        for i in prints.indices { clusters[root(i), default: []].append(prints[i].0) }
-        return clusters.values.filter { $0.count > 1 }.map { urls in
+        let groups = clusters.map { $0.map { prints[$0].0 } }.map { urls in
             let sorted = urls.sorted { $0.path < $1.path }
-            return SimilarGroup(files: sorted, bytes: sorted.map { DiskSize.allocated($0) })
+            let bytes = sorted.map { DiskSize.allocated($0) }
+            // The biggest file is kept by default: usually the best quality.
+            return CopyGroup(files: sorted, bytes: bytes, keeper: zip(sorted, bytes).max { $0.1 < $1.1 }!.0)
         }
         .sorted { $0.totalBytes > $1.totalBytes }
+        return (groups, hitLimit)
+    }
+
+    /// Groups of indices that look alike. Each group forms around one image and holds only images close to
+    /// that one, so a slow drift (a burst, a timelapse) doesn't chain unlike photos into one big group.
+    static func groups(count: Int, threshold: Float, distance: (Int, Int) -> Float?,
+                       progress: (Int) -> Void = { _ in }) -> [[Int]] {
+        var taken = Array(repeating: false, count: count)
+        var out: [[Int]] = []
+        for i in 0..<count where !taken[i] {
+            if Task.isCancelled { return [] }
+            var group = [i]
+            for j in (i + 1)..<count where !taken[j] {
+                if let d = distance(i, j), d < threshold { group.append(j) }
+            }
+            if group.count > 1 {
+                for k in group { taken[k] = true }
+                out.append(group)
+            }
+            progress(i)
+        }
+        return out
     }
 }

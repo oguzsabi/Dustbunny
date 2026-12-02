@@ -30,6 +30,9 @@ if ! xcrun notarytool history --keychain-profile "$PROFILE" >/dev/null 2>&1; the
   exit 1
 fi
 
+# Nothing ships unless the tests pass (PrivacyTests among them).
+swift test
+
 UNIVERSAL=1 SIGN_IDENTITY="$IDENTITY" scripts/build-app.sh
 
 # Notarize the app on its own and staple its ticket before it goes into the disk image, so the
@@ -44,7 +47,6 @@ rm -f "$APPZIP"
 # Disk image with the drag-to-Applications window
 DMG="build/Dustbunny-${VERSION}.dmg"
 SIGN_IDENTITY="$IDENTITY" scripts/make-dmg.sh
-
 
 echo "Sending the disk image to Apple for notarization (usually a few minutes)…"
 xcrun notarytool submit "$DMG" --keychain-profile "$PROFILE" --wait

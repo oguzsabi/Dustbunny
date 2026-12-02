@@ -87,6 +87,23 @@ final class CoreTests: XCTestCase {
         XCTAssertThrowsError(try pathGuard.check(u))
     }
 
+    func testGuardRefusesInsideMediaLibrary() throws {
+        for rel in ["Pictures/Photos Library.photoslibrary/originals/A/IMG.heic", "Music/Music/Music Library.musiclibrary/Library.musicdb",
+                    "Desktop/Old/Photos.photoslibrary/database"] {
+            let u = try file(rel, bytes: 10)
+            XCTAssertThrowsError(try pathGuard.check(u), rel)
+            XCTAssertThrowsError(try pathGuard.check(u.deletingLastPathComponent()), rel)
+        }
+    }
+
+    func testGuardIgnoresLetterCase() throws {
+        for rel in ["documents", ".SSH/id_ed25519", "library/keychains/x", "Library/mail/V10/x"] {
+            let u = try file(rel, bytes: 10)
+            XCTAssertThrowsError(try pathGuard.check(rel == "documents" ? u.deletingLastPathComponent().appendingPathComponent("documents") : u), rel)
+        }
+        XCTAssertNoThrow(try pathGuard.check(try file("Library/mail/V10/acct/INBOX.mbox/1/Attachments/2/a.pdf", bytes: 10)))
+    }
+
     func testGuardRefusesMissing() {
         XCTAssertThrowsError(try pathGuard.check(home.appendingPathComponent("nope"))) { XCTAssertEqual($0 as? GuardError, .missing) }
     }
@@ -169,7 +186,7 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: blob.path))
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: trash.path).count, 1)
 
-        let result = Cleaner.restore(session)
+        let result = Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
         XCTAssertEqual(result.restored, 1)
         XCTAssertTrue(fm.fileExists(atPath: blob.path))
     }
@@ -197,10 +214,105 @@ final class CoreTests: XCTestCase {
         let f = Finding(ruleID: "x", area: .junk, url: dir, title: "Big", detail: "", bytes: 1, safety: .safe)
         let session = await Cleaner(pathGuard: pathGuard, trasher: FakeTrasher(trashDir: trash)).clean([f])
         try file("Library/Caches/com.example.Big/new", bytes: 10)
-        let result = Cleaner.restore(session)
+        let result = Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
         XCTAssertEqual(result.restored, 0)
         XCTAssertEqual(result.failures.count, 1)
         XCTAssertTrue(fm.fileExists(atPath: dir.appendingPathComponent("new").path))
+    }
+
+    func testRestoreOnlyMovesFromTheTrashToAllowedPlaces() async throws {
+        let secret = try file("Library/Keychains/login.keychain-db", bytes: 10)
+        let elsewhere = try file("Documents/report.pdf", bytes: 10)
+        let records = [
+            // Source outside the Trash.
+            TrashRecord(title: "a", originalPath: home.appendingPathComponent("Downloads/x.db").path, trashedPath: secret.path, bytes: 1),
+            TrashRecord(title: "b", originalPath: home.appendingPathComponent("Downloads/r.pdf").path, trashedPath: elsewhere.path, bytes: 1),
+            // Escape from the Trash with "..".
+            TrashRecord(title: "c", originalPath: home.appendingPathComponent("Downloads/y.db").path,
+                        trashedPath: trash.path + "/../home/Library/Keychains/login.keychain-db", bytes: 1),
+        ]
+        let inTrash = try file("planted", bytes: 10, in: trash)
+        let protectedDest = TrashRecord(title: "d", originalPath: home.appendingPathComponent(".ssh/authorized_keys").path,
+                                        trashedPath: inTrash.path, bytes: 1)
+        let session = CleanupSession(id: UUID(), date: Date(), records: records + [protectedDest], failures: [], restored: false)
+        let result = Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
+        XCTAssertEqual(result.restored, 0)
+        XCTAssertEqual(result.failures.count, 4)
+        XCTAssertTrue(fm.fileExists(atPath: secret.path))
+        XCTAssertTrue(fm.fileExists(atPath: elsewhere.path))
+        XCTAssertTrue(fm.fileExists(atPath: inTrash.path))
+        XCTAssertFalse(fm.fileExists(atPath: home.appendingPathComponent(".ssh/authorized_keys").path))
+    }
+
+    func testRestoreSkipsALaterItemWithTheSameTrashName() async throws {
+        let blob = try file("Library/Caches/com.example.Slack/a")
+        let f = Finding(ruleID: "x", area: .junk, url: blob.deletingLastPathComponent(), title: "Slack", detail: "", bytes: 1, safety: .safe)
+        let session = await Cleaner(pathGuard: pathGuard, trasher: FakeTrasher(trashDir: trash)).clean([f])
+        let landed = try XCTUnwrap(session.records.first?.trashedPath)
+        XCTAssertNotNil(session.records.first?.fileID)
+        // The Trash is emptied, then something else lands under the same name.
+        try fm.removeItem(atPath: landed)
+        try file(URL(fileURLWithPath: landed).lastPathComponent + "/other", bytes: 10, in: trash)
+        let result = Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
+        XCTAssertEqual(result.restored, 0)
+        XCTAssertTrue(fm.fileExists(atPath: landed + "/other"))
+        XCTAssertFalse(fm.fileExists(atPath: blob.path))
+    }
+
+    func testCleanSkipsPicksInsideAPickedFolder() async throws {
+        let child = try file("Library/Developer/Xcode/DerivedData/App-abc/x", bytes: 100)
+        let parent = home.appendingPathComponent("Library/Developer/Xcode/DerivedData/App-abc")
+        let other = try file("Library/Caches/com.example.Other/y", bytes: 100)
+        let picks = [child, parent, other.deletingLastPathComponent(), home.appendingPathComponent("Library/Developer/Xcode/DerivedData/App")]
+            .map { Finding(ruleID: "x", area: .junk, url: $0, title: $0.lastPathComponent, detail: "", bytes: 100, safety: .safe) }
+        XCTAssertEqual(Cleaner.withoutNested(picks).map(\.title), ["App-abc", "com.example.Other", "App"])
+
+        let session = await Cleaner(pathGuard: pathGuard, trasher: FakeTrasher(trashDir: trash)).clean(Cleaner.withoutNested(Array(picks.prefix(3))))
+        XCTAssertEqual(session.records.count, 2)
+        XCTAssertEqual(Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard).restored, 2)
+        XCTAssertTrue(fm.fileExists(atPath: child.path))
+    }
+
+    func testRestoreIntoAMediaLibrary() async throws {
+        // Trashed from inside a library by 2.0.0, before the guard refused that: putting it back repairs the library.
+        let lib = home.appendingPathComponent("Pictures/Photos Library.photoslibrary/originals")
+        try fm.createDirectory(at: lib, withIntermediateDirectories: true)
+        let inTrash = try file("IMG.heic", bytes: 10, in: trash)
+        let r = TrashRecord(title: "IMG", originalPath: lib.appendingPathComponent("IMG.heic").path, trashedPath: inTrash.path, bytes: 10)
+        let session = CleanupSession(id: UUID(), date: Date(), records: [r], failures: [], restored: false)
+        XCTAssertEqual(Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard).restored, 1)
+    }
+
+    func testHistoryFromOlderVersionsStillLoads() throws {
+        let dir = root.appendingPathComponent("support")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let json = """
+        [{"id":"7E1F5D2C-3B4A-4C5D-8E9F-0A1B2C3D4E5F","date":"2026-11-30T10:00:00Z","restored":false,"failures":[],
+          "records":[{"title":"Cache","originalPath":"/x/Cache","trashedPath":"/t/Cache","bytes":42}]}]
+        """
+        try Data(json.utf8).write(to: dir.appendingPathComponent("history.json"))
+        let loaded = HistoryStore(directory: dir).load()
+        XCTAssertEqual(loaded.first?.records.first?.bytes, 42)
+        XCTAssertNil(loaded.first?.records.first?.fileID)
+    }
+
+    func testIsGoneCoversInsideOnly() {
+        let gone: Set<String> = ["/u/home/Projects"]
+        XCTAssertTrue(Cleaner.isGone("/u/home/Projects", in: gone))
+        XCTAssertTrue(Cleaner.isGone("/u/home/Projects/a/b", in: gone))
+        XCTAssertFalse(Cleaner.isGone("/u/home/Projects2/a", in: gone))
+        XCTAssertFalse(Cleaner.isGone("/u/home", in: gone))
+    }
+
+    func testUnreadableHistoryIsKeptAside() throws {
+        let dir = root.appendingPathComponent("support")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: dir.appendingPathComponent("history.json"))
+        let store = HistoryStore(directory: dir)
+        XCTAssertTrue(store.load().isEmpty)
+        store.save([])
+        let kept = try fm.contentsOfDirectory(atPath: dir.path).filter { $0.hasPrefix("history-unreadable-") }
+        XCTAssertEqual(kept.count, 1)
     }
 
     func testHistoryRoundTrip() throws {
@@ -223,7 +335,7 @@ final class CoreTests: XCTestCase {
         let fs = [a, b].map { Finding(ruleID: "x", area: .junk, url: $0.deletingLastPathComponent(), title: $0.deletingLastPathComponent().lastPathComponent, detail: "", bytes: 1, safety: .safe) }
         let session = await Cleaner(pathGuard: pathGuard, trasher: FakeTrasher(trashDir: trash)).clean(fs)
         try file("Library/Caches/com.example.B/new", bytes: 10)   // B's spot is taken now
-        let result = Cleaner.restore(session)
+        let result = Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
         XCTAssertEqual(result.restored, 1)
         let left = Cleaner.remaining(session, failures: result.failures)
         XCTAssertFalse(left.restored)

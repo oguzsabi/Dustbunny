@@ -57,9 +57,29 @@ final class DuplicatesTests: XCTestCase {
     }
 
     func testNeverAllCopies() throws {
-        let g = DuplicateGroup(files: [URL(fileURLWithPath: "/a"), URL(fileURLWithPath: "/b")], bytes: 1)
-        XCTAssertFalse(DuplicateFinder.wouldRemoveEveryCopy([g], picked: ["/a"]))
-        XCTAssertTrue(DuplicateFinder.wouldRemoveEveryCopy([g], picked: ["/a", "/b"]))
+        let a = try write("Downloads/a", Data([1])), b = try write("Projects/old/b", Data([1]))
+        let g = [a, b]
+        XCTAssertFalse(DuplicateFinder.wouldRemoveEveryCopy([g], picked: [a]))
+        XCTAssertTrue(DuplicateFinder.wouldRemoveEveryCopy([g], picked: [a, b]))
+        // The kept copy goes too when its folder is picked (Space Map).
+        XCTAssertTrue(DuplicateFinder.wouldRemoveEveryCopy([g], picked: [a, root.appendingPathComponent("Projects")]))
+        XCTAssertFalse(DuplicateFinder.wouldRemoveEveryCopy([g], picked: [a, root.appendingPathComponent("Proj")]))
+        // A folder that holds a whole group, with no copy picked, doesn't block the clean.
+        XCTAssertFalse(DuplicateFinder.wouldRemoveEveryCopy([g], picked: [root]))
+    }
+
+    func testHashNeedsEveryByte() throws {
+        let u = try write("short", Data(count: 100))
+        XCTAssertNotNil(DuplicateFinder.hash(u, bytes: 100))
+        XCTAssertNil(DuplicateFinder.hash(u, bytes: 200), "a short read is not a hash")
+        XCTAssertNil(DuplicateFinder.hash(root.appendingPathComponent("missing"), bytes: 1))
+    }
+
+    func testLookAlikesDoNotChain() {
+        // 0~1 and 1~2 are close, 0 and 2 are not: a burst drifting from one photo to another.
+        let d: [[Float]] = [[0, 0.3, 0.6, 0.9], [0.3, 0, 0.3, 0.6], [0.6, 0.3, 0, 0.3], [0.9, 0.6, 0.3, 0]]
+        let g = SimilarImageFinder.groups(count: 4, threshold: 0.4) { d[$0][$1] }
+        XCTAssertEqual(g, [[0, 1], [2, 3]])
     }
 
     // MARK: similar images
@@ -101,33 +121,5 @@ final class DuplicatesTests: XCTestCase {
         let groups = SimilarImageFinder.find(in: [root])
         XCTAssertEqual(groups.count, 1)
         XCTAssertEqual(Set(groups.first?.files.map(\.lastPathComponent) ?? []), [a.lastPathComponent, b.lastPathComponent])
-    }
-}
-
-import SQLite3
-
-final class PermissionsTests: XCTestCase {
-    func testReadsAccessTableReadOnly() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dustbunny-tcc-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let url = dir.appendingPathComponent("TCC.db")
-        var db: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(url.path, &db), SQLITE_OK)
-        let sql = """
-        CREATE TABLE access (service TEXT, client TEXT, client_type INTEGER, auth_value INTEGER, last_modified INTEGER);
-        INSERT INTO access VALUES ('kTCCServiceCamera', 'us.zoom.xos', 0, 2, 1700000000);
-        INSERT INTO access VALUES ('kTCCServiceMicrophone', '/usr/local/bin/tool', 1, 0, 0);
-        INSERT INTO access VALUES ('kTCCServiceSomethingNew', 'x', 0, 2, 0);
-        """
-        XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
-        sqlite3_close(db)
-        let before = try Data(contentsOf: url)
-        let grants = PermissionsReader.read([url, dir.appendingPathComponent("missing.db")])
-        XCTAssertEqual(grants.count, 2)
-        XCTAssertEqual(grants.first { $0.service == "kTCCServiceCamera" }?.allowed, true)
-        XCTAssertEqual(grants.first { $0.service == "kTCCServiceMicrophone" }?.clientIsPath, true)
-        XCTAssertEqual(grants.first { $0.service == "kTCCServiceMicrophone" }?.allowed, false)
-        XCTAssertEqual(try Data(contentsOf: url), before, "read-only")
     }
 }

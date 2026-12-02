@@ -11,6 +11,9 @@ enum SystemTool {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: path)
             p.arguments = args
+            // A fixed environment, so variables set from outside (launchctl setenv DEVELOPER_DIR=…) can't
+            // point xcrun and friends at other programs.
+            p.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory()]
             let out = Pipe()
             p.standardOutput = out
             p.standardError = out
@@ -21,11 +24,18 @@ enum SystemTool {
         }.value
     }
 
+    /// The only commands that run with admin rights. A closed list, so no text ever reaches the AppleScript.
+    enum AdminCommand: String {
+        case flushDNS = "/usr/bin/dscacheutil -flushcache; /usr/bin/killall -HUP mDNSResponder"
+        case reindexSpotlight = "/usr/bin/mdutil -E /"
+        case deleteLocalSnapshots = "/usr/bin/tmutil deletelocalsnapshots /"
+        case purge = "/usr/sbin/purge"
+    }
+
     /// Runs one of the fixed maintenance commands with admin rights. macOS shows its own password dialog;
     /// Dustbunny never sees the password.
-    static func runAsAdmin(_ command: String) async -> Result {
-        let script = "do shell script \"\(command)\" with administrator privileges"
-        return await run("/usr/bin/osascript", ["-e", script])
+    static func runAsAdmin(_ command: AdminCommand) async -> Result {
+        await run("/usr/bin/osascript", ["-e", "do shell script \"\(command.rawValue)\" with administrator privileges"])
     }
 }
 
@@ -54,7 +64,7 @@ struct LoginItemsView: View {
             .frame(maxWidth: 880)
             .frame(maxWidth: .infinity)
         }
-        .task { items = await Task.detached { LaunchItems.list(home: FileManager.default.homeDirectoryForCurrentUser) }.value }
+        .task { items = await Task.detached { LaunchItems.list(home: AppModel.home) }.value }
     }
 
     @ViewBuilder
@@ -81,14 +91,8 @@ struct LaunchRow: View {
     var body: some View {
         let picked = model.selected.contains(item.id)
         HStack(spacing: 12) {
-            Button { toggle(picked) } label: {
-                Image(systemName: !item.removable ? "lock.circle" : picked ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 18))
-                    .foregroundStyle(!item.removable ? Theme.muted.opacity(0.4) : picked ? Theme.peach : Theme.muted.opacity(0.5))
-            }
-            .buttonStyle(.plain)
-            .disabled(!item.removable)
-            .help(item.removable ? "Pick to move to the Trash" : "Not yours to remove here")
+            PickButton(picked: picked, name: LaunchItems.displayName(item), tint: Theme.peach,
+                       locked: item.removable ? nil : "Not yours to remove here") { toggle(picked) }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(LaunchItems.displayName(item)).font(.rounded(13.5, .semibold)).foregroundStyle(Theme.ink)
@@ -104,25 +108,18 @@ struct LaunchRow: View {
                 }
             }
             Spacer()
-            Button { model.reveal(item.plist) } label: { Image(systemName: "magnifyingglass") }
-                .buttonStyle(.borderless).help("Show in Finder")
+            RevealButton(url: item.plist)
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
     }
 
     private func toggle(_ picked: Bool) {
-        if picked {
-            model.selected.remove(item.id)
-            model.extra.removeAll { $0.id == item.id }
-            return
-        }
+        if picked { return model.unpick([item.id], in: .loginItems) }
         guard item.removable, model.trashRefusal(item.plist) == nil else { return }
-        model.extra.removeAll { $0.id == item.id }
-        model.extra.append(Finding(ruleID: "launch-agent", area: .loginItems, url: item.plist,
-                                   title: LaunchItems.displayName(item), detail: item.plist.tildePath(home: model.home),
-                                   bytes: DiskSize.allocated(item.plist), safety: .review,
-                                   note: "Stops starting at your next login."))
-        model.selected.insert(item.id)
+        model.pick(Finding(ruleID: ManualRule.launchAgent, area: .loginItems, url: item.plist,
+                           title: LaunchItems.displayName(item), detail: item.plist.tildePath(home: model.home),
+                           bytes: DiskSize.allocated(item.plist), safety: .review,
+                           note: "Stops starting at your next login."))
     }
 }
 
@@ -173,16 +170,17 @@ struct MaintenanceView: View {
         var permanent: Bool { self == .snapshots || self == .simulators }
     }
 
-    private var hasDevTools: Bool {
+    /// Checked once per launch.
+    private static let hasDevTools: Bool = {
         FileManager.default.fileExists(atPath: "/Applications/Xcode.app")
             || FileManager.default.fileExists(atPath: "/Library/Developer/CommandLineTools/usr/bin/simctl")
-    }
+    }()
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 ScreenHeader(screen: .maintenance, subtitle: "Small fixes macOS has tools for. Each runs only when you press it.") { EmptyView() }
-                ForEach(Task_.allCases.filter { $0 != .simulators || hasDevTools }) { t in card(t) }
+                ForEach(Task_.allCases.filter { $0 != .simulators || Self.hasDevTools }) { t in card(t) }
             }
             .padding(28)
             .frame(maxWidth: 820)
@@ -238,7 +236,7 @@ struct MaintenanceView: View {
     private func refreshCounts() async {
         let snap = await SystemTool.run("/usr/bin/tmutil", ["listlocalsnapshots", "/"])
         snapshots = snap.output.split(separator: "\n").map(String.init).filter { $0.contains("com.apple.TimeMachine") }
-        if hasDevTools {
+        if Self.hasDevTools {
             let sims = await SystemTool.run("/usr/bin/xcrun", ["simctl", "list", "devices", "unavailable"])
             unavailableSims = sims.ok ? sims.output.split(separator: "\n").filter { $0.contains("(unavailable") }.count : nil
         }
@@ -248,10 +246,10 @@ struct MaintenanceView: View {
         running = t
         let r: SystemTool.Result
         switch t {
-        case .flushDNS: r = await SystemTool.runAsAdmin("dscacheutil -flushcache; killall -HUP mDNSResponder")
-        case .spotlight: r = await SystemTool.runAsAdmin("mdutil -E /")
-        case .snapshots: r = await SystemTool.runAsAdmin("tmutil deletelocalsnapshots /")
-        case .memory: r = await SystemTool.runAsAdmin("purge")
+        case .flushDNS: r = await SystemTool.runAsAdmin(.flushDNS)
+        case .spotlight: r = await SystemTool.runAsAdmin(.reindexSpotlight)
+        case .snapshots: r = await SystemTool.runAsAdmin(.deleteLocalSnapshots)
+        case .memory: r = await SystemTool.runAsAdmin(.purge)
         case .launchServices:
             r = await SystemTool.run("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
                                      ["-kill", "-r", "-domain", "local", "-domain", "system", "-domain", "user"])

@@ -14,22 +14,16 @@ final class UninstallerModel {
     /// Sizes are all in; until then the list stays in name order so rows don't jump under the pointer.
     var measured = false
 
-    /// Apple apps that come with macOS can't be removed; these can, and the App Store brings them back.
-    nonisolated static let removableApple: Set<String> = [
-        "com.apple.iMovieApp", "com.apple.garageband10", "com.apple.iWork.Keynote", "com.apple.iWork.Pages",
-        "com.apple.iWork.Numbers", "com.apple.FinalCut", "com.apple.logic10", "com.apple.motionapp",
-        "com.apple.Compressor", "com.apple.dt.Xcode", "com.apple.configurator.ui",
-    ]
-
     /// Without Full Disk Access, measuring other apps' containers makes macOS ask, so their size stays unknown.
     func load(folders: [URL], home: URL, fullDiskAccess: Bool) {
         guard !loading else { return }
         loading = true
+        measured = false
         Task {
             let found = await Task.detached(priority: .userInitiated) {
                 AppTraces.installedApps(in: folders).filter {
-                    (!$0.bundleID.hasPrefix("com.apple.") || Self.removableApple.contains($0.bundleID))
-                        && !$0.bundleID.lowercased().contains("dustbunny")
+                    let id = $0.bundleID.lowercased()
+                    return (!AppTraces.isApple(id) || AppTraces.removableApple.contains($0.bundleID)) && !id.contains("dustbunny")
                 }
             }.value
             apps = found
@@ -62,8 +56,8 @@ final class UninstallerModel {
     }
 
     func removeTrashed(_ paths: Set<String>) {
-        apps.removeAll { paths.contains(PathGuardResolved.path($0.url)) }
-        for (k, list) in traces { traces[k] = list.filter { !paths.contains(PathGuardResolved.path($0.url)) } }
+        apps.removeAll { Cleaner.isGone(PathGuard.resolveParent($0.url).path, in: paths) }
+        for (k, list) in traces { traces[k] = list.filter { !Cleaner.isGone(PathGuard.resolveParent($0.url).path, in: paths) } }
     }
 }
 
@@ -80,7 +74,12 @@ struct UninstallerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             ScreenHeader(screen: .uninstaller,
-                         subtitle: "Remove an app and the files it keeps around your Mac. Everything goes to the Trash.") { EmptyView() }
+                         subtitle: "Remove an app and the files it keeps around your Mac. Everything goes to the Trash.") {
+                if u.measured {
+                    Button("Look again") { u.load(folders: model.applicationFolders, home: model.home, fullDiskAccess: model.hasFullDiskAccess) }
+                        .buttonStyle(SoftButtonStyle())
+                }
+            }
             if !u.loaded {
                 EmptyState(mood: u.loading ? .busy : .calm, title: u.loading ? "Finding your apps…" : "Your apps",
                            text: "") { if u.loading { ProgressView().controlSize(.small) } }
@@ -117,10 +116,12 @@ struct UninstallerView: View {
 
     private var sorted: [InstalledApp] {
         let list = search.isEmpty ? u.apps : u.apps.filter { $0.name.localizedCaseInsensitiveContains(search) }
+        guard sort != .name, u.measured else { return list }
         switch sort {
         case .name: return list
-        case _ where !u.measured: return list
-        case .size: return list.sorted { (u.total($0) ?? 0) > (u.total($1) ?? 0) }
+        case .size:
+            let totals = Dictionary(list.map { ($0.id, u.total($0) ?? 0) }, uniquingKeysWith: { a, _ in a })
+            return list.sorted { totals[$0.id, default: 0] > totals[$1.id, default: 0] }
         case .used: return list.sorted { (u.lastUsed[$0.id] ?? .distantPast) < (u.lastUsed[$1.id] ?? .distantPast) }
         }
     }
@@ -140,14 +141,9 @@ struct AppRow: View {
         let blocked = model.running.contains { $0.bundleID == app.bundleID } ? app.name : nil
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Button { if let traces { model.toggleUninstall(app, traces: traces) } } label: {
-                    Image(systemName: picked ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 20))
-                        .foregroundStyle(picked ? Theme.sky : Theme.muted.opacity(0.5))
+                PickButton(picked: picked, name: app.name, tint: Theme.sky, size: 20, disabled: traces == nil || blocked != nil) {
+                    if let traces { model.toggleUninstall(app, traces: traces) }
                 }
-                .buttonStyle(.plain)
-                .disabled(traces == nil || blocked != nil)
-                .accessibilityLabel("\(picked ? "Picked" : "Not picked"): \(app.name)")
 
                 Image(nsImage: NSWorkspace.shared.icon(forFile: app.url.path)).resizable().frame(width: 32, height: 32)
                 VStack(alignment: .leading, spacing: 2) {
@@ -217,23 +213,17 @@ struct TraceRow: View {
         let inList = model.extra.contains { $0.area == .uninstall && $0.id == id }
         let picked = model.selected.contains(id)
         HStack(spacing: 10) {
-            Button {
+            PickButton(picked: picked, name: label ?? url.lastPathComponent, tint: Theme.sky, size: 14, disabled: !inList || label != nil) {
                 if picked { model.selected.remove(id) } else if inList { model.selected.insert(id) }
-            } label: {
-                Image(systemName: picked ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(picked ? Theme.sky : Theme.muted.opacity(0.5))
             }
-            .buttonStyle(.plain)
-            .disabled(!inList || label != nil)
             VStack(alignment: .leading, spacing: 1) {
                 Text(label ?? url.lastPathComponent).font(.rounded(12.5, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
                 Text(url.deletingLastPathComponent().tildePath(home: model.home))
                     .font(.system(size: 10.5, design: .monospaced)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
             }
-            if !exact { Pill(text: "Same name, check", color: Theme.peach) }
+            if !exact { Pill(text: "Check first", color: Theme.peach) }
             Spacer()
-            Button { model.reveal(url) } label: { Image(systemName: "magnifyingglass") }
-                .buttonStyle(.borderless).help("Show in Finder")
+            RevealButton(url: url)
             Text(bytes > 0 ? Bytes.format(bytes) : "–").font(.rounded(12, .semibold)).monospacedDigit().foregroundStyle(Theme.muted)
                 .frame(width: 70, alignment: .trailing)
         }

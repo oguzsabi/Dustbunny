@@ -24,7 +24,8 @@ mkdir -p "$STAGE/.background"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 
-# Background at 1x and 2x, merged so Retina screens get the sharp one
+# Background at 1x and 2x, merged so Retina screens get the sharp one (the app only writes new files)
+rm -f build/dmg-bg.png build/dmg-bg@2x.png
 "$APP/Contents/MacOS/Dustbunny" --render-dmg-background build/dmg-bg.png 1
 "$APP/Contents/MacOS/Dustbunny" --render-dmg-background build/dmg-bg@2x.png 2
 tiffutil -cathidpicheck build/dmg-bg.png build/dmg-bg@2x.png -out "$STAGE/.background/background.tiff" 2>/dev/null
@@ -70,5 +71,7 @@ rm -rf "$STAGE"
 
 if [[ -n "${SIGN_IDENTITY:-}" ]]; then
   codesign --force --timestamp --sign "$SIGN_IDENTITY" "$DMG"
+  echo "Built $PWD/$DMG"
+else
+  echo "Built $PWD/$DMG (unsigned and not notarized: for testing only; scripts/release.sh makes the one to share)"
 fi
-echo "Built $PWD/$DMG"

@@ -59,14 +59,7 @@ struct TipsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 16) {
-                    IconBlob(symbol: "lightbulb.fill", color: Theme.butter, size: 54)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Tips").font(.rounded(26, .bold)).foregroundStyle(Theme.ink)
-                        Text("Some space is best cleared with the app that owns it. I'll show you where.")
-                            .font(.rounded(14)).foregroundStyle(Theme.muted)
-                    }
-                }
+                ScreenHeader(screen: .tips, subtitle: "Some space is best cleared with the app that owns it. I'll show you where.") { EmptyView() }
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
                     ForEach(tips) { tip in tipCard(tip) }
                 }
@@ -134,15 +127,7 @@ struct HistoryView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 16) {
-                    IconBlob(symbol: "clock.arrow.circlepath", color: Theme.mint, size: 54)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("History").font(.rounded(26, .bold)).foregroundStyle(Theme.ink)
-                        Text("Changed your mind? Put things back, as long as they're still in the Trash.")
-                            .font(.rounded(14)).foregroundStyle(Theme.muted)
-                    }
-                    Spacer()
-                }
+                ScreenHeader(screen: .history, subtitle: "Changed your mind? Put things back, as long as they're still in the Trash.") { EmptyView() }
                 HStack {
                     Button { model.openTrash() } label: { Label("Open Trash", systemImage: "trash") }
                         .buttonStyle(SoftButtonStyle())
@@ -193,7 +178,7 @@ struct HistoryView: View {
             .frame(maxWidth: 820)
             .frame(maxWidth: .infinity)
         }
-        .emptyTrashAlert(isPresented: $confirmEmpty) { model.emptyTrash() }
+        .emptyTrashAlert(isPresented: $confirmEmpty) { Task { await model.emptyTrash() } }
     }
 }
 
@@ -245,12 +230,6 @@ struct SettingsView: View {
     }
 
     private func addFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = true
-        if panel.runModal() == .OK {
-            for u in panel.urls where !model.projectRoots.contains(u) { model.projectRoots.append(u) }
-        }
+        for u in chooseFolders() where !model.projectRoots.contains(u) { model.projectRoots.append(u) }
     }
 }

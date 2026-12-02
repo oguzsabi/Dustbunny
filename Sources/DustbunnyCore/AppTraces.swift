@@ -12,7 +12,8 @@ public struct InstalledApp: Identifiable, Hashable, Sendable {
 /// Something an app keeps in the Library.
 public struct AppTrace: Hashable, Sendable {
     public let url: URL
-    /// Matched by bundle ID, so it surely belongs to the app. Name matches are only likely.
+    /// Named exactly after the bundle ID, so it surely belongs to the app. Helper names
+    /// ("com.app.id.helper") and name matches are only likely: a sibling app (Chrome and Chrome Canary) shares the prefix.
     public let exact: Bool
 }
 
@@ -63,12 +64,27 @@ public enum AppTraces {
         return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
+    /// Apple apps that come with macOS can't be removed; these can, and the App Store brings them back.
+    public static let removableApple: Set<String> = [
+        "com.apple.iMovieApp", "com.apple.garageband10", "com.apple.iWork.Keynote", "com.apple.iWork.Pages",
+        "com.apple.iWork.Numbers", "com.apple.FinalCut", "com.apple.logic10", "com.apple.motionapp",
+        "com.apple.Compressor", "com.apple.dt.Xcode", "com.apple.configurator.ui",
+    ]
+
+    /// True for Apple's own bundle IDs and the Library entries named after them, in any letter case.
+    public static func isApple(_ lowercasedID: String) -> Bool {
+        lowercasedID == "com.apple" || lowercasedID.hasPrefix("com.apple.") || lowercasedID.contains(".com.apple.")
+            || lowercasedID.hasPrefix("is.workflow.")
+    }
+
     /// Library items that belong to `app`.
     public static func traces(of app: InstalledApp, home: URL) -> [AppTrace] {
         let fm = FileManager.default
-        let id = app.bundleID
-        let lid = id.lowercased()
+        let lid = app.bundleID.lowercased()
         let lname = app.name.lowercased()
+        // Only Apple's removable apps reach Apple-named data; an app claiming an ID like Apple's
+        // ("Com.Apple.Safari", "com.apple") gets nothing there.
+        let appIsApple = removableApple.contains(app.bundleID)
         var found: [String: AppTrace] = [:]
 
         for place in places {
@@ -76,22 +92,25 @@ public enum AppTraces {
             guard let names = try? fm.contentsOfDirectory(atPath: dir.path) else { continue }
             for name in names {
                 let l = name.lowercased()
-                var exact = l == lid + place.suffix.lowercased()
-                if !exact && place.helpers && l.hasPrefix(lid + ".") { exact = true }
+                if isApple(l) && !appIsApple { continue }
+                let exact = l == lid + place.suffix.lowercased()
+                let helper = !exact && place.helpers && l.hasPrefix(lid + ".")
                 let byName = place.byName && name.count >= 3 && l == lname
-                guard exact || byName else { continue }
+                guard exact || helper || byName else { continue }
                 let url = dir.appendingPathComponent(name)
                 if found[url.path] == nil { found[url.path] = AppTrace(url: url, exact: exact) }
             }
         }
-        // Group containers are named "TEAMID.bundle.id" or "group.bundle.id".
+        // Group containers are named "TEAMID.bundle.id" (a 10-character team ID) or "group.bundle.id".
         let groups = home.appendingPathComponent("Library/Group Containers")
         for name in (try? fm.contentsOfDirectory(atPath: groups.path)) ?? [] {
             let l = name.lowercased()
-            if l == "group." + lid || l.hasSuffix("." + lid) {
-                let url = groups.appendingPathComponent(name)
-                found[url.path] = AppTrace(url: url, exact: true)
-            }
+            guard l.hasSuffix("." + lid), !(isApple(l) && !appIsApple) else { continue }
+            let prefix = name.dropLast(lid.count + 1)
+            let isTeam = prefix.count == 10 && prefix.allSatisfy { $0.isUppercase || $0.isNumber }
+            guard prefix.lowercased() == "group" || isTeam else { continue }
+            let url = groups.appendingPathComponent(name)
+            found[url.path] = AppTrace(url: url, exact: true)
         }
         return found.values.sorted { $0.url.path < $1.url.path }
     }
@@ -125,7 +144,7 @@ public enum AppTraces {
             for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] {
                 guard let id = bundleID(fromEntry: name, folder: folder) else { continue }
                 let l = id.lowercased()
-                if l.hasPrefix("com.apple.") || l.hasPrefix("group.com.apple.") || l.contains("dustbunny") { continue }
+                if isApple(l) || l.hasPrefix("group.com.apple.") || l.contains("dustbunny") { continue }
                 // Belongs to an installed app, or to one of its helpers.
                 if installed.contains(where: { l == $0 || l.hasPrefix($0 + ".") || $0.hasPrefix(l + ".") }) { continue }
                 if appExists(id) { continue }

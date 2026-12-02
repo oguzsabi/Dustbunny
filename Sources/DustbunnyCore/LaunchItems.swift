@@ -11,8 +11,8 @@ public struct LaunchItem: Identifiable, Hashable, Sendable {
     public let keepsAlive: Bool
     public let disabled: Bool
     public var id: String { plist.path }
-    /// The program it starts no longer exists.
-    public var isBroken: Bool { program.map { !FileManager.default.fileExists(atPath: $0) } ?? false }
+    /// The program it starts no longer exists. A bare name ("python3") is looked up on PATH by launchd, so it isn't judged.
+    public var isBroken: Bool { program.map { $0.hasPrefix("/") && !FileManager.default.fileExists(atPath: $0) } ?? false }
     /// Only your own agents can be moved; the others belong to the system or an installer.
     public var removable: Bool { scope == .user }
 }

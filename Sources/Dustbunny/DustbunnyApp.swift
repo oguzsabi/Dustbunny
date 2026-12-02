@@ -21,19 +21,28 @@ enum Main {
     /// The picture behind the icons in the disk image window (660×400 points).
     @MainActor
     static func renderDMGBackground(to url: URL, scale: Double) {
-        let r = ImageRenderer(content: DMGBackground().environment(\.colorScheme, .light))
-        r.scale = scale
-        guard let cg = r.cgImage else { fputs("render failed\n", stderr); exit(1) }
-        try? NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])?.write(to: url)
+        render(DMGBackground(), scale: scale, to: url)
     }
 
     @MainActor
     static func renderIcon(to url: URL) {
-        let r = ImageRenderer(content: AppIconArt())
-        r.scale = 1
+        render(AppIconArt(), scale: 1, to: url)
+    }
+
+    /// Draws `view` in light mode and writes it as a new PNG.
+    @MainActor
+    private static func render(_ view: some View, scale: Double, to url: URL) {
+        let r = ImageRenderer(content: view.environment(\.colorScheme, .light))
+        r.scale = scale
         guard let cg = r.cgImage else { fputs("render failed\n", stderr); exit(1) }
-        let rep = NSBitmapImageRep(cgImage: cg)
-        try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        writeNew(NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]), to: url)
+    }
+
+    /// The build scripts call these flags on the shipped app, so anyone could too. Only ever create a new file:
+    /// never overwrite one or follow a symlink with the app's folder access.
+    static func writeNew(_ data: Data?, to url: URL) {
+        guard let data else { fputs("render failed\n", stderr); exit(1) }
+        do { try data.write(to: url, options: .withoutOverwriting) } catch { fputs("\(error.localizedDescription)\n", stderr); exit(1) }
     }
 }
 
@@ -112,7 +121,7 @@ struct RootView: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                if model.screen.showsCleanBar, !model.selectedFindings.isEmpty || model.screen.isArea { CleanBar() }
+                if model.screen.showsCleanBar, !model.selectedFindings.isEmpty || { if case .area = model.screen { true } else { false } }() { CleanBar() }
             }
         }
         .sheet(isPresented: $model.showConfirm, onDismiss: { model.showResult = false }) {
@@ -225,8 +234,9 @@ struct Toast: View {
         .background(Theme.card, in: Capsule())
         .overlay(Capsule().strokeBorder(Theme.cardLine))
         .shadow(color: .black.opacity(0.1), radius: 12, y: 4)
-        .task {
+        .task(id: text) {
             try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
             close()
         }
     }

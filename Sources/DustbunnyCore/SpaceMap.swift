@@ -40,11 +40,7 @@ public final class SpaceNode: Identifiable, @unchecked Sendable {
     public func remove(_ child: SpaceNode) {
         folders.removeAll { $0 === child }
         files.removeAll { $0 === child }
-        var n: SpaceNode? = self
-        while let node = n {
-            node.bytes -= child.bytes
-            n = node.parent
-        }
+        addToSelfAndAncestors(-child.bytes)
     }
 
     /// Fills a folder that was too deep for the first scan with the result of scanning it on its own.
@@ -58,9 +54,15 @@ public final class SpaceNode: Identifiable, @unchecked Sendable {
         notExpanded = false
         skipped = nil
         for c in folders + files { c.parent = self }
+        addToSelfAndAncestors(delta, incomplete: incomplete)
+    }
+
+    /// Adds `delta` bytes to this folder and every folder above it; hidden parts make them all partly hidden.
+    private func addToSelfAndAncestors(_ delta: Int64, incomplete: Bool = false) {
         var n: SpaceNode? = self
         while let node = n {
             node.bytes += delta
+            if incomplete { node.incomplete = true }
             n = node.parent
         }
     }
@@ -206,7 +208,7 @@ public enum SpaceMapScanner {
                 continue
             }
 
-            let size = Int64(v.totalFileAllocatedSize ?? v.fileAllocatedSize ?? 0)
+            let size = v.allocatedBytes
             counted += size
             let parentDepth = min(level - 1, maxDepth, stack.count - 1)
             let parent = stack[parentDepth]

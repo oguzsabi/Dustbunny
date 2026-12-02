@@ -27,7 +27,7 @@ cp "$BIN" "$APP/Contents/MacOS/Dustbunny"
 
 # App icon, drawn by the app itself
 ICONSET="build/AppIcon.iconset"
-rm -rf "$ICONSET" && mkdir -p "$ICONSET"
+rm -rf "$ICONSET" build/icon-1024.png && mkdir -p "$ICONSET"
 "$BIN" --render-icon build/icon-1024.png
 for s in 16 32 128 256 512; do
   sips -z $s $s build/icon-1024.png --out "$ICONSET/icon_${s}x${s}.png" >/dev/null

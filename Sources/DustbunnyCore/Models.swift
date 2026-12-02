@@ -51,17 +51,16 @@ public enum Area: String, CaseIterable, Codable, Sendable, Identifiable {
         case .leftovers: return "Settings and data left behind by apps that are no longer on this Mac."
         case .largeFiles: return "Big files in your personal folders. Only you know if you still need them."
         case .downloads: return "Things you downloaded a while ago and haven't opened since."
-        case .spaceMap: return "Things you picked while exploring your disk."
-        case .uninstall: return "Apps and everything they left around your Mac."
-        case .duplicates: return "Extra copies of the same file."
-        case .similarImages: return "Photos that look almost the same."
-        case .loginItems: return "Things that start on their own when you log in."
+        // These have screens of their own, with their own header.
+        case .spaceMap, .uninstall, .duplicates, .similarImages, .loginItems: return ""
         case .privacy: return "Browsing history and cookies your browsers keep."
         }
     }
 
-    /// Part of the one-click Smart Scan. The others have their own scan button,
-    /// because macOS asks permission for those folders.
+    /// Part of the one-click Smart Scan. The other areas are scanned on their own screen: macOS asks
+    /// permission for their folders, or they're tools (Space Map, Uninstaller, Duplicates…).
+    public static let smartScan = allCases.filter(\.inSmartScan)
+
     public var inSmartScan: Bool {
         switch self {
         case .largeFiles, .downloads, .mail, .spaceMap, .uninstall, .duplicates, .similarImages, .loginItems, .privacy: return false
@@ -71,13 +70,11 @@ public enum Area: String, CaseIterable, Codable, Sendable, Identifiable {
 }
 
 /// How careful the person needs to be.
-public enum Safety: Int, Codable, Sendable, Comparable {
+public enum Safety: Int, Codable, Sendable {
     /// Rebuilt automatically. Pre-selected.
     case safe = 0
     /// Probably fine, but look first. Never pre-selected.
     case review = 1
-
-    public static func < (a: Safety, b: Safety) -> Bool { a.rawValue < b.rawValue }
 
     public var label: String {
         switch self {
@@ -121,9 +118,14 @@ public struct Finding: Identifiable, Hashable, Sendable {
 public struct RunningApp: Sendable, Hashable {
     public let bundleID: String
     public let name: String
+    /// Lowercased once here: the matcher runs for every row on every redraw.
+    let lowerBundleID: String
+    let lowerName: String
     public init(bundleID: String, name: String) {
         self.bundleID = bundleID
         self.name = name
+        lowerBundleID = bundleID.lowercased()
+        lowerName = name.lowercased()
     }
 }
 
@@ -134,8 +136,8 @@ public enum RunningAppMatcher {
             let hint = raw.lowercased()
             guard hint.count >= 3 else { continue }
             for app in running {
-                let bid = app.bundleID.lowercased()
-                let name = app.name.lowercased()
+                let bid = app.lowerBundleID
+                let name = app.lowerName
                 if bid == hint || bid.hasPrefix(hint + ".") || hint.hasPrefix(bid + ".") { return app.name }
                 // Short names ("Pen") only match whole words at the start ("pen-updater").
                 if name.count >= 3 && (name == hint || ["-", ".", " ", "_"].contains(where: { hint.hasPrefix(name + $0) })) {
@@ -149,11 +151,11 @@ public enum RunningAppMatcher {
 }
 
 public enum Bytes {
-    public static func format(_ bytes: Int64) -> String {
+    public static func format<T: BinaryInteger>(_ bytes: T) -> String {
         let f = ByteCountFormatter()
         f.countStyle = .file
         f.allowedUnits = [.useKB, .useMB, .useGB, .useTB]
-        return f.string(fromByteCount: bytes)
+        return f.string(fromByteCount: Int64(clamping: bytes))
     }
 }
 

@@ -12,29 +12,18 @@ struct MonitorScenes: Scene {
         }
         .menuBarExtraStyle(.window)
 
-        Window("Memory", id: MonitorWindowID.memory) { MemoryDetailView() }
-            .windowStyle(.hiddenTitleBar)
-            .defaultSize(width: 600, height: 760)
-            .windowResizability(.contentMinSize)
+        detailWindow("Memory", id: MonitorWindowID.memory, width: 600, height: 760) { MemoryDetailView() }
+        detailWindow("Processor", id: MonitorWindowID.cpu, width: 600, height: 780) { CPUDetailView() }
+        detailWindow("Battery", id: MonitorWindowID.battery, width: 520, height: 600) { BatteryDetailView() }
+        detailWindow("Network", id: MonitorWindowID.network, width: 560, height: 680) { NetworkDetailView() }
+        detailWindow("Storage", id: MonitorWindowID.storage, width: 540, height: 520) { StorageDetailView() }
+    }
 
-        Window("Processor", id: MonitorWindowID.cpu) { CPUDetailView() }
+    private func detailWindow<C: View>(_ title: String, id: String, width: CGFloat, height: CGFloat,
+                                       @ViewBuilder _ content: @escaping () -> C) -> some Scene {
+        Window(title, id: id, content: content)
             .windowStyle(.hiddenTitleBar)
-            .defaultSize(width: 600, height: 780)
-            .windowResizability(.contentMinSize)
-
-        Window("Battery", id: MonitorWindowID.battery) { BatteryDetailView() }
-            .windowStyle(.hiddenTitleBar)
-            .defaultSize(width: 520, height: 600)
-            .windowResizability(.contentMinSize)
-
-        Window("Network", id: MonitorWindowID.network) { NetworkDetailView() }
-            .windowStyle(.hiddenTitleBar)
-            .defaultSize(width: 560, height: 680)
-            .windowResizability(.contentMinSize)
-
-        Window("Storage", id: MonitorWindowID.storage) { StorageDetailView() }
-            .windowStyle(.hiddenTitleBar)
-            .defaultSize(width: 540, height: 520)
+            .defaultSize(width: width, height: height)
             .windowResizability(.contentMinSize)
     }
 }

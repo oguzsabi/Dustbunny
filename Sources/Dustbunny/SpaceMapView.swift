@@ -19,21 +19,11 @@ final class SpaceMapModel {
     private var task: Task<Void, Never>?
 
     func start(_ url: URL) {
-        cancel()
-        scanning = true
-        progress = nil
-        lastProgressAt = Date()
         root = nil
         current = nil
-        let avoid = self.avoid
-        task = Task {
-            let tree = await Task.detached(priority: .userInitiated) {
-                SpaceMapScanner.scan(url, avoid: avoid) { p in Task { @MainActor in self.progress = p } }
-            }.value
-            guard !Task.isCancelled else { return }
+        scan(url) { tree in
             self.root = tree
             self.current = tree
-            self.scanning = false
         }
     }
 
@@ -51,26 +41,39 @@ final class SpaceMapModel {
     }
 
     func deeper(_ node: SpaceNode) {
-        scanning = true
-        progress = nil
-        let url = node.url
-        let avoid = self.avoid
-        task = Task {
-            let sub = await Task.detached(priority: .userInitiated) {
-                SpaceMapScanner.scan(url, avoid: avoid) { p in Task { @MainActor in self.progress = p } }
-            }.value
-            guard !Task.isCancelled else { return }
+        scan(node.url) { sub in
             node.graft(sub)
-            self.scanning = false
             self.revision += 1
         }
     }
 
+    /// Stops any walk in progress, walks `url` off the main actor, then hands the tree to `done`.
+    private func scan(_ url: URL, done: @escaping @MainActor (SpaceNode) -> Void) {
+        cancel()
+        scanning = true
+        progress = nil
+        lastProgressAt = Date()
+        let avoid = self.avoid
+        task = Task {
+            let tree = await SpaceMapModel.cancellable {
+                SpaceMapScanner.scan(url, avoid: avoid) { p in Task { @MainActor in self.progress = p } }
+            }
+            guard !Task.isCancelled else { return }
+            done(tree)
+            self.scanning = false
+        }
+    }
+
+    /// Runs `work` off the main actor. A detached task doesn't inherit cancellation, so pass it on:
+    /// otherwise Stop leaves the walk running (and macOS keeps asking for folder access).
+    nonisolated static func cancellable<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        let inner = Task.detached(priority: .userInitiated) { work() }
+        return await withTaskCancellationHandler { await inner.value } onCancel: { inner.cancel() }
+    }
+
     var trail: [SpaceNode] {
-        var out: [SpaceNode] = []
-        var n = current
-        while let node = n { out.insert(node, at: 0); n = node.parent }
-        return out
+        guard let current else { return [] }
+        return Array(sequence(first: current, next: \.parent).reversed())
     }
 
     /// Drops items that went to the Trash from the map.
@@ -79,7 +82,10 @@ final class SpaceMapModel {
         for p in paths {
             if let node = root.node(at: URL(fileURLWithPath: p)), let parent = node.parent {
                 parent.remove(node)
-                if current === node { current = parent }
+                // Looking at it, or at a folder inside it: step out to what's still there.
+                var c = current
+                while let n = c, n !== node { c = n.parent }
+                if c === node { current = parent }
             }
         }
         revision += 1
@@ -164,48 +170,48 @@ struct SpaceMapView: View {
             breadcrumbs
             if let reason = node.skipped {
                 skippedCard(node, reason)
-            } else if node.incomplete && !model.hasFullDiskAccess {
-                Callout(symbol: "lock.fill", color: Theme.peach,
-                        text: "Some folders here are hidden from Dustbunny, so the real size is bigger. Turn on Full Disk Access to see them.")
-            }
-            if node.skipped == nil {
-            HStack(alignment: .top, spacing: 18) {
-                Card {
-                    VStack(spacing: 10) {
-                        Donut(node: node)
-                            .frame(width: 220, height: 220)
-                        Text(node.name).font(.rounded(15, .bold)).foregroundStyle(Theme.ink).lineLimit(1)
-                        Text(Bytes.format(node.bytes)).font(.rounded(13)).foregroundStyle(Theme.muted)
-                        Button("Show in Finder") { model.reveal(node.url) }.buttonStyle(SoftButtonStyle())
-                    }
+            } else {
+                if node.incomplete && !model.hasFullDiskAccess {
+                    Callout(symbol: "lock.fill", color: Theme.peach,
+                            text: "Some folders here are hidden from Dustbunny, so the real size is bigger. Turn on Full Disk Access to see them.")
                 }
-                .frame(width: 270)
+                HStack(alignment: .top, spacing: 18) {
+                    Card {
+                        VStack(spacing: 10) {
+                            Donut(node: node)
+                                .frame(width: 220, height: 220)
+                            Text(node.name).font(.rounded(15, .bold)).foregroundStyle(Theme.ink).lineLimit(1)
+                            Text(Bytes.format(node.bytes)).font(.rounded(13)).foregroundStyle(Theme.muted)
+                            Button("Show in Finder") { model.reveal(node.url) }.buttonStyle(SoftButtonStyle())
+                        }
+                    }
+                    .frame(width: 270)
 
-                Card(padding: 0) {
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            let kids = node.children
-                            ForEach(kids) { child in
-                                SpaceRow(node: child, parentBytes: max(node.bytes, 1))
-                                Divider().overlay(Theme.cardLine)
-                            }
-                            if node.looseCount > 0 {
-                                HStack {
-                                    Image(systemName: "doc.on.doc").frame(width: 28).foregroundStyle(Theme.muted)
-                                    Text("\(node.looseCount.formatted()) smaller files").font(.rounded(13)).foregroundStyle(Theme.muted)
-                                    Spacer()
-                                    Text(Bytes.format(node.looseBytes)).font(.rounded(13, .semibold)).foregroundStyle(Theme.muted)
+                    Card(padding: 0) {
+                        ScrollView {
+                            LazyVStack(spacing: 0) {
+                                let kids = node.children
+                                ForEach(kids) { child in
+                                    SpaceRow(node: child, parentBytes: max(node.bytes, 1))
+                                    Divider().overlay(Theme.cardLine)
                                 }
-                                .padding(.horizontal, 16).padding(.vertical, 10)
-                            }
-                            if kids.isEmpty && node.looseCount == 0 {
-                                Text(node.incomplete ? "Dustbunny can't look inside this folder." : "This folder is empty.")
-                                    .font(.rounded(13)).foregroundStyle(Theme.muted).padding(30)
+                                if node.looseCount > 0 {
+                                    HStack {
+                                        Image(systemName: "doc.on.doc").frame(width: 28).foregroundStyle(Theme.muted)
+                                        Text("\(node.looseCount.formatted()) smaller files").font(.rounded(13)).foregroundStyle(Theme.muted)
+                                        Spacer()
+                                        Text(Bytes.format(node.looseBytes)).font(.rounded(13, .semibold)).foregroundStyle(Theme.muted)
+                                    }
+                                    .padding(.horizontal, 16).padding(.vertical, 10)
+                                }
+                                if kids.isEmpty && node.looseCount == 0 {
+                                    Text(node.incomplete ? "Dustbunny can't look inside this folder." : "This folder is empty.")
+                                        .font(.rounded(13)).foregroundStyle(Theme.muted).padding(30)
+                                }
                             }
                         }
                     }
                 }
-            }
             }
         }
     }
@@ -227,22 +233,26 @@ struct SpaceMapView: View {
     private var breadcrumbs: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 4) {
-                ForEach(Array(map.trail.enumerated()), id: \.offset) { i, n in
+                let trail = map.trail
+                ForEach(Array(trail.enumerated()), id: \.offset) { i, n in
+                    let last = i == trail.count - 1
                     if i > 0 { Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.muted) }
-                    Button(i == 0 ? (n.url.tildePath(home: model.home) == "~" ? "Home" : n.url.tildePath(home: model.home)) : n.name) { map.current = n }
+                    Button(i == 0 ? rootLabel(n) : n.name) { map.current = n }
                         .buttonStyle(.plain)
-                        .font(.rounded(13, i == map.trail.count - 1 ? .bold : .medium))
-                        .foregroundStyle(i == map.trail.count - 1 ? Theme.ink : Theme.lavender)
+                        .font(.rounded(13, last ? .bold : .medium))
+                        .foregroundStyle(last ? Theme.ink : Theme.lavender)
                 }
             }
         }
     }
 
+    private func rootLabel(_ n: SpaceNode) -> String {
+        let path = n.url.tildePath(home: model.home)
+        return path == "~" ? "Home" : path
+    }
+
     private func chooseFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        if panel.runModal() == .OK, let url = panel.url { map.start(url) }
+        if let url = chooseFolders(multiple: false).first { map.start(url) }
     }
 }
 
@@ -253,18 +263,11 @@ struct SpaceRow: View {
     @State private var hover = false
 
     var body: some View {
-        let refusal = model.trashRefusal(node.url)
         let picked = model.selected.contains(node.url.path)
+        let refusal = model.trashRefusal(node.url) ?? (picked ? nil : RunningAppMatcher.blockingApp(
+            for: SpaceMapOwners.hints(for: node.url, home: model.home), running: model.running).map { "\($0) is open. Quit it to pick this." })
         HStack(spacing: 12) {
-            Button { model.toggleSpaceItem(node) } label: {
-                Image(systemName: refusal != nil ? "lock.circle" : picked ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 18))
-                    .foregroundStyle(refusal != nil ? Theme.muted.opacity(0.4) : picked ? Theme.lavender : Theme.muted.opacity(0.5))
-            }
-            .buttonStyle(.plain)
-            .disabled(refusal != nil)
-            .help(refusal ?? "Pick to move to the Trash")
-            .accessibilityLabel("\(picked ? "Picked" : "Not picked"): \(node.name)")
+            PickButton(picked: picked, name: node.name, tint: Theme.lavender, locked: refusal) { model.toggleSpaceItem(node) }
 
             Image(nsImage: NSWorkspace.shared.icon(forFile: node.url.path))
                 .resizable().frame(width: 26, height: 26)
@@ -287,8 +290,7 @@ struct SpaceRow: View {
             }
             Spacer(minLength: 8)
             if hover {
-                Button { model.reveal(node.url) } label: { Image(systemName: "magnifyingglass") }
-                    .buttonStyle(.borderless).help("Show in Finder").accessibilityLabel("Show in Finder")
+                RevealButton(url: node.url)
             }
             Text(node.skipped != nil ? "–" : Bytes.format(node.bytes)).font(.rounded(13, .bold)).monospacedDigit().foregroundStyle(Theme.ink)
                 .frame(width: 80, alignment: .trailing)

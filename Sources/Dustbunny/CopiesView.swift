@@ -8,18 +8,15 @@ import DustbunnyCore
 @MainActor
 final class CopiesModel {
     enum Kind { case duplicates, similar }
-    struct Group: Identifiable, Hashable {
-        let files: [URL]
-        let bytes: [Int64]
-        let keeper: URL
-        var id: String { files.map(\.path).joined(separator: "|") }
-    }
+    typealias Group = CopyGroup
 
     let kind: Kind
     var groups: [Group] = []
     var scanning = false
     var scanned = false
     var progress: DuplicateProgress?
+    /// Similar Images stops at `SimilarImageFinder.maxImages`.
+    var hitImageLimit = false
     var folders: [URL]
     private var task: Task<Void, Never>?
 
@@ -40,26 +37,21 @@ final class CopiesModel {
         let kind = self.kind
         let report: @Sendable (DuplicateProgress) -> Void = { p in Task { @MainActor in self.progress = p } }
         task = Task {
-            let found: [Group] = await Task.detached(priority: .userInitiated) {
+            let (found, hitLimit): ([Group], Bool) = await SpaceMapModel.cancellable {
                 switch kind {
-                case .duplicates:
-                    return DuplicateFinder.find(in: folders, progress: report).map {
-                        Group(files: $0.files, bytes: Array(repeating: $0.bytes, count: $0.files.count), keeper: $0.keeper)
-                    }
-                case .similar:
-                    return SimilarImageFinder.find(in: folders, progress: report).map {
-                        Group(files: $0.files, bytes: $0.bytes, keeper: $0.keeper)
-                    }
+                case .duplicates: return (DuplicateFinder.find(in: folders, progress: report), false)
+                case .similar: return SimilarImageFinder.search(in: folders, progress: report)
                 }
-            }.value
+            }
             guard !Task.isCancelled else { return }
             groups = found
+            hitImageLimit = hitLimit
             scanning = false
             scanned = true
             var list: [Finding] = []
             for g in found {
                 for (url, size) in zip(g.files, g.bytes) {
-                    list.append(Finding(ruleID: kind == .duplicates ? "duplicates" : "similar-images", area: area, url: url,
+                    list.append(Finding(ruleID: kind == .duplicates ? ManualRule.duplicates : ManualRule.similarImages, area: area, url: url,
                                         title: url.lastPathComponent, detail: url.deletingLastPathComponent().tildePath(home: model.home),
                                         bytes: size, safety: .review))
                 }
@@ -80,7 +72,7 @@ final class CopiesModel {
 
     func removeTrashed(_ paths: Set<String>) {
         groups = groups.compactMap { g in
-            let left = zip(g.files, g.bytes).filter { !paths.contains(PathGuardResolved.path($0.0)) }
+            let left = zip(g.files, g.bytes).filter { !Cleaner.isGone(PathGuard.resolveParent($0.0).path, in: paths) }
             guard left.count > 1 else { return nil }
             let files = left.map(\.0)
             return Group(files: files, bytes: left.map(\.1), keeper: files.contains(g.keeper) ? g.keeper : files[0])
@@ -117,10 +109,16 @@ struct CopiesView: View {
                     scanningState
                 } else if !copies.scanned {
                     intro
-                } else if copies.groups.isEmpty {
-                    EmptyState(mood: .happy, title: "No copies found", text: "Everything here is one of a kind.") { EmptyView() }
                 } else {
-                    ForEach(copies.groups) { g in GroupCard(group: g, copies: copies) }
+                    if copies.hitImageLimit {
+                        Callout(symbol: "info.circle.fill", color: Theme.sky,
+                                text: "Looked at the first \(SimilarImageFinder.maxImages.formatted()) photos only. Pick fewer or smaller folders to see the rest.")
+                    }
+                    if copies.groups.isEmpty {
+                        EmptyState(mood: .happy, title: "No copies found", text: "Everything here is one of a kind.") { EmptyView() }
+                    } else {
+                        ForEach(copies.groups) { g in GroupCard(group: g, copies: copies) }
+                    }
                 }
             }
             .padding(28)
@@ -151,11 +149,14 @@ struct CopiesView: View {
                         }
                     }
                     Button("Add a folder…") {
-                        let panel = NSOpenPanel()
-                        panel.canChooseDirectories = true
-                        panel.canChooseFiles = false
-                        panel.allowsMultipleSelection = true
-                        if panel.runModal() == .OK { copies.folders += panel.urls.filter { !copies.folders.contains($0) } }
+                        let chosen = chooseFolders()
+                        if !chosen.isEmpty {
+                            // Copies can only go to the Trash from your home folder, so only look there.
+                            let home = PathGuard.resolveParent(model.home).path
+                            let inHome = chosen.filter { let p = PathGuard.resolveParent($0).path; return p == home || p.hasPrefix(home + "/") }
+                            copies.folders += inHome.filter { !copies.folders.contains($0) }
+                            if inHome.count < chosen.count { model.notice = "Only folders inside your home folder can be cleaned, so the others were left out." }
+                        }
                     }
                     .buttonStyle(SoftButtonStyle())
                 }
@@ -222,13 +223,7 @@ struct CopyRow: View {
     var body: some View {
         let picked = model.selected.contains(url.path)
         HStack(spacing: 12) {
-            Button { toggle(picked) } label: {
-                Image(systemName: picked ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 18))
-                    .foregroundStyle(picked ? Theme.lavender : Theme.muted.opacity(0.5))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("\(picked ? "Picked" : "Not picked"): \(url.lastPathComponent)")
+            PickButton(picked: picked, name: url.lastPathComponent, tint: Theme.lavender) { toggle(picked) }
             Group {
                 if let thumb { Image(nsImage: thumb).resizable().scaledToFill() }
                 else { Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable() }
@@ -244,7 +239,7 @@ struct CopyRow: View {
                     .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
             }
             Spacer()
-            Button { model.reveal(url) } label: { Image(systemName: "magnifyingglass") }.buttonStyle(.borderless).help("Show in Finder")
+            RevealButton(url: url)
             Text(Bytes.format(bytes)).font(.rounded(12, .semibold)).monospacedDigit().foregroundStyle(Theme.muted)
                 .frame(width: 70, alignment: .trailing)
         }

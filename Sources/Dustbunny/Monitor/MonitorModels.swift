@@ -1,8 +1,7 @@
 import Foundation
 
 // Snapshot types and pure helpers for the health monitor.
-// Foundation only (no SwiftUI, AppKit or system calls) so the helpers can be unit-tested
-// or moved into a library target later.
+// Foundation only (no SwiftUI, AppKit or system calls) so the helpers can be unit-tested.
 
 // MARK: - Snapshots
 

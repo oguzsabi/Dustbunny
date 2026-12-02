@@ -171,7 +171,7 @@ public enum Rules {
              symbol: "puzzlepiece.extension", area: .leftovers, safety: .review, kind: .orphans, minBytes: 0),
 
         Rule(id: "project-artifacts", title: "Dependencies and build folders",
-             why: "node_modules and build output in projects untouched for 30+ days. Reinstall with npm install, swift build or cargo build.",
+             why: "node_modules and build output in projects untouched for 30+ days, and caches like .next or .turbo in any project. Reinstall with npm install, swift build or cargo build.",
              symbol: "folder.badge.gearshape", area: .projects, safety: .review, kind: .projectArtifacts,
              minBytes: 20_000_000),
 
@@ -198,7 +198,7 @@ public enum Rules {
              why: "Small files websites keep to remember you. Removing them signs you out of websites.",
              symbol: "birthday.cake", area: .privacy, safety: .review, kind: .browserData("cookies"), minBytes: 0),
         Rule(id: "browser-forms", title: "Form history",
-             why: "Things you typed into forms, which browsers suggest again.",
+             why: "Things you typed into forms, which browsers suggest again. In Chrome, Edge, Brave and Arc the same file holds saved addresses and cards, so those go too. Passwords stay.",
              symbol: "character.cursor.ibeam", area: .privacy, safety: .review, kind: .browserData("forms"), minBytes: 0),
 
         Rule(id: "large-files", title: "Large files",

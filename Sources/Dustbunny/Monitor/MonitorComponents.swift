@@ -79,8 +79,9 @@ enum MonitorTheme {
         fraction >= 0.85 ? danger : fraction >= 0.6 ? Theme.peach : Theme.sky
     }
 
-    static func storageColor(_ used: Double) -> Color {
-        used >= 0.95 ? danger : used >= 0.9 ? Theme.peach : Theme.mint
+    /// The used-space bar: calm until the disk is 90% full.
+    static func storageColors(_ used: Double) -> [Color] {
+        used > 0.9 ? [Theme.peach, Theme.pink] : [Theme.mint, Theme.sky]
     }
 
     static func batteryColor(_ b: BatterySnapshot) -> Color {
@@ -94,8 +95,7 @@ enum MonitorTheme {
 }
 
 enum MonitorFormat {
-    static func bytes(_ b: UInt64) -> String { Bytes.format(Int64(clamping: b)) }
-    static func bytes(_ b: Int64) -> String { Bytes.format(b) }
+    static func bytes<T: BinaryInteger>(_ b: T) -> String { Bytes.format(b) }
 
     /// Short form for the menu bar: "207 GB", "9.5 GB".
     static func compactBytes(_ b: Int64) -> String {

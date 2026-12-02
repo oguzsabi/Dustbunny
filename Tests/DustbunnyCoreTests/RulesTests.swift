@@ -62,6 +62,32 @@ final class RulesTests: XCTestCase {
         XCTAssertEqual(found.map(\.title), ["1.0.1"])
     }
 
+    func testOldVersionsIgnoresAVersionsFolderLinkedElsewhere() async throws {
+        for name in ["Thesis.pdf", "Tax 2025.zip", "notes.txt"] { try file("Documents/\(name)", bytes: 25_000_000) }
+        try fm.createDirectory(at: home.appendingPathComponent(".local/share/claude"), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: home.appendingPathComponent(".local/share/claude/versions"),
+                                  withDestinationURL: home.appendingPathComponent("Documents"))
+        let found = await scan("claude-cli-versions")
+        XCTAssertTrue(found.isEmpty, found.map(\.title).joined(separator: ", "))
+    }
+
+    func testNvmFollowsLtsAliases() async throws {
+        for v in ["v18.20.1", "v20.11.0", "v22.1.0"] { try file(".nvm/versions/node/\(v)/bin/node", bytes: 25_000_000) }
+        try file(".nvm/alias/default", bytes: 0)
+        try "lts/iron".write(to: home.appendingPathComponent(".nvm/alias/default"), atomically: true, encoding: .utf8)
+        try file(".nvm/alias/lts/iron", bytes: 0)
+        try "v20.11.0".write(to: home.appendingPathComponent(".nvm/alias/lts/iron"), atomically: true, encoding: .utf8)
+        let found = await scan("nvm-versions")
+        XCTAssertEqual(found.map(\.title), ["v18.20.1"], "the default (through lts/iron) and the newest stay")
+    }
+
+    func testOldVersionsFollowsADotfilesLink() async throws {
+        for v in ["1.0.1", "1.0.2"] { try file("dotfiles/local/share/claude/versions/\(v)", bytes: 25_000_000) }
+        try fm.createSymbolicLink(at: home.appendingPathComponent(".local"), withDestinationURL: home.appendingPathComponent("dotfiles/local"))
+        let found = await scan("claude-cli-versions")
+        XCTAssertEqual(found.map(\.title), ["1.0.1"])
+    }
+
     func testNvmKeepsDefaultAlias() async throws {
         for v in ["v18.1.0", "v20.5.0", "v22.1.0"] { try file(".nvm/versions/node/\(v)/bin/node", bytes: 25_000_000) }
         try file(".nvm/alias/default", bytes: 0)
@@ -166,10 +192,45 @@ final class RulesTests: XCTestCase {
         XCTAssertEqual(app.version, "1.2")
         let traces = AppTraces.traces(of: app, home: home)
         let names = Dictionary(uniqueKeysWithValues: traces.map { ($0.url.lastPathComponent, $0.exact) })
-        XCTAssertEqual(names, ["com.example.zebra": true, "Zebra": false, "com.example.zebra.helper": true,
+        XCTAssertEqual(names, ["com.example.zebra": true, "Zebra": false, "com.example.zebra.helper": false,
                                "ABCDE12345.com.example.zebra": true, "com.example.zebra.savedState": true,
-                               "com.example.zebra.updater.plist": true])
+                               "com.example.zebra.updater.plist": false])
         for t in traces { XCTAssertNoThrow(try pathGuard.check(t.url), t.url.path) }
+    }
+
+    func testTracesStayOutOfSiblingAndAppleData() throws {
+        let apps = root.appendingPathComponent("Applications")
+        try file("Library/Caches/com.google.Chrome/a")
+        try file("Library/Caches/com.google.Chrome.canary/a")                 // a sibling app, not Chrome's
+        try file("Library/Containers/com.apple.Safari/a")
+        try file("Library/Group Containers/group.com.apple.notes/a")
+        try file("Library/Group Containers/xyz.com.google.Chrome/a")          // not a team ID or group. prefix
+        _ = try makeApp("Chrome", id: "com.google.Chrome", in: apps)
+        _ = try makeApp("Fake", id: "Com.Apple.Safari", in: apps)
+        _ = try makeApp("Fake2", id: "apple.notes", in: apps)
+        _ = try makeApp("Fake3", id: "com.apple", in: apps)
+        let all = AppTraces.installedApps(in: [apps])
+        func traces(_ id: String) -> [String: Bool] {
+            let app = all.first { $0.bundleID == id }!
+            return Dictionary(uniqueKeysWithValues: AppTraces.traces(of: app, home: home).map { ($0.url.lastPathComponent, $0.exact) })
+        }
+        XCTAssertEqual(traces("com.google.Chrome"), ["com.google.Chrome": true, "com.google.Chrome.canary": false])
+        XCTAssertEqual(traces("Com.Apple.Safari"), [:])
+        XCTAssertEqual(traces("apple.notes"), [:])
+        XCTAssertEqual(traces("com.apple"), [:])
+        XCTAssertTrue(AppTraces.isApple("com.apple.safari") && AppTraces.isApple("243lu875e5.groups.com.apple.podcasts"))
+    }
+
+    func testBareProgramNameIsNotBroken() throws {
+        let agents = home.appendingPathComponent("Library/LaunchAgents")
+        try fm.createDirectory(at: agents, withIntermediateDirectories: true)
+        for (name, program) in [("bare", "python3"), ("gone", "/nowhere/tool")] {
+            let plist: [String: Any] = ["Label": "com.me.\(name)", "ProgramArguments": [program, "x"]]
+            try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+                .write(to: agents.appendingPathComponent("com.me.\(name).plist"))
+        }
+        let items = Dictionary(uniqueKeysWithValues: LaunchItems.list(home: home).filter { $0.scope == .user }.map { ($0.label, $0.isBroken) })
+        XCTAssertEqual(items, ["com.me.bare": false, "com.me.gone": true])
     }
 
     func testBundleIDFromEntry() {

@@ -8,7 +8,7 @@ Download `Dustbunny-<version>.dmg` from the [Releases](../../releases) page, ope
 
 ## Privacy
 
-- **Nothing leaves your Mac.** There is no network code at all: no analytics, no accounts, no update checks. A test (`PrivacyTests`) fails the build if networking APIs appear in the source.
+- **Nothing leaves your Mac.** There is no network code at all: no analytics, no accounts, no update checks. A test (`PrivacyTests`) fails if networking APIs appear in the source, and `release.sh` won't build a release unless the tests pass.
 - **It doesn't read your stuff.** It looks at file names, sizes and dates. It reads file contents only to compare duplicates and to recognise look-alike photos, on your Mac, with Apple's own Vision framework.
 - **It keeps almost nothing:** your settings and a list of past cleanups (so you can put things back), both stored only on this Mac.
 - **Open source.** Every line is here to check.
@@ -58,7 +58,7 @@ Not on the Mac App Store: App Store apps must be sandboxed, and a sandboxed app 
 - **Applications**: Uninstaller (an app plus the files it keeps, matched by bundle ID), Unused Apps, Leftovers from removed apps, Login & Background items.
 - **Clutter**: Large Files, old Downloads, Duplicates (one copy always stays), Similar Images, and the **Space Map**, a folder-by-folder explorer of any folder or the whole disk.
 - **Care**: Maintenance (flush DNS, rebuild Spotlight and "Open With", remove Time Machine local snapshots and unavailable simulators), Privacy (browser history, cookies, form data; never bookmarks or passwords), Permissions (who may use your camera, microphone, screen, files; read-only), Screen Cleaning mode, Tips.
-- **History**: every cleanup, with "Put back".
+- **History**: your last 50 cleanups, with "Put back".
 - **Menu bar**: storage, memory (pressure, swap, top apps), CPU (load, cores, temperature, uptime, top apps), battery (health, cycles, power) and network. It measures while you have it open. Next to the icon it can show one figure (free space, processor, memory, network or battery) or nothing. Turn it off in Settings.
 - **Settings** (⌘,): project folders, menu bar, hidden items.
 
@@ -68,9 +68,9 @@ Not on the Mac App Store: App Store apps must be sandboxed, and a sandboxed app 
 - **Nothing is deleted.** Everything goes to the Trash. History can put it back until you empty the Trash.
 - **Only "Safe" things are picked for you**: caches and build data that rebuild themselves. Anything marked "Check first" (old projects, apps, archives, large files, duplicates) is never picked for you. The Uninstaller picks an app's files only when you pick the app.
 - **Apps must be closed.** If the app that owns a cache is open, the item is locked ("Quit Xcode first"), and this is checked again right before moving.
-- **Path guard.** Every move goes through `PathGuard`, which refuses anything outside your home folder and the Applications folders, your main folders themselves (Documents, Library, …), Keychains, iCloud Drive, Mail, Messages, Preferences, SSH keys and media libraries. It resolves symlinks so a link can't point it elsewhere.
+- **Path guard.** Every move goes through `PathGuard`, which refuses anything outside your home folder and the Applications folders, your main folders themselves (Documents, Library, …), Keychains, iCloud Drive, Mail, Messages, Preferences, SSH keys and media libraries (and anything inside them). It resolves symlinks so a link can't point it elsewhere.
 - **Duplicates keep one copy.** You can't pick every copy of a file; the check runs again right before cleaning.
-- **Cleaning never uses `rm` or a shell.** Moving to the Trash is done by macOS's file APIs. The only commands are Maintenance's fixed system tools (tmutil, mdutil, simctl, dscacheutil…), run only when you press Run, with no text from you in them. The ones that need admin rights go through `osascript`'s `do shell script … with administrator privileges`, so macOS shows its own password dialog and Dustbunny never sees the password. Anything that can't be undone says so and asks first.
+- **Cleaning never uses `rm` or a shell.** Moving to the Trash is done by macOS's file APIs. The only commands are Maintenance's fixed system tools (tmutil, mdutil, simctl, dscacheutil…), with fixed arguments and no text from you in them. They change something only when you press Run; opening Maintenance just lists snapshots and simulators. The menu bar helper reads `ps` for its top-apps list. The ones that need admin rights go through `osascript`'s `do shell script … with administrator privileges`, so macOS shows its own password dialog and Dustbunny never sees the password. Anything that can't be undone says so and asks first.
 
 ## Layout
 

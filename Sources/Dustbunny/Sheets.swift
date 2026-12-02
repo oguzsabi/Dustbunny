@@ -171,7 +171,7 @@ struct ResultSheet: View {
         .frame(width: 460)
         .background(Theme.card)
         .emptyTrashAlert(isPresented: $confirmEmpty) {
-            model.emptyTrash()
+            Task { await model.emptyTrash() }
             dismiss()
         }
     }

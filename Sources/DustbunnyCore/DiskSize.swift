@@ -1,5 +1,10 @@
 import Foundation
 
+extension URLResourceValues {
+    /// Space the file takes on disk. Needs `.totalFileAllocatedSizeKey` and `.fileAllocatedSizeKey`.
+    var allocatedBytes: Int64 { Int64(totalFileAllocatedSize ?? fileAllocatedSize ?? 0) }
+}
+
 public enum DiskSize {
     private static let keys: Set<URLResourceKey> = [
         .isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey,
@@ -11,7 +16,7 @@ public enum DiskSize {
         guard let rv = try? url.resourceValues(forKeys: keys) else { return 0 }
         if rv.isSymbolicLink == true { return 0 }
         if rv.isDirectory != true {
-            return Int64(rv.totalFileAllocatedSize ?? rv.fileAllocatedSize ?? 0)
+            return rv.allocatedBytes
         }
         var total: Int64 = 0
         guard let e = FileManager.default.enumerator(
@@ -21,7 +26,7 @@ public enum DiskSize {
         while let f = e.nextObject() as? URL {
             guard let v = try? f.resourceValues(forKeys: keys),
                   v.isRegularFile == true, v.isSymbolicLink != true else { continue }
-            total += Int64(v.totalFileAllocatedSize ?? v.fileAllocatedSize ?? 0)
+            total += v.allocatedBytes
         }
         return total
     }

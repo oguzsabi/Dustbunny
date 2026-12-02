@@ -19,6 +19,9 @@ public struct TrashRecord: Codable, Hashable, Sendable {
     public let originalPath: String
     public let trashedPath: String?
     public let bytes: Int64
+    /// The item's file number once in the Trash, so Put back can tell it from a later item with the same name.
+    /// Missing in older history.
+    public var fileID: UInt64? = nil
 }
 
 public struct Failure: Codable, Hashable, Sendable {
@@ -61,7 +64,8 @@ public struct Cleaner: Sendable {
             do {
                 let target = try pathGuard.check(f.url)
                 let landed = try await trasher.trash(target)
-                records.append(TrashRecord(title: f.title, originalPath: target.path, trashedPath: landed?.path, bytes: f.bytes))
+                records.append(TrashRecord(title: f.title, originalPath: target.path, trashedPath: landed?.path, bytes: f.bytes,
+                                           fileID: landed.flatMap { Cleaner.fileID($0.path) }))
             } catch {
                 failures.append(Failure(title: f.title, path: f.url.path, reason: Cleaner.explain(error)))
             }
@@ -70,9 +74,29 @@ public struct Cleaner: Sendable {
         return CleanupSession(id: UUID(), date: Date(), records: records, failures: failures, restored: false)
     }
 
+    /// Drops picks that sit inside another pick: moving the folder takes them along, and moving them
+    /// first would count their bytes twice and break Put back for the folder.
+    public static func withoutNested(_ findings: [Finding]) -> [Finding] {
+        let paths = findings.map { PathGuard.resolveParent($0.url).path }
+        let all = Set(paths)
+        return zip(findings, paths).filter { _, p in !isGone((p as NSString).deletingLastPathComponent, in: all) }.map(\.0)
+    }
+
+    /// True if `path` is one of `gone` or sits inside one of them.
+    public static func isGone(_ path: String, in gone: Set<String>) -> Bool {
+        var p = path
+        while p.count > 1 {
+            if gone.contains(p) { return true }
+            p = (p as NSString).deletingLastPathComponent
+        }
+        return false
+    }
+
     /// Puts everything from a session back where it was. Skips anything whose original spot is taken.
-    public static func restore(_ session: CleanupSession) -> (restored: Int, failures: [Failure]) {
+    /// Only moves items that sit directly in one of `trashFolders`, back to places `pathGuard` allows.
+    public static func restore(_ session: CleanupSession, trashFolders: [URL], pathGuard: PathGuard) -> (restored: Int, failures: [Failure]) {
         let fm = FileManager.default
+        let trashes = Set(trashFolders.map { PathGuard.resolve($0).path })
         var count = 0
         var failures: [Failure] = []
         for r in session.records {
@@ -80,8 +104,20 @@ public struct Cleaner: Sendable {
                 failures.append(Failure(title: r.title, path: r.originalPath, reason: "Dustbunny doesn't know where it went. Look in the Trash."))
                 continue
             }
-            let from = URL(fileURLWithPath: trashed)
+            let from = PathGuard.resolveParent(URL(fileURLWithPath: trashed))
             let to = URL(fileURLWithPath: r.originalPath)
+            guard trashes.contains(from.deletingLastPathComponent().path) else {
+                failures.append(Failure(title: r.title, path: r.originalPath, reason: "It isn't in the Trash, so Dustbunny left it alone."))
+                continue
+            }
+            if let id = r.fileID, let now = Cleaner.fileID(from.path), now != id {
+                failures.append(Failure(title: r.title, path: r.originalPath, reason: "Something else in the Trash has its name now. Look in the Trash."))
+                continue
+            }
+            do { try pathGuard.checkDestination(to) } catch {
+                failures.append(Failure(title: r.title, path: r.originalPath, reason: Cleaner.explain(error)))
+                continue
+            }
             if fm.fileExists(atPath: to.path) {
                 failures.append(Failure(title: r.title, path: r.originalPath, reason: "Something new is already there, so it was left in the Trash."))
                 continue
@@ -113,6 +149,12 @@ public struct Cleaner: Sendable {
         return s
     }
 
+    /// The file number of the item at `path` itself (not a symlink's target).
+    static func fileID(_ path: String) -> UInt64? {
+        var st = stat()
+        return lstat(path, &st) == 0 ? UInt64(st.st_ino) : nil
+    }
+
     static func explain(_ error: Error) -> String {
         if let g = error as? GuardError { return g.errorDescription ?? "Not allowed." }
         let ns = error as NSError
@@ -142,7 +184,11 @@ public struct HistoryStore: Sendable {
         guard let data = try? Data(contentsOf: file) else { return [] }
         let d = JSONDecoder()
         d.dateDecodingStrategy = .iso8601
-        return (try? d.decode([CleanupSession].self, from: data)) ?? []
+        if let sessions = try? d.decode([CleanupSession].self, from: data) { return sessions }
+        // Unreadable (damaged, or from a newer version): keep it aside so the next save doesn't wipe it.
+        let aside = file.deletingLastPathComponent().appendingPathComponent("history-unreadable-\(Int(Date().timeIntervalSince1970)).json")
+        try? FileManager.default.moveItem(at: file, to: aside)
+        return []
     }
 
     public func save(_ sessions: [CleanupSession]) {

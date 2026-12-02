@@ -50,8 +50,10 @@ struct TrashView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task(id: model.hasFullDiskAccess) { await measure() }
         .emptyTrashAlert(isPresented: $confirmEmpty) {
-            model.emptyTrash()
-            Task { await measure() }
+            Task {
+                await model.emptyTrash()
+                await measure()
+            }
         }
     }
 

@@ -9,7 +9,7 @@ struct AreaView: View {
     var body: some View {
         let items = model.items(in: area)
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            LazyVStack(alignment: .leading, spacing: 18) {
                 header
                 if !area.inSmartScan && !model.scannedAreas.contains(area) {
                     onDemandIntro
@@ -37,19 +37,15 @@ struct AreaView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 16) {
-            IconBlob(symbol: Theme.symbol(area), color: Theme.color(area), size: 54)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(area.title).font(.rounded(26, .bold)).foregroundStyle(Theme.ink)
-                Text(area.blurb).font(.rounded(14)).foregroundStyle(Theme.muted)
-            }
-            Spacer()
-            if model.foundBytes(in: area) > 0 {
+        let found = model.foundBytes(in: area)
+        let picked = model.selectedBytes(in: area)
+        return ScreenHeader(screen: .area(area), subtitle: area.blurb) {
+            if found > 0 {
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(model.selectedBytes(in: area) > 0 ? Bytes.format(model.selectedBytes(in: area)) : "None")
+                    Text(picked > 0 ? Bytes.format(picked) : "None")
                         .font(.rounded(22, .heavy)).foregroundStyle(Theme.color(area))
                         .contentTransition(.numericText())
-                    Text("picked of \(Bytes.format(model.foundBytes(in: area)))")
+                    Text("picked of \(Bytes.format(found))")
                         .font(.rounded(12)).foregroundStyle(Theme.muted)
                 }
             }
@@ -121,7 +117,7 @@ struct RuleSection: View {
 
     var body: some View {
         Card(padding: 0) {
-            VStack(alignment: .leading, spacing: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 8) {
@@ -139,7 +135,7 @@ struct RuleSection: View {
                 .padding(16)
                 Divider().overlay(Theme.cardLine)
                 ForEach(items) { f in
-                    FindingRow(finding: f)
+                    FindingRow(finding: f, sectionSafety: rule.safety)
                     if f.id != items.last?.id { Divider().overlay(Theme.cardLine).padding(.leading, 64) }
                 }
             }
@@ -150,37 +146,34 @@ struct RuleSection: View {
 struct SafetyPill: View {
     let safety: Safety
     var body: some View {
-        switch safety {
-        case .safe: Pill(text: "Safe", color: Theme.mint)
-        case .review: Pill(text: "Check first", color: Theme.peach)
-        }
+        Pill(text: safety.label, color: safety == .safe ? Theme.mint : Theme.peach)
     }
 }
 
 struct FindingRow: View {
     @Environment(AppModel.self) private var model
     let finding: Finding
+    /// The pill the section shows; a row that differs shows its own.
+    var sectionSafety: Safety? = nil
     @State private var hover = false
 
     var body: some View {
         let blocked = model.blockedBy(finding)
         let on = model.selected.contains(finding.id)
         HStack(spacing: 12) {
-            Button { model.toggle(finding) } label: {
-                Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 20))
-                    .foregroundStyle(on ? Theme.color(finding.area) : Theme.muted.opacity(0.5))
+            PickButton(picked: on, name: finding.title, tint: Theme.color(finding.area), size: 20, disabled: blocked != nil) {
+                model.toggle(finding)
             }
-            .buttonStyle(.plain)
-            .disabled(blocked != nil)
-            .accessibilityLabel("\(on ? "Picked" : "Not picked"): \(finding.title)")
 
             Image(nsImage: NSWorkspace.shared.icon(forFile: finding.url.path))
                 .resizable().frame(width: 30, height: 30)
                 .opacity(blocked != nil ? 0.5 : 1)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(finding.title).font(.rounded(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(finding.title).font(.rounded(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                    if let sectionSafety, finding.safety != sectionSafety { SafetyPill(safety: finding.safety) }
+                }
                 Text(finding.detail).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.muted)
                     .lineLimit(1).truncationMode(.middle)
                 if let blocked {
@@ -197,8 +190,7 @@ struct FindingRow: View {
             }
             Spacer(minLength: 8)
             if hover {
-                Button { model.reveal(finding.url) } label: { Image(systemName: "magnifyingglass") }
-                    .buttonStyle(.borderless).help("Show in Finder").accessibilityLabel("Show in Finder")
+                RevealButton(url: finding.url)
                 Button { withAnimation { model.ignore(finding) } } label: { Image(systemName: "eye.slash") }
                     .buttonStyle(.borderless).help("Never show this again").accessibilityLabel("Never show this again")
             }
@@ -222,10 +214,12 @@ struct FindingRow: View {
 struct CleanBar: View {
     @Environment(AppModel.self) private var model
     var body: some View {
+        let picked = model.selectedFindings
+        let bytes = picked.reduce(0) { $0 + $1.bytes }
         HStack(spacing: 14) {
-            DustBunny(mood: model.selectedFindings.isEmpty ? .calm : .happy, size: 34, animated: false)
+            DustBunny(mood: picked.isEmpty ? .calm : .happy, size: 34, animated: false)
             VStack(alignment: .leading, spacing: 1) {
-                Text(model.selectedFindings.isEmpty ? "Nothing picked yet" : "\(model.selectedFindings.count) items picked")
+                Text(picked.isEmpty ? "Nothing picked yet" : "\(picked.count) item\(picked.count == 1 ? "" : "s") picked")
                     .font(.rounded(14, .bold)).foregroundStyle(Theme.ink)
                 Text("Everything goes to the Trash, so you can put it back.")
                     .font(.rounded(12)).foregroundStyle(Theme.muted)
@@ -234,10 +228,10 @@ struct CleanBar: View {
             Button {
                 model.showConfirm = true
             } label: {
-                Label(model.selectedBytes > 0 ? "Clean up \(Bytes.format(model.selectedBytes))" : "Clean up", systemImage: "sparkles")
+                Label(bytes > 0 ? "Clean up \(Bytes.format(bytes))" : "Clean up", systemImage: "sparkles")
             }
             .buttonStyle(BubbleButtonStyle())
-            .disabled(model.selectedFindings.isEmpty)
+            .disabled(picked.isEmpty)
         }
         .padding(.horizontal, 20).padding(.vertical, 12)
         .background(.ultraThinMaterial)
