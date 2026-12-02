@@ -82,3 +82,7 @@ Not on the Mac App Store: App Store apps must be sandboxed, and a sandboxed app 
 ## Credits
 
 Temperature reading follows the approach of [freedomtan/sensors](https://github.com/freedomtan/sensors) (BSD 3-Clause, see `ThirdParty/freedomtan-sensors-LICENSE.txt`), which [exelban/stats](https://github.com/exelban/stats) also builds on.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
