@@ -17,16 +17,18 @@ enum MonitorWindowID {
 
 @MainActor
 enum MonitorWindows {
-    /// Id the main `WindowGroup` would need for `openWindow` to reach it (see the report: the App
-    /// struct doesn't set it yet, and until it does that call is a harmless no-op).
+    /// Id of the main `WindowGroup`, for `openWindow`.
     static let mainWindowID = "main"
+
+    /// Kept from the main window so the app delegate, which has no SwiftUI environment, can open it.
+    static var opener: OpenWindowAction?
 
     /// Brings the main Dustbunny window forward:
     /// 1. an open (or minimized) main window, titled "Dustbunny" and not a monitor, menu bar or
     ///    Settings window, is brought forward;
     /// 2. otherwise a closed main window that AppKit still holds (SwiftUI keeps it, content and all,
     ///    after the user closes it) is shown again;
-    /// 3. otherwise `openWindow(id: "main")`, which works once the WindowGroup has that id.
+    /// 3. otherwise `openWindow(id: "main")`.
     ///    (`newWindowForTab:` isn't an option: SwiftUI's New Window item uses a private callback and
     ///    the app replaces File > New anyway.)
     static func openMain(_ openWindow: OpenWindowAction) {

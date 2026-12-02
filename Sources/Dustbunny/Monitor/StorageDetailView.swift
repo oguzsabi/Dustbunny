@@ -26,7 +26,8 @@ struct StorageDetailView: View {
     }
 
     private var subtitle: String {
-        guard let s = sampler.startup else { return "Your disks" }
+        // Same reading as the cards below, so the two never disagree.
+        guard let s = sampler.volumes.first(where: \.isStartup) ?? sampler.startup else { return "Your disks" }
         return "\(MonitorFormat.bytes(s.free)) free on \(s.name)"
     }
 

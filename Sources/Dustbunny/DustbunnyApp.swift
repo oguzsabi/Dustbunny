@@ -38,6 +38,7 @@ enum Main {
 }
 
 struct DustbunnyApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel()
 
     var body: some Scene {
@@ -53,6 +54,7 @@ struct DustbunnyApp: App {
             CommandMenu("Clean") {
                 Button("Scan") { Task { await model.scan() } }.keyboardShortcut("r")
             }
+            MainWindowCommands()
         }
 
         Settings {
@@ -63,8 +65,35 @@ struct DustbunnyApp: App {
     }
 }
 
+/// Clicking the Dock icon brings the main window back, even while a monitor window is open
+/// (SwiftUI only reopens it when no window at all is on screen).
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        MainActor.assumeIsolated {
+            let mainShown = NSApp.windows.contains { MonitorWindows.isMainWindow($0, includeClosed: false) }
+            guard !mainShown, let open = MonitorWindows.opener else { return true }
+            MonitorWindows.openMain(open)
+            return false
+        }
+    }
+}
+
+/// Window > Dustbunny (⌘0), so the main window can always be found again.
+struct MainWindowCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(before: .windowList) {
+            Button("Dustbunny") { MonitorWindows.openMain(openWindow) }
+                .keyboardShortcut("0")
+            Divider()
+        }
+    }
+}
+
 struct RootView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         @Bindable var model = model
@@ -100,6 +129,7 @@ struct RootView: View {
             }
         }
         .animation(.spring, value: model.notice)
+        .onAppear { MonitorWindows.opener = openWindow }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshAccess()
         }
