@@ -199,6 +199,8 @@ struct HistoryView: View {
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage("showMenuBarMonitor") private var showMenuBarMonitor = true
+    @AppStorage("menuBarShowsFreeSpace") private var menuBarShowsFreeSpace = true
 
     var body: some View {
         @Bindable var model = model
@@ -218,6 +220,15 @@ struct SettingsView: View {
                 Text("Where your projects live")
             } footer: {
                 Text("Dustbunny looks here for node_modules and build folders in projects you haven't touched in 30 days.")
+            }
+            Section {
+                Toggle("Show Dustbunny in the menu bar", isOn: $showMenuBarMonitor)
+                Toggle("Show free space next to the icon", isOn: $menuBarShowsFreeSpace)
+                    .disabled(!showMenuBarMonitor)
+            } header: {
+                Text("Menu bar")
+            } footer: {
+                Text("A quick look at storage, memory, CPU, battery and network. It only measures while you have it open.")
             }
             Section("Hidden items") {
                 HStack {

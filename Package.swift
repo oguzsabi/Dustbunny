@@ -10,5 +10,6 @@ let package = Package(
         .executableTarget(name: "Dustbunny", dependencies: ["DustbunnyCore", "DustbunnySensors"]),
         .executableTarget(name: "sensor-probe", dependencies: ["DustbunnySensors"], path: "Tools/sensor-probe"),
         .testTarget(name: "DustbunnyCoreTests", dependencies: ["DustbunnyCore"]),
+        .testTarget(name: "MonitorTests", dependencies: ["Dustbunny"]),
     ]
 )
