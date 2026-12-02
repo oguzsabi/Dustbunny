@@ -2,9 +2,10 @@ import AppKit
 import SwiftUI
 import Observation
 
-/// Shared sampler for the menu bar monitor. It polls only while the popover or a detail window is
-/// on screen: each visible view registers its window (see `MonitorVisibility`), and the loop stops by
-/// itself as soon as none of those windows is visible.
+/// Shared sampler for the menu bar monitor. It polls every 2 seconds while the popover or a detail
+/// window is on screen: each visible view registers its window (see `MonitorVisibility`). With no window
+/// open it only keeps the figure next to the menu bar icon fresh, slowly and without the costly reads,
+/// and stops entirely when that figure is turned off.
 @MainActor @Observable
 final class MonitorSampler {
     static let shared = MonitorSampler()
@@ -14,6 +15,8 @@ final class MonitorSampler {
         static let processes = Features(rawValue: 1 << 0)
         static let volumes = Features(rawValue: 1 << 1)
         static let addresses = Features(rawValue: 1 << 2)
+        /// Only the menu bar figure is on screen: skip the temperature sensors.
+        static let menuBarOnly = Features(rawValue: 1 << 3)
     }
 
     static let interval: Duration = .seconds(2)
@@ -39,6 +42,10 @@ final class MonitorSampler {
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var lastSample: Date?
+    /// How often to read for the menu bar figure alone; nil when it is off.
+    @ObservationIgnored private var menuBarInterval: Duration?
+    /// Whether the running loop is serving an open window (fast) or only the menu bar (slow).
+    @ObservationIgnored private var loopServesWindows = false
     @ObservationIgnored private let engine = SamplingEngine()
 
     private final class Client {
@@ -57,6 +64,19 @@ final class MonitorSampler {
         let b = BatteryReader.read()
         battery = b
         hasBattery = b != nil
+        menuBarInterval = MenuBarMetric.active.interval
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.menuBarSettingChanged() }
+        }
+        refresh()
+    }
+
+    private func menuBarSettingChanged() {
+        let interval = MenuBarMetric.active.interval
+        guard interval != menuBarInterval else { return }
+        menuBarInterval = interval
+        stop()
+        refresh()
     }
 
     var summary: HealthSummary {
@@ -79,12 +99,15 @@ final class MonitorSampler {
         refresh()
     }
 
-    /// Re-checks which registered windows are visible, starting or stopping the loop.
+    /// Re-checks which registered windows are visible, starting, stopping or switching the loop.
     func refresh() {
-        if activeFeatures() == nil {
+        guard let m = mode() else {
             stop()
-        } else if loop == nil {
-            start()
+            return
+        }
+        if loop == nil || m.windows != loopServesWindows {
+            stop()
+            start(forWindows: m.windows)
         }
     }
 
@@ -93,7 +116,7 @@ final class MonitorSampler {
         startup = StorageReader.startup()
     }
 
-    private func activeFeatures() -> Features? {
+    private func mode() -> (features: Features, interval: Duration, windows: Bool)? {
         var any = false
         var features: Features = []
         for client in clients.values {
@@ -101,12 +124,15 @@ final class MonitorSampler {
             any = true
             features.formUnion(client.features)
         }
-        return any ? features : nil
+        if any { return (features, Self.interval, true) }
+        if let i = menuBarInterval { return ([.menuBarOnly], i, false) }
+        return nil
     }
 
-    private func start() {
+    private func start(forWindows: Bool) {
         generation += 1
         let gen = generation
+        loopServesWindows = forWindows
         // After a pause the charts would stretch across the gap, so start them fresh.
         if let last = lastSample, Date().timeIntervalSince(last) > 10 {
             memoryHistory = []; cpuHistory = []; downHistory = []; upHistory = []
@@ -114,11 +140,11 @@ final class MonitorSampler {
         loop = Task { [weak self] in
             var first = true
             while !Task.isCancelled {
-                guard let self, let features = self.activeFeatures() else { break }
+                guard let self, let m = self.mode(), m.windows == forWindows else { break }
                 // The first pass only sets fresh CPU and network baselines (rates over the whole
                 // pause would be meaningless), so the second comes quickly.
-                await self.sampleOnce(features, resetBaselines: first)
-                try? await Task.sleep(for: first ? .milliseconds(500) : Self.interval)
+                await self.sampleOnce(m.features, resetBaselines: first)
+                try? await Task.sleep(for: first ? .milliseconds(500) : m.interval)
                 first = false
             }
             if let self, self.generation == gen { self.loop = nil }
@@ -147,7 +173,7 @@ final class MonitorSampler {
         if let load = r.cpu.load {
             cpuHistory = MonitorMath.appending(cpuHistory, HistoryPoint(date: now, value: load.total), limit: Self.historyLimit)
         }
-        temperatures = r.temperatures
+        if let t = r.temperatures { temperatures = t }
         battery = r.battery
         var n = r.network
         if n.downRate == nil, n.upRate == nil, let old = network {
@@ -170,7 +196,7 @@ final class SamplingEngine: @unchecked Sendable {
     struct Result: Sendable {
         var memory: MemorySnapshot?
         var cpu: CPUSnapshot
-        var temperatures: TemperatureSummary
+        var temperatures: TemperatureSummary?
         var battery: BatterySnapshot?
         var network: NetworkSnapshot
         var startup: VolumeInfo?
@@ -205,7 +231,7 @@ final class SamplingEngine: @unchecked Sendable {
         return Result(
             memory: MemoryReader.read(),
             cpu: cpu,
-            temperatures: TemperatureReader.read(),
+            temperatures: features.contains(.menuBarOnly) ? nil : TemperatureReader.read(),
             battery: BatteryReader.read(),
             network: network.read(includeAddresses: features.contains(.addresses)),
             startup: StorageReader.startup(),

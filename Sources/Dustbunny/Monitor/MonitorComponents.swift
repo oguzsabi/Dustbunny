@@ -124,17 +124,29 @@ struct MeterBar: View {
     var colors: [Color] = [Theme.mint, Theme.sky]
     var height: CGFloat = 8
 
+    /// What is drawn. It starts at zero, so the bar fills from the left each time it appears.
+    @State private var shown: Double = 0
+
     var body: some View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 Capsule().fill(Theme.wash)
+                let f = min(1, max(0, shown))
                 Capsule()
                     .fill(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
-                    .frame(width: max(height, g.size.width * min(1, max(0, fraction))))
+                    // Only the width animates. Animating the whole bar also moved it while its
+                    // window was still being placed, so it flew in from the menu bar.
+                    .animation(.easeOut(duration: 0.6)) { $0.frame(width: f > 0 ? max(height, g.size.width * f) : 0) }
             }
         }
         .frame(height: height)
-        .animation(.easeOut(duration: 0.4), value: fraction)
+        .onAppear {
+            shown = 0
+            // Next turn of the run loop, once the empty bar has been drawn.
+            DispatchQueue.main.async { shown = fraction }
+        }
+        .onChange(of: fraction) { _, new in shown = new }
+        .onDisappear { shown = 0 }
     }
 }
 

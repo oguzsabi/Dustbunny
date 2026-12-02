@@ -200,7 +200,7 @@ struct HistoryView: View {
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("showMenuBarMonitor") private var showMenuBarMonitor = true
-    @AppStorage("menuBarShowsFreeSpace") private var menuBarShowsFreeSpace = true
+    @AppStorage(MenuBarMetric.storageKey) private var menuBarMetric = MenuBarMetric.freeSpace
 
     var body: some View {
         @Bindable var model = model
@@ -223,12 +223,14 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("Show Dustbunny in the menu bar", isOn: $showMenuBarMonitor)
-                Toggle("Show free space next to the icon", isOn: $menuBarShowsFreeSpace)
-                    .disabled(!showMenuBarMonitor)
+                Picker("Next to the icon", selection: $menuBarMetric) {
+                    ForEach(MenuBarMetric.choices(hasBattery: MonitorSampler.shared.hasBattery)) { Text($0.title).tag($0) }
+                }
+                .disabled(!showMenuBarMonitor)
             } header: {
                 Text("Menu bar")
             } footer: {
-                Text("A quick look at storage, memory, CPU, battery and network. It only measures while you have it open.")
+                Text("A quick look at storage, memory, CPU, battery and network. It measures while you have it open. A figure next to the icon is read every few seconds (free space once a minute), and nothing at all when it's off.")
             }
             Section("Hidden items") {
                 HStack {

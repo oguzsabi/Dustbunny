@@ -4,7 +4,7 @@ import AppKit
 /// The menu bar window: Dusty with a one-line verdict, then a card per area.
 struct MonitorPopover: View {
     @Environment(\.openWindow) private var openWindow
-    @AppStorage("menuBarShowsFreeSpace") private var showsFreeSpace = true
+    @AppStorage(MenuBarMetric.storageKey) private var menuBarMetric = MenuBarMetric.freeSpace
     private let sampler = MonitorSampler.shared
 
     private var open: OpenMonitorWindow { OpenMonitorWindow(openWindow: openWindow) }
@@ -213,7 +213,10 @@ struct MonitorPopover: View {
             Spacer()
 
             Menu {
-                Toggle("Show free space in menu bar", isOn: $showsFreeSpace)
+                Picker("Next to the bunny", selection: $menuBarMetric) {
+                    ForEach(MenuBarMetric.choices(hasBattery: sampler.hasBattery)) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.inline)
             } label: {
                 Image(systemName: "ellipsis.circle")
             }

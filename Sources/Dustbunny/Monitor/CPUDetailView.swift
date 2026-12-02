@@ -56,14 +56,13 @@ struct CPUDetailView: View {
                                 Spacer(minLength: 0)
                                 RoundedRectangle(cornerRadius: 4, style: .continuous)
                                     .fill(MonitorTheme.loadColor(v).gradient)
-                                    .frame(height: max(3, g.size.height * v))
+                                    .animation(.easeOut(duration: 0.4)) { $0.frame(height: max(3, g.size.height * v)) }
                             }
                         }
                         .background(Theme.wash, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                     }
                 }
                 .frame(height: 56)
-                .animation(.easeOut(duration: 0.4), value: cores)
             }
         }
     }

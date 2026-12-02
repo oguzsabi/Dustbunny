@@ -59,7 +59,7 @@ Not on the Mac App Store: App Store apps must be sandboxed, and a sandboxed app 
 - **Clutter**: Large Files, old Downloads, Duplicates (one copy always stays), Similar Images, and the **Space Map**, a folder-by-folder explorer of any folder or the whole disk.
 - **Care**: Maintenance (flush DNS, rebuild Spotlight and "Open With", remove Time Machine local snapshots and unavailable simulators), Privacy (browser history, cookies, form data; never bookmarks or passwords), Permissions (who may use your camera, microphone, screen, files; read-only), Screen Cleaning mode, Tips.
 - **History**: every cleanup, with "Put back".
-- **Menu bar**: storage, memory (pressure, swap, top apps), CPU (load, cores, temperature, uptime, top apps), battery (health, cycles, power) and network. It only measures while you have it open. Turn it off in Settings.
+- **Menu bar**: storage, memory (pressure, swap, top apps), CPU (load, cores, temperature, uptime, top apps), battery (health, cycles, power) and network. It measures while you have it open. Next to the icon it can show one figure (free space, processor, memory, network or battery) or nothing. Turn it off in Settings.
 - **Settings** (⌘,): project folders, menu bar, hidden items.
 
 ## How it stays safe
