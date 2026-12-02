@@ -46,6 +46,10 @@ enum Theme {
         case .mail: return sky
         case .leftovers: return peach
         case .downloads: return mint
+        case .spaceMap: return lavender
+        case .uninstall: return sky
+        case .duplicates: return lavender
+        case .similarImages: return pink
         }
     }
 
@@ -60,6 +64,10 @@ enum Theme {
         case .mail: return "paperclip"
         case .leftovers: return "puzzlepiece.fill"
         case .downloads: return "arrow.down.circle.fill"
+        case .spaceMap: return "chart.pie.fill"
+        case .uninstall: return "xmark.app.fill"
+        case .duplicates: return "square.on.square.fill"
+        case .similarImages: return "photo.stack.fill"
         }
     }
 }

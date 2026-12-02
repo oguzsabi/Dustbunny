@@ -79,7 +79,7 @@ enum Screen: Hashable {
     /// Screens that show the shared "Clean up" bar at the bottom.
     var showsCleanBar: Bool {
         switch self {
-        case .area, .duplicates, .similarImages: return true
+        case .area, .duplicates, .similarImages, .spaceMap, .uninstaller: return true
         default: return false
         }
     }

@@ -11,6 +11,10 @@ public enum Area: String, CaseIterable, Codable, Sendable, Identifiable {
     case leftovers
     case largeFiles
     case downloads
+    case spaceMap
+    case uninstall
+    case duplicates
+    case similarImages
 
     public var id: String { rawValue }
 
@@ -25,6 +29,10 @@ public enum Area: String, CaseIterable, Codable, Sendable, Identifiable {
         case .leftovers: return "Leftovers"
         case .largeFiles: return "Large Files"
         case .downloads: return "Downloads"
+        case .spaceMap: return "Space Map"
+        case .uninstall: return "Uninstaller"
+        case .duplicates: return "Duplicates"
+        case .similarImages: return "Similar Images"
         }
     }
 
@@ -39,6 +47,10 @@ public enum Area: String, CaseIterable, Codable, Sendable, Identifiable {
         case .leftovers: return "Settings and data left behind by apps that are no longer on this Mac."
         case .largeFiles: return "Big files in your personal folders. Only you know if you still need them."
         case .downloads: return "Things you downloaded a while ago and haven't opened since."
+        case .spaceMap: return "Things you picked while exploring your disk."
+        case .uninstall: return "Apps and everything they left around your Mac."
+        case .duplicates: return "Extra copies of the same file."
+        case .similarImages: return "Photos that look almost the same."
         }
     }
 
@@ -46,7 +58,7 @@ public enum Area: String, CaseIterable, Codable, Sendable, Identifiable {
     /// because macOS asks permission for those folders.
     public var inSmartScan: Bool {
         switch self {
-        case .largeFiles, .downloads, .mail: return false
+        case .largeFiles, .downloads, .mail, .spaceMap, .uninstall, .duplicates, .similarImages: return false
         default: return true
         }
     }

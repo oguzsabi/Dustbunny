@@ -27,12 +27,12 @@ Branch: `v2` (v1.0.0 is tagged on `main`).
 ## Phases
 
 1. [ ] Scaffolding: sidebar sections, per-feature models, Full Disk Access check + banner, privacy note, no-network test, sensors target (vendored from exelban/stats, MIT)
-2. [ ] Space Map: browse any folder with sizes, off main thread, cancellable, "needs Full Disk Access" marks, trash via PathGuard only
-3. [ ] More rules: AI clutter, Application Support caches (Chrome/Discord/Teams/Stremio…), Chrome updater cache, nvm versions, old CLI versions, Xcode build folders, test output, Downloads tool, Trash screen
-4. [ ] Applications: uninstaller with leftovers (exact bundle ID match), orphaned leftovers (review only)
+2. [x] Space Map: browse any folder with sizes, off main thread, cancellable, "needs Full Disk Access" marks, trash via PathGuard only
+3. [x] More rules: AI clutter, Application Support caches (Chrome/Discord/Teams/Stremio…), Chrome updater cache, nvm versions, old CLI versions, Xcode build folders, test output, Downloads tool, Trash screen
+4. [x] Applications: uninstaller with leftovers (exact bundle ID match), orphaned leftovers (review only)
 5. [ ] Duplicates (hash, keep at least one, skip hardlinks/packages/iCloud placeholders), Similar Images (Vision feature prints)
 6. [ ] Login & Background Items, Maintenance (flush DNS, Spotlight reindex, Time Machine local snapshots; admin prompt), simulators remove (permanent, own confirm)
-7. [ ] Privacy (browser history/cookies, permanent) and Mail attachments (Full Disk Access)
+7. [ ] Privacy (browser history/cookies, permanent). Mail attachments done in phase 3 (Full Disk Access; PathGuard allows only `Library/Mail/V*/…/Attachments/…`)
 8. [ ] Permissions viewer (read-only), Screen Cleaning mode
 9. [ ] Menu bar monitor: cards + detail windows (memory pressure/swap/top consumers; CPU load/top/uptime/temperature; battery; network)
 10. [ ] DMG with drag-to-Applications layout (`make-dmg.sh`), README update
@@ -46,3 +46,5 @@ Branch: `v2` (v1.0.0 is tagged on `main`).
 ## Status log
 
 - 2026-12-02: v1.0.0 committed and tagged. CleanMyMac surveyed. Stats v3.1.2 chosen for temperature reading.
+- 2026-12-02: Space Map (SpaceMap.swift, realpath-based paths, opendir check for hidden folders). Trash screen.
+- 2026-12-02: New rules: caches inside app data (Chromium/Electron cache folders, crx_cache, stremio-cache), old Node (nvm, keeps default alias + newest), old Claude Code versions (keeps linked + newest), Codex install leftovers, Hugging Face/PyTorch/Whisper/Ollama/LM Studio, Xcode `build/`, test output, old Downloads, Mail attachments. Uninstaller with exact bundle-ID traces (name matches marked "check"); orphaned leftovers skip Containers without Full Disk Access to avoid repeated prompts.

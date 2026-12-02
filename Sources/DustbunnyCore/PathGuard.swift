@@ -21,6 +21,7 @@ public struct PathGuard: Sendable {
     public let allowedRoots: [URL]
     private let exactlyProtected: Set<String>
     private let protectedTrees: [(String, String)]
+    private let mailRoot: String
 
     public init(home: URL, applicationFolders: [URL]) {
         let h = PathGuard.resolve(home)
@@ -36,6 +37,7 @@ public struct PathGuard: Sendable {
         exact.insert(h.path)
         for app in applicationFolders.map(PathGuard.resolve) { exact.insert(app.path) }
         self.exactlyProtected = exact
+        self.mailRoot = h.appendingPathComponent("Library/Mail").path
 
         let trees: [(String, String)] = [
             ("Library/Keychains", "your passwords live there"),
@@ -77,6 +79,14 @@ public struct PathGuard: Sendable {
             throw GuardError.outsideAllowedFolders
         }
         if exactlyProtected.contains(p) { throw GuardError.protectedFolder("it's one of your main folders") }
+        // Mail is off limits, except the attachment copies it downloaded (Library/Mail/V*/…/Attachments/…).
+        if PathGuard.isInside(p, mailRoot) {
+            let rel = p.dropFirst(mailRoot.count + 1).split(separator: "/")
+            if rel.first?.hasPrefix("V") == true, let i = rel.firstIndex(of: "Attachments"), i < rel.count - 1 {
+                return r
+            }
+            throw GuardError.protectedFolder("that's your mail")
+        }
         for (tree, why) in protectedTrees where p == tree || PathGuard.isInside(p, tree) {
             throw GuardError.protectedFolder(why)
         }

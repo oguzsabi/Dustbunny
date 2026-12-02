@@ -1,0 +1,219 @@
+import XCTest
+@testable import DustbunnyCore
+
+/// The rules added for AI tools, app data caches, tool versions, Downloads and Mail. Fixtures only.
+final class RulesTests: XCTestCase {
+    var root: URL!
+    var home: URL!
+    let fm = FileManager.default
+
+    override func setUpWithError() throws {
+        root = fm.temporaryDirectory.appendingPathComponent("dustbunny-rules-\(UUID().uuidString)")
+        home = root.appendingPathComponent("home")
+        try fm.createDirectory(at: home, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws { try? fm.removeItem(at: root) }
+
+    @discardableResult
+    func file(_ rel: String, bytes: Int = 2_000_000) throws -> URL {
+        let u = home.appendingPathComponent(rel)
+        try fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: bytes).write(to: u)
+        return u
+    }
+
+    func env(now: Date = Date()) -> ScanEnvironment {
+        ScanEnvironment(home: home, applicationFolders: [], projectRoots: [home.appendingPathComponent("www")], now: now)
+    }
+
+    func scan(_ id: String, now: Date = Date()) async -> [Finding] {
+        await Scanner(env: env(now: now)).scan([Rules.rule(id)!])
+    }
+
+    var pathGuard: PathGuard { PathGuard(home: home, applicationFolders: []) }
+
+    func testAppDataCachesFindsOnlyCacheFoldersOfApps() async throws {
+        try file("Library/Application Support/discord/Cache/a")
+        try file("Library/Application Support/Google/Chrome/Default/Code Cache/a")
+        try file("Library/Application Support/Google/GoogleUpdater/crx_cache/a")
+        try file("Library/Application Support/discord/Local Storage/a")      // app data, not cache
+        try file("Library/Application Support/com.apple.Something/Cache/a")  // Apple
+        try file("Library/Application Support/Code/Cache/a")                 // own rule
+        try file("Library/Application Support/MobileSync/Backup/Cache/a")   // iPhone backups
+        try file("Library/Application Support/Cache/a")                      // no app to name
+        let found = await scan("app-data-caches")
+        XCTAssertEqual(Set(found.map(\.title)), ["discord · Cache", "Google › Chrome › Default · Code Cache",
+                                                  "Google › GoogleUpdater · crx_cache"])
+        XCTAssertTrue(found.allSatisfy { $0.safety == .safe })
+        XCTAssertEqual(found.first { $0.title.hasPrefix("discord") }?.ownerHints, ["discord"])
+    }
+
+    func testOldVersionsKeepsNewestAndLinked() async throws {
+        for v in ["1.0.1", "1.0.2", "1.0.10"] { try file(".local/share/claude/versions/\(v)", bytes: 25_000_000) }
+        try fm.createDirectory(at: home.appendingPathComponent(".local/bin"), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: home.appendingPathComponent(".local/bin/claude"),
+                                  withDestinationURL: home.appendingPathComponent(".local/share/claude/versions/1.0.2"))
+        let found = await scan("claude-cli-versions")
+        XCTAssertEqual(found.map(\.title), ["1.0.1"])
+    }
+
+    func testNvmKeepsDefaultAlias() async throws {
+        for v in ["v18.1.0", "v20.5.0", "v22.1.0"] { try file(".nvm/versions/node/\(v)/bin/node", bytes: 25_000_000) }
+        try file(".nvm/alias/default", bytes: 0)
+        try "20\n".write(to: home.appendingPathComponent(".nvm/alias/default"), atomically: true, encoding: .utf8)
+        let a = await scan("nvm-versions")
+        XCTAssertEqual(a.map(\.title), ["v18.1.0"])
+
+        try "system".write(to: home.appendingPathComponent(".nvm/alias/default"), atomically: true, encoding: .utf8)
+        let b = await scan("nvm-versions")
+        XCTAssertEqual(Set(b.map(\.title)), ["v18.1.0", "v20.5.0"])
+    }
+
+    func testSingleVersionIsNeverOffered() async throws {
+        try file(".local/share/claude/versions/1.0.1", bytes: 25_000_000)
+        let c = await scan("claude-cli-versions")
+        XCTAssertTrue(c.isEmpty)
+    }
+
+    func testCodexLeftoversOnly() async throws {
+        try file(".cache/codex-runtimes/codex-primary-runtime/a")
+        try file(".cache/codex-runtimes/codex-runtime-install-abc/a")
+        let d = await scan("codex-runtime-leftovers")
+        XCTAssertEqual(d.map(\.url.lastPathComponent), ["codex-runtime-install-abc"])
+    }
+
+    func testHuggingFaceLeavesTokenAlone() async throws {
+        try file(".cache/huggingface/hub/models--x/blob", bytes: 25_000_000)
+        try file(".cache/huggingface/token", bytes: 40)
+        let found = await scan("huggingface")
+        XCTAssertEqual(found.map(\.url.lastPathComponent), ["hub"])
+        XCTAssertEqual(found.first?.area, .aiClutter)
+    }
+
+    func testOldDownloadsUsesAge() async throws {
+        try file("Downloads/setup.dmg")
+        let fresh = await scan("old-downloads")
+        XCTAssertTrue(fresh.isEmpty, "fresh download")
+        let later = Date().addingTimeInterval(200 * 86_400)
+        let found = await scan("old-downloads", now: later)
+        XCTAssertEqual(found.map(\.title), ["setup.dmg"])
+        XCTAssertNotNil(found.first?.note)
+        XCTAssertEqual(found.first?.safety, .review)
+    }
+
+    func testMailAttachmentsOnlyAttachments() async throws {
+        let att = try file("Library/Mail/V10/ACC/INBOX.mbox/UUID/Data/Attachments/123/2/report.pdf")
+        let msg = try file("Library/Mail/V10/ACC/INBOX.mbox/UUID/Data/Messages/123.emlx")
+        let found = await scan("mail-attachments")
+        XCTAssertEqual(found.map(\.url.lastPathComponent), ["report.pdf"])
+        XCTAssertNoThrow(try pathGuard.check(att))
+        XCTAssertThrowsError(try pathGuard.check(msg))
+        XCTAssertThrowsError(try pathGuard.check(home.appendingPathComponent("Library/Mail/V10")))
+        XCTAssertThrowsError(try pathGuard.check(home.appendingPathComponent("Library/Mail/V10/ACC/INBOX.mbox/UUID/Data/Attachments")))
+    }
+
+    func testMailDownloadsAreAllowed() async throws {
+        let u = try file("Library/Containers/com.apple.mail/Data/Library/Mail Downloads/ABC/file.zip")
+        let found = await scan("mail-downloads")
+        XCTAssertEqual(found.map(\.url.lastPathComponent), ["ABC"])
+        XCTAssertNoThrow(try pathGuard.check(u.deletingLastPathComponent()))
+    }
+
+    func testXcodeBuildAndTestOutput() async throws {
+        try file("www/MyApp/MyApp.xcodeproj/project.pbxproj", bytes: 10)
+        try file("www/MyApp/build/out.o", bytes: 30_000_000)
+        try file("www/web/package.json", bytes: 10)
+        try file("www/web/test-results/trace.zip", bytes: 30_000_000)
+        let old = Date().addingTimeInterval(-60 * 86_400)
+        for rel in ["www/MyApp/MyApp.xcodeproj", "www/MyApp/MyApp.xcodeproj/project.pbxproj", "www/MyApp/build"] {
+            try fm.setAttributes([.modificationDate: old], ofItemAtPath: home.appendingPathComponent(rel).path)
+        }
+        let found = await scan("project-artifacts")
+        XCTAssertEqual(Set(found.map(\.title)), ["MyApp · Xcode build output", "web · Test output"])
+    }
+
+    // MARK: uninstaller and leftovers
+
+    func makeApp(_ name: String, id: String, in folder: URL) throws -> URL {
+        let app = folder.appendingPathComponent("\(name).app")
+        try fm.createDirectory(at: app.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+        let plist: [String: Any] = ["CFBundleIdentifier": id, "CFBundleName": name, "CFBundleExecutable": name,
+                                    "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "1.2"]
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try data.write(to: app.appendingPathComponent("Contents/Info.plist"))
+        try Data(count: 1000).write(to: app.appendingPathComponent("Contents/MacOS/\(name)"))
+        return app
+    }
+
+    func testTracesMatchBundleIDHelpersGroupsAndName() throws {
+        let apps = root.appendingPathComponent("Applications")
+        let url = try makeApp("Zebra", id: "com.example.zebra", in: apps)
+        try file("Library/Application Support/com.example.zebra/db")
+        try file("Library/Application Support/Zebra/db")
+        try file("Library/Application Support/com.example.zebrafish/db")   // other app, shares a prefix
+        try file("Library/Containers/com.example.zebra.helper/x")
+        try file("Library/Group Containers/ABCDE12345.com.example.zebra/x")
+        try file("Library/Saved Application State/com.example.zebra.savedState/x")
+        try file("Library/LaunchAgents/com.example.zebra.updater.plist", bytes: 10)
+        try file("Library/Preferences/com.example.zebra.plist", bytes: 10)   // never offered
+        let app = try XCTUnwrap(AppTraces.installedApps(in: [apps]).first)
+        XCTAssertEqual(app.url.lastPathComponent, url.lastPathComponent)
+        XCTAssertEqual(app.version, "1.2")
+        let traces = AppTraces.traces(of: app, home: home)
+        let names = Dictionary(uniqueKeysWithValues: traces.map { ($0.url.lastPathComponent, $0.exact) })
+        XCTAssertEqual(names, ["com.example.zebra": true, "Zebra": false, "com.example.zebra.helper": true,
+                               "ABCDE12345.com.example.zebra": true, "com.example.zebra.savedState": true,
+                               "com.example.zebra.updater.plist": true])
+        for t in traces { XCTAssertNoThrow(try pathGuard.check(t.url), t.url.path) }
+    }
+
+    func testBundleIDFromEntry() {
+        XCTAssertEqual(AppTraces.bundleID(fromEntry: "com.foo.Bar.savedState", folder: "Library/Saved Application State"), "com.foo.Bar")
+        XCTAssertEqual(AppTraces.bundleID(fromEntry: "ABCDE12345.com.foo.bar", folder: "Library/Group Containers"), "com.foo.bar")
+        XCTAssertEqual(AppTraces.bundleID(fromEntry: "group.com.foo.bar", folder: "Library/Group Containers"), "com.foo.bar")
+        XCTAssertNil(AppTraces.bundleID(fromEntry: "Google", folder: "Library/Application Support"))
+        XCTAssertNil(AppTraces.bundleID(fromEntry: "My App 2.0", folder: "Library/Application Support"))
+        XCTAssertNil(AppTraces.bundleID(fromEntry: "Foo.Bar.Baz", folder: "Library/Application Support"))
+    }
+
+    func testOrphansSkipInstalledKnownAndApple() async throws {
+        let apps = root.appendingPathComponent("Applications")
+        _ = try makeApp("Kept", id: "com.example.kept", in: apps)
+        try file("Library/Application Support/com.example.kept/a")
+        try file("Library/Containers/com.example.kept.widget/a")            // helper of an installed app
+        try file("Library/Application Support/com.example.gone/a")          // orphan
+        try file("Library/Application Support/com.example.known/a")         // macOS knows it elsewhere
+        try file("Library/Application Support/com.apple.thing/a")
+        try file("Library/LaunchAgents/com.example.gone.agent.plist", bytes: 10)
+        try file("Library/Caches/com.example.gone/a")                       // left to the cache rule
+        var e = ScanEnvironment(home: home, applicationFolders: [apps], projectRoots: [])
+        e.appExists = { $0 == "com.example.known" }
+        let found = await Scanner(env: e).scan([Rules.rule("orphans")!])
+        XCTAssertEqual(Set(found.map(\.title)), ["com.example.gone", "com.example.gone.agent.plist"])
+        XCTAssertTrue(found.allSatisfy { $0.safety == .review && $0.area == .leftovers })
+    }
+
+    func testLaunchItemsReadAndFlagBroken() throws {
+        let dir = home.appendingPathComponent("Library/LaunchAgents")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let good: [String: Any] = ["Label": "com.example.helper", "ProgramArguments": ["/bin/ls", "-l"], "RunAtLoad": true]
+        let gone: [String: Any] = ["Label": "com.example.gone.updater", "Program": "/Applications/Gone.app/Contents/MacOS/up"]
+        for (name, d) in [("good", good), ("gone", gone)] {
+            try PropertyListSerialization.data(fromPropertyList: d, format: .xml, options: 0)
+                .write(to: dir.appendingPathComponent("\(name).plist"))
+        }
+        let items = LaunchItems.list(home: home).filter { $0.scope == .user }
+        XCTAssertEqual(items.map(\.label), ["com.example.gone.updater", "com.example.helper"])
+        XCTAssertTrue(items[0].isBroken)
+        XCTAssertFalse(items[1].isBroken)
+        XCTAssertTrue(items[1].runsAtLoad)
+        XCTAssertEqual(LaunchItems.displayName(items[0]), "Gone")
+        XCTAssertEqual(LaunchItems.displayName(items[1]), "helper")
+        XCTAssertNoThrow(try pathGuard.check(items[0].plist))
+    }
+
+    func testEveryRuleHasUniqueID() {
+        XCTAssertEqual(Set(Rules.all.map(\.id)).count, Rules.all.count)
+    }
+}

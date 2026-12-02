@@ -27,7 +27,7 @@ struct DustbunnyApp: App {
     @State private var model = AppModel()
 
     var body: some Scene {
-        WindowGroup("Dustbunny") {
+        WindowGroup("Dustbunny", id: "main") {
             RootView()
                 .environment(model)
                 .frame(minWidth: 940, minHeight: 680)
@@ -64,7 +64,8 @@ struct RootView: View {
                     if !model.hasFullDiskAccess && model.screen.benefitsFromFullDiskAccess && !model.fdaBannerDismissed {
                         FullDiskAccessBanner()
                     }
-                    detail.frame(maxHeight: .infinity)
+                    // minHeight 0: a tall screen scrolls inside its own lists instead of pushing the window content up.
+                    detail.frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped()
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -97,6 +98,10 @@ struct RootView: View {
         case .area(let a): AreaView(area: a)
         case .tips: TipsView()
         case .history: HistoryView()
+        case .spaceMap: SpaceMapView()
+        case .trash: TrashView()
+        case .uninstaller: UninstallerView()
+        case .duplicates, .similarImages: CopiesView(screen: model.screen).id(model.screen)
         default: ComingSoonView(screen: model.screen)
         }
     }

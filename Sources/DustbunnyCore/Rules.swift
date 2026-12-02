@@ -13,6 +13,30 @@ public struct Rule: Sendable, Identifiable {
         case unusedApps
         /// Big files in personal folders.
         case largeFiles
+        /// Cache folders (Cache, GPUCache, crx_cache…) inside app data in Library/Application Support.
+        case appSupportCaches
+        /// Old installed versions of a tool. Keeps the newest and whatever the tool currently points at.
+        case oldVersions(ToolVersions)
+        /// Things in Downloads not opened in a while.
+        case oldDownloads
+        /// Attachments Mail downloaded.
+        case mailAttachments
+        /// Library items left by apps that are no longer on this Mac.
+        case orphans
+    }
+
+    public struct ToolVersions: Sendable {
+        /// Folder whose children are versions.
+        public let folder: String
+        /// Symlinks (relative to home) that point at the version in use.
+        public let links: [String]
+        /// A file holding the version name in use (like nvm's default alias).
+        public let aliasFile: String?
+        public init(folder: String, links: [String] = [], aliasFile: String? = nil) {
+            self.folder = folder
+            self.links = links
+            self.aliasFile = aliasFile
+        }
     }
 
     public let id: String
@@ -27,9 +51,12 @@ public struct Rule: Sendable, Identifiable {
     public let minBytes: Int64
     /// For `.children`: names to leave out (prefix match).
     public let skipPrefixes: [String]
+    /// For `.children`: if set, only names starting with one of these.
+    public let onlyPrefixes: [String]
 
     public init(id: String, title: String, why: String, symbol: String, area: Area, safety: Safety,
-                kind: Kind, owners: [String] = [], minBytes: Int64 = 1_000_000, skipPrefixes: [String] = []) {
+                kind: Kind, owners: [String] = [], minBytes: Int64 = 1_000_000, skipPrefixes: [String] = [],
+                onlyPrefixes: [String] = []) {
         self.id = id
         self.title = title
         self.why = why
@@ -40,6 +67,7 @@ public struct Rule: Sendable, Identifiable {
         self.owners = owners
         self.minBytes = minBytes
         self.skipPrefixes = skipPrefixes
+        self.onlyPrefixes = onlyPrefixes
     }
 }
 
@@ -57,6 +85,10 @@ public enum Rules {
              why: "Records apps write about what they did. Nothing needs the old ones.",
              symbol: "doc.text", area: .junk, safety: .safe, kind: .children("Library/Logs"),
              minBytes: 500_000),
+
+        Rule(id: "app-data-caches", title: "Caches inside app data",
+             why: "Browser-style caches that Chrome, Discord, Teams, Slack and other apps keep next to their data. They fill up again as you use the app.",
+             symbol: "square.stack.3d.down.right", area: .junk, safety: .safe, kind: .appSupportCaches),
 
         Rule(id: "derived-data", title: "Xcode build data",
              why: "Xcode's DerivedData. Xcode rebuilds it the next time you build a project.",
@@ -98,6 +130,44 @@ public enum Rules {
              symbol: "archivebox", area: .developer, safety: .review,
              kind: .children("Library/Developer/Xcode/Archives"), owners: ["com.apple.dt.Xcode"]),
 
+        Rule(id: "nvm-versions", title: "Old Node versions (nvm)",
+             why: "Node versions nvm installed. Keeps your default and the newest one; nvm install brings any back.",
+             symbol: "n.circle", area: .developer, safety: .review,
+             kind: .oldVersions(.init(folder: ".nvm/versions/node", aliasFile: ".nvm/alias/default")), minBytes: 20_000_000),
+        Rule(id: "claude-cli-versions", title: "Old Claude Code versions",
+             why: "Earlier versions the Claude Code CLI kept after updating. Keeps the one you're running.",
+             symbol: "terminal", area: .developer, safety: .safe,
+             kind: .oldVersions(.init(folder: ".local/share/claude/versions", links: [".local/bin/claude"])),
+             minBytes: 20_000_000),
+        Rule(id: "codex-runtime-leftovers", title: "Leftover Codex installs",
+             why: "Half-finished install folders. Codex runs from codex-primary-runtime, which stays.",
+             symbol: "terminal", area: .developer, safety: .safe, kind: .children(".cache/codex-runtimes"),
+             owners: ["Codex", "com.openai.codex"], onlyPrefixes: ["codex-runtime-install-"]),
+
+        Rule(id: "huggingface", title: "Hugging Face downloads",
+             why: "Models and datasets Hugging Face tools downloaded. They download again when a script needs them. Your sign-in stays.",
+             symbol: "face.smiling", area: .aiClutter, safety: .review,
+             kind: .paths([".cache/huggingface/hub", ".cache/huggingface/datasets", ".cache/huggingface/xet"]),
+             minBytes: 20_000_000),
+        Rule(id: "torch-cache", title: "PyTorch models",
+             why: "Model weights PyTorch downloaded. They download again when needed.",
+             symbol: "flame", area: .aiClutter, safety: .review, kind: .paths([".cache/torch"]), minBytes: 20_000_000),
+        Rule(id: "whisper-cache", title: "Whisper models",
+             why: "Speech-to-text models Whisper downloaded. They download again when needed.",
+             symbol: "waveform", area: .aiClutter, safety: .review, kind: .paths([".cache/whisper"]), minBytes: 20_000_000),
+        Rule(id: "ollama-models", title: "Ollama models",
+             why: "All the local AI models Ollama downloaded. ollama pull gets any back. Your Ollama keys stay.",
+             symbol: "cpu", area: .aiClutter, safety: .review, kind: .paths([".ollama/models"]),
+             owners: ["Ollama", "com.electron.ollama"], minBytes: 20_000_000),
+        Rule(id: "lmstudio-models", title: "LM Studio models",
+             why: "Local AI models LM Studio downloaded. Download them again from LM Studio.",
+             symbol: "cpu", area: .aiClutter, safety: .review, kind: .paths([".lmstudio/models", ".cache/lm-studio/models"]),
+             owners: ["LM Studio", "ai.elementlabs.lmstudio"], minBytes: 20_000_000),
+
+        Rule(id: "orphans", title: "Left by removed apps",
+             why: "Data from apps that are no longer on this Mac, as far as macOS knows. Command-line tools can keep data here too, so check the names.",
+             symbol: "puzzlepiece.extension", area: .leftovers, safety: .review, kind: .orphans, minBytes: 0),
+
         Rule(id: "project-artifacts", title: "Dependencies and build folders",
              why: "node_modules and build output in projects untouched for 30+ days. Reinstall with npm install, swift build or cargo build.",
              symbol: "folder.badge.gearshape", area: .projects, safety: .review, kind: .projectArtifacts,
@@ -106,6 +176,18 @@ public enum Rules {
         Rule(id: "unused-apps", title: "Apps you don't open",
              why: "Not opened in 90+ days, going by Spotlight. Their settings stay behind, so reinstalling brings you back where you were.",
              symbol: "app.dashed", area: .apps, safety: .review, kind: .unusedApps, minBytes: 20_000_000),
+
+        Rule(id: "old-downloads", title: "Old downloads",
+             why: "Not opened in 3 months. Downloads are usually copies of something online, but check before you let go.",
+             symbol: "arrow.down.circle", area: .downloads, safety: .review, kind: .oldDownloads, minBytes: 100_000),
+        Rule(id: "mail-downloads", title: "Attachments you opened",
+             why: "Copies Mail saved when you opened an attachment. The original stays in the email.",
+             symbol: "paperclip", area: .mail, safety: .safe,
+             kind: .children("Library/Containers/com.apple.mail/Data/Library/Mail Downloads"),
+             owners: ["com.apple.mail"], minBytes: 0),
+        Rule(id: "mail-attachments", title: "Downloaded attachments",
+             why: "Attachments Mail keeps on this Mac. With iCloud, Gmail, Exchange or IMAP accounts they stay on the server and Mail fetches them again. With a POP account they may be the only copy, so leave those.",
+             symbol: "paperclip", area: .mail, safety: .review, kind: .mailAttachments, owners: ["com.apple.mail"]),
 
         Rule(id: "large-files", title: "Large files",
              why: "Files over 500 MB, and installers in Downloads. Check each one: this may be the only copy.",

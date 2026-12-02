@@ -11,6 +11,11 @@ public struct ScanEnvironment: Sendable {
     public var appAdded: @Sendable (URL) -> Date?
     public var idleProjectDays: Int = 30
     public var unusedAppDays: Int = 90
+    public var oldDownloadDays: Int = 90
+    /// Whether macOS knows an app with this bundle ID (anywhere on disk).
+    public var appExists: @Sendable (String) -> Bool = { _ in false }
+    /// Without Full Disk Access, looking inside other apps' containers makes macOS ask each time, so those are left out.
+    public var fullDiskAccess = true
 
     public init(home: URL, applicationFolders: [URL], projectRoots: [URL], now: Date = Date(),
                 appLastUsed: @escaping @Sendable (URL) -> Date? = { _ in nil },
@@ -65,6 +70,11 @@ public struct Scanner: Sendable {
         case .projectArtifacts: return projectArtifacts(rule)
         case .unusedApps: return unusedApps(rule)
         case .largeFiles: return largeFiles(rule)
+        case .appSupportCaches: return appSupportCaches(rule)
+        case .oldVersions(let t): return oldVersions(rule, t)
+        case .oldDownloads: return oldDownloads(rule)
+        case .mailAttachments: return mailAttachments(rule)
+        case .orphans: return orphans(rule)
         }
     }
 
@@ -75,6 +85,7 @@ public struct Scanner: Sendable {
         return items.compactMap { item in
             let name = item.lastPathComponent
             if name == ".DS_Store" || rule.skipPrefixes.contains(where: { name.hasPrefix($0) }) { return nil }
+            if !rule.onlyPrefixes.isEmpty && !rule.onlyPrefixes.contains(where: { name.hasPrefix($0) }) { return nil }
             if isSymlink(item) { return nil }
             let size = DiskSize.allocated(item)
             guard size >= rule.minBytes else { return nil }
@@ -105,8 +116,23 @@ public struct Scanner: Sendable {
         (".parcel-cache", ["package.json"], false, "Parcel cache"),
         (".build", ["Package.swift"], true, "Swift build output"),
         ("target", ["Cargo.toml"], true, "Rust build output"),
+        ("build", ["*.xcodeproj", "*.xcworkspace"], true, "Xcode build output"),
+        ("test-results", ["package.json"], false, "Test output"),
+        (".test-results", ["package.json"], false, "Test output"),
+        ("playwright-report", ["package.json"], false, "Test report"),
     ]
     static let projectMarkers: Set<String> = ["package.json", "Package.swift", "Cargo.toml", "angular.json"]
+
+    static func hasMarker(_ names: Set<String>) -> Bool {
+        !names.isDisjoint(with: projectMarkers) || names.contains { $0.hasSuffix(".xcodeproj") || $0.hasSuffix(".xcworkspace") }
+    }
+
+    /// `needs` entries like "*.xcodeproj" match by extension.
+    static func meets(_ needs: [String], _ names: Set<String>) -> Bool {
+        needs.contains { need in
+            need.hasPrefix("*.") ? names.contains { $0.hasSuffix(String(need.dropFirst())) } : names.contains(need)
+        }
+    }
     static let neverDescend: Set<String> = [
         "node_modules", ".git", ".build", "target", ".angular", ".next", ".nuxt", "Pods", "DerivedData",
         "build", "dist", "vendor", "Library", ".venv", "venv", ".Trash",
@@ -122,7 +148,7 @@ public struct Scanner: Sendable {
                   let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [])
             else { return }
             let names = Set(items.map(\.lastPathComponent))
-            if !names.isDisjoint(with: Scanner.projectMarkers) && seen.insert(dir.path).inserted {
+            if Scanner.hasMarker(names) && seen.insert(dir.path).inserted {
                 results += artifacts(in: dir, names: names, idleCutoff: idleCutoff, rule: rule)
             }
             for item in items {
@@ -138,12 +164,12 @@ public struct Scanner: Sendable {
     }
 
     private func artifacts(in project: URL, names: Set<String>, idleCutoff: Date, rule: Rule) -> [Finding] {
-        let skip = Set(Scanner.artifactFolders.map(\.name)).union([".git", "build", "dist", ".DS_Store"])
+        let skip = Set(Scanner.artifactFolders.map(\.name)).union([".git", "dist", ".DS_Store", "DerivedData"])
         let lastTouched = DiskSize.newestModification(in: project, depth: 2, skipping: skip)
         let isIdle = (lastTouched ?? .distantPast) < idleCutoff
         var out: [Finding] = []
         for a in Scanner.artifactFolders where names.contains(a.name) {
-            guard !a.needs.allSatisfy({ !names.contains($0) }) else { continue }
+            guard Scanner.meets(a.needs, names) else { continue }
             if a.idleOnly && !isIdle { continue }
             let url = project.appendingPathComponent(a.name)
             if isSymlink(url) { continue }
@@ -225,6 +251,162 @@ public struct Scanner: Sendable {
             }
         }
         return out
+    }
+
+    // MARK: caches inside app data
+
+    /// Folder names that only ever hold caches, in Chromium/Electron apps and a few others.
+    static let appDataCacheNames: Set<String> = [
+        "Cache", "Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache",
+        "GraphiteDawnCache", "GrShaderCache", "ShaderCache", "crx_cache", "component_crx_cache", "stremio-cache",
+    ]
+    /// App data folders handled by their own rules, or never looked into.
+    static let appDataSkip: Set<String> = ["Code", "Cursor", "Dustbunny", "MobileSync", "AddressBook", "CallHistoryDB",
+                                           "Knowledge", "FileProvider", "CloudDocs"]
+
+    func appSupportCaches(_ rule: Rule) -> [Finding] {
+        let base = env.home.appendingPathComponent("Library/Application Support")
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey]
+        var out: [Finding] = []
+
+        func visit(_ dir: URL, depth: Int, owners: [String]) {
+            guard depth <= 4,
+                  let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys, options: [])
+            else { return }
+            for item in items {
+                let name = item.lastPathComponent
+                if name.hasPrefix(".") { continue }
+                guard let v = try? item.resourceValues(forKeys: Set(keys)),
+                      v.isDirectory == true, v.isSymbolicLink != true, v.isPackage != true else { continue }
+                if depth == 1 && (name.hasPrefix("com.apple.") || Scanner.appDataSkip.contains(name)
+                                  || name.lowercased().contains("dustbunny")) { continue }
+                if Scanner.appDataCacheNames.contains(name) {
+                    guard depth > 1 else { continue }  // a top-level "Cache" belongs to no app we can name
+                    let size = DiskSize.allocated(item)
+                    guard size >= rule.minBytes else { continue }
+                    out.append(Finding(ruleID: rule.id, area: rule.area, url: item,
+                                       title: "\(owners.joined(separator: " › ")) · \(name)",
+                                       detail: item.tildePath(home: env.home), bytes: size, safety: rule.safety,
+                                       ownerHints: Array(owners.prefix(2))))
+                    continue
+                }
+                visit(item, depth: depth + 1, owners: owners + [name])
+            }
+        }
+        visit(base, depth: 1, owners: [])
+        return out
+    }
+
+    // MARK: old tool versions
+
+    func oldVersions(_ rule: Rule, _ t: Rule.ToolVersions) -> [Finding] {
+        let dir = SpaceMapScanner.realURL(env.home.appendingPathComponent(t.folder))
+        guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])
+        else { return [] }
+        let versions = items.filter { !isSymlink($0) }
+            .sorted { $0.lastPathComponent.compare($1.lastPathComponent, options: .numeric) == .orderedAscending }
+        guard versions.count > 1 else { return [] }
+
+        var keep: Set<String> = [versions.last!.lastPathComponent]
+        for link in t.links {
+            let target = SpaceMapScanner.realURL(env.home.appendingPathComponent(link)).path
+            if PathGuard.isInside(target, dir.path) || target == dir.path {
+                let rest = target.dropFirst(dir.path.count + 1)
+                if let first = rest.split(separator: "/").first { keep.insert(String(first)) }
+            }
+        }
+        if let aliasFile = t.aliasFile,
+           let alias = try? String(contentsOf: env.home.appendingPathComponent(aliasFile), encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty {
+            let bare = alias.hasPrefix("v") ? String(alias.dropFirst()) : alias
+            if let match = versions.last(where: {
+                let n = $0.lastPathComponent
+                let nb = n.hasPrefix("v") ? String(n.dropFirst()) : n
+                return nb == bare || nb.hasPrefix(bare + ".")
+            }) { keep.insert(match.lastPathComponent) }
+        }
+
+        return versions.compactMap { v in
+            let name = v.lastPathComponent
+            guard !keep.contains(name) else { return nil }
+            let size = DiskSize.allocated(v)
+            guard size >= rule.minBytes else { return nil }
+            return Finding(ruleID: rule.id, area: rule.area, url: v, title: name,
+                           detail: v.tildePath(home: env.home), bytes: size, safety: rule.safety,
+                           ownerHints: rule.owners)
+        }
+    }
+
+    // MARK: downloads
+
+    func oldDownloads(_ rule: Rule) -> [Finding] {
+        let dir = env.home.appendingPathComponent("Downloads")
+        let keys: [URLResourceKey] = [.isSymbolicLinkKey, .addedToDirectoryDateKey, .contentModificationDateKey]
+        guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])
+        else { return [] }
+        let cutoff = env.now.addingTimeInterval(-Double(env.oldDownloadDays) * 86_400)
+        return items.compactMap { item in
+            guard let v = try? item.resourceValues(forKeys: Set(keys)), v.isSymbolicLink != true else { return nil }
+            let added = v.addedToDirectoryDate ?? v.contentModificationDate
+            if let added, added > cutoff { return nil }
+            let used = env.appLastUsed(item)
+            if let used, used > cutoff { return nil }
+            let size = DiskSize.allocated(item)
+            guard size >= rule.minBytes else { return nil }
+            return Finding(ruleID: rule.id, area: rule.area, url: item, title: item.lastPathComponent,
+                           detail: item.tildePath(home: env.home), bytes: size, safety: rule.safety,
+                           lastUsed: used ?? added,
+                           note: Scanner.installerExtensions.contains(item.pathExtension.lowercased())
+                               ? "Installer. Once the app is installed you don't need this." : nil)
+        }
+    }
+
+    // MARK: mail
+
+    static let mailAttachmentLimit = 400
+
+    func mailAttachments(_ rule: Rule) -> [Finding] {
+        let mail = env.home.appendingPathComponent("Library/Mail")
+        guard let stores = try? fm.contentsOfDirectory(at: mail, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+        else { return [] }
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
+        var out: [Finding] = []
+        for store in stores where store.lastPathComponent.hasPrefix("V") {
+            guard let e = fm.enumerator(at: store, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles],
+                                        errorHandler: { _, _ in true }) else { continue }
+            while let url = e.nextObject() as? URL {
+                guard url.pathComponents.contains("Attachments"),
+                      let v = try? url.resourceValues(forKeys: Set(keys)),
+                      v.isRegularFile == true, v.isSymbolicLink != true else { continue }
+                let size = Int64(v.totalFileAllocatedSize ?? v.fileAllocatedSize ?? 0)
+                guard size >= rule.minBytes else { continue }
+                out.append(Finding(ruleID: rule.id, area: rule.area, url: url, title: url.lastPathComponent,
+                                   detail: url.deletingLastPathComponent().tildePath(home: env.home), bytes: size,
+                                   safety: rule.safety, ownerHints: rule.owners))
+            }
+        }
+        return Array(out.sorted { $0.bytes > $1.bytes }.prefix(Scanner.mailAttachmentLimit))
+    }
+
+    // MARK: leftovers
+
+    func orphans(_ rule: Rule) -> [Finding] {
+        let ids = Set(AppTraces.installedApps(in: env.applicationFolders).map(\.bundleID))
+        return AppTraces.orphans(home: env.home, installedIDs: ids, appExists: env.appExists).compactMap { url in
+            guard !isSymlink(url) else { return nil }
+            let folder = url.deletingLastPathComponent().lastPathComponent
+            if !env.fullDiskAccess && (folder == "Containers" || folder == "Group Containers") { return nil }
+            let size = DiskSize.allocated(url)
+            // Launch agents are tiny but matter: they try to start the missing app at every login.
+            let isAgent = url.deletingLastPathComponent().lastPathComponent == "LaunchAgents"
+            guard isAgent || size >= max(rule.minBytes, 10_000) else { return nil }
+            let place = url.deletingLastPathComponent().lastPathComponent
+            return Finding(ruleID: rule.id, area: rule.area, url: url, title: url.lastPathComponent,
+                           detail: url.tildePath(home: env.home), bytes: size, safety: rule.safety,
+                           ownerHints: [url.lastPathComponent],
+                           note: isAgent ? "Starts at login, but its app is gone." : place == "Containers" || place == "Group Containers"
+                               ? "macOS may ask before Dustbunny can move this." : nil)
+        }
     }
 
     // MARK: helpers

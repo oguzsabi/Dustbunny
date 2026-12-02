@@ -65,6 +65,11 @@ final class AppModel {
     let applicationFolders = [URL(fileURLWithPath: "/Applications"),
                               FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")]
     private let store = HistoryStore.standard
+    let spaceMap = SpaceMapModel()
+    let uninstaller = UninstallerModel()
+    let duplicates = CopiesModel(kind: .duplicates, home: FileManager.default.homeDirectoryForCurrentUser)
+    let similar = CopiesModel(kind: .similar, home: FileManager.default.homeDirectoryForCurrentUser)
+    var pathGuard: PathGuard { PathGuard(home: home, applicationFolders: applicationFolders) }
 
     init() {
         ignored = Set(UserDefaults.standard.stringArray(forKey: "ignored") ?? [])
@@ -74,6 +79,7 @@ final class AppModel {
             projectRoots = ScanEnvironment.defaultProjectRoots(home: FileManager.default.homeDirectoryForCurrentUser)
         }
         history = store.load()
+        spaceMap.avoid = SpaceMapScanner.avoided(home: home, fullDiskAccess: hasFullDiskAccess)
         refreshRunning()
         refreshDisk()
         let nc = NSWorkspace.shared.notificationCenter
@@ -100,6 +106,7 @@ final class AppModel {
 
     func refreshAccess() {
         hasFullDiskAccess = FullDiskAccess.isGranted(home: home)
+        spaceMap.avoid = SpaceMapScanner.avoided(home: home, fullDiskAccess: hasFullDiskAccess)
     }
 
     func refreshDisk() {
@@ -131,7 +138,11 @@ final class AppModel {
     func foundBytes(in area: Area) -> Int64 { items(in: area).reduce(0) { $0 + $1.bytes } }
     func selectedBytes(in area: Area) -> Int64 { items(in: area).filter { selected.contains($0.id) }.reduce(0) { $0 + $1.bytes } }
 
-    var selectedFindings: [Finding] { allFindings.filter { selected.contains($0.id) && !ignored.contains($0.id) } }
+    /// Picked items, once each (the same file can show up in two places, like Large Files and Downloads).
+    var selectedFindings: [Finding] {
+        var seen = Set<String>()
+        return allFindings.filter { selected.contains($0.id) && !ignored.contains($0.id) && seen.insert($0.id).inserted }
+    }
     var selectedBytes: Int64 { selectedFindings.reduce(0) { $0 + $1.bytes } }
 
     func toggle(_ f: Finding) {
@@ -150,14 +161,66 @@ final class AppModel {
         selected.remove(f.id)
     }
 
+    /// Why Dustbunny won't move this, or nil if it may.
+    func trashRefusal(_ url: URL) -> String? {
+        do { try pathGuard.check(url); return nil }
+        catch let e as GuardError { return e.errorDescription }
+        catch { return "Dustbunny won't move this." }
+    }
+
+    /// Picks or unpicks something in the Space Map.
+    func toggleSpaceItem(_ node: SpaceNode) {
+        let id = node.url.path
+        if selected.contains(id) {
+            selected.remove(id)
+            extra.removeAll { $0.area == .spaceMap && $0.id == id }
+            return
+        }
+        guard trashRefusal(node.url) == nil else { return }
+        // Picking a folder replaces anything already picked inside it.
+        let inside = extra.filter { $0.area == .spaceMap && $0.id.hasPrefix(id + "/") }.map(\.id)
+        extra.removeAll { inside.contains($0.id) }
+        selected.subtract(inside)
+        extra.append(Finding(ruleID: "space-map", area: .spaceMap, url: node.url, title: node.name,
+                             detail: node.url.tildePath(home: home), bytes: node.bytes, safety: .review))
+        selected.insert(id)
+    }
+
+    /// Picks an app and everything that surely belongs to it; unpicks it all again.
+    func toggleUninstall(_ app: InstalledApp, traces: [AppTrace]) {
+        let ids = [app.url.path] + traces.map(\.url.path)
+        if selected.contains(app.url.path) {
+            selected.subtract(ids)
+            extra.removeAll { $0.area == .uninstall && ids.contains($0.id) }
+            return
+        }
+        let hints = [app.bundleID, app.name]
+        let appFinding = Finding(ruleID: "uninstall", area: .uninstall, url: app.url, title: app.name,
+                                 detail: app.url.tildePath(home: home), bytes: uninstaller.sizes[app.url.path] ?? 0,
+                                 safety: .review, ownerHints: hints)
+        guard blockedBy(appFinding) == nil else { return }
+        extra.removeAll { ids.contains($0.id) }
+        extra.append(appFinding)
+        selected.insert(app.url.path)
+        for t in traces where trashRefusal(t.url) == nil {
+            extra.append(Finding(ruleID: "uninstall", area: .uninstall, url: t.url, title: t.url.lastPathComponent,
+                                 detail: t.url.tildePath(home: home), bytes: uninstaller.sizes[t.url.path] ?? 0,
+                                 safety: t.exact ? .safe : .review, ownerHints: hints))
+            if t.exact { selected.insert(t.url.path) }
+        }
+    }
+
     // MARK: scanning (read-only)
 
     private func environment() -> ScanEnvironment {
-        ScanEnvironment(
+        var e = ScanEnvironment(
             home: home, applicationFolders: applicationFolders, projectRoots: projectRoots,
             appLastUsed: { url in NSMetadataItem(url: url)?.value(forAttribute: "kMDItemLastUsedDate") as? Date },
             appAdded: { url in NSMetadataItem(url: url)?.value(forAttribute: "kMDItemDateAdded") as? Date }
         )
+        e.appExists = { id in NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil }
+        e.fullDiskAccess = hasFullDiskAccess
+        return e
     }
 
     func scan() async {
@@ -203,6 +266,13 @@ final class AppModel {
         refreshRunning()
         let picked = selectedFindings
         guard !picked.isEmpty else { return }
+        // Last line of defence: never every copy of a group.
+        let pickedPaths = Set(picked.map(\.id))
+        for copies in [duplicates, similar] where copies.groups.contains(where: { g in g.files.allSatisfy { pickedPaths.contains($0.path) } }) {
+            notice = "Every copy of a file is picked. Unpick one so it stays."
+            showConfirm = false
+            return
+        }
         cleaning = true
         cleanProgress = 0
         let running = self.running
@@ -212,6 +282,10 @@ final class AppModel {
             Task { @MainActor in self.cleanProgress = Double(i) / count }
         }
         let gone = Set(session.records.map(\.originalPath))
+        spaceMap.removeTrashed(gone)
+        uninstaller.removeTrashed(gone)
+        duplicates.removeTrashed(gone)
+        similar.removeTrashed(gone)
         findings.removeAll { gone.contains(PathGuardResolved.path($0.url)) }
         extra.removeAll { gone.contains(PathGuardResolved.path($0.url)) }
         selected = selected.filter { id in allFindings.contains { $0.id == id } }
