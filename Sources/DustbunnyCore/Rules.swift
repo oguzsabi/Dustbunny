@@ -1,0 +1,116 @@
+import Foundation
+
+/// Where to look and how to judge what's found. Paths are relative to the home folder.
+public struct Rule: Sendable, Identifiable {
+    public enum Kind: Sendable {
+        /// Every item inside this folder is its own finding.
+        case children(String)
+        /// Each of these paths, if it exists, is a finding.
+        case paths([String])
+        /// node_modules and build folders in project folders.
+        case projectArtifacts
+        /// Apps in the Applications folders not opened lately.
+        case unusedApps
+        /// Big files in personal folders.
+        case largeFiles
+    }
+
+    public let id: String
+    public let title: String
+    public let why: String
+    public let symbol: String
+    public let area: Area
+    public let safety: Safety
+    public let kind: Kind
+    /// Apps that must be closed first. For `.children`, each child's own name is also used.
+    public let owners: [String]
+    public let minBytes: Int64
+    /// For `.children`: names to leave out (prefix match).
+    public let skipPrefixes: [String]
+
+    public init(id: String, title: String, why: String, symbol: String, area: Area, safety: Safety,
+                kind: Kind, owners: [String] = [], minBytes: Int64 = 1_000_000, skipPrefixes: [String] = []) {
+        self.id = id
+        self.title = title
+        self.why = why
+        self.symbol = symbol
+        self.area = area
+        self.safety = safety
+        self.kind = kind
+        self.owners = owners
+        self.minBytes = minBytes
+        self.skipPrefixes = skipPrefixes
+    }
+}
+
+public enum Rules {
+    static let testBrowserFolders = ["ms-playwright", "Cypress", "puppeteer"]
+    static let editorCacheFolders = ["CachedExtensionVSIXs", "Cache", "CachedData", "Code Cache", "GPUCache", "CachedProfilesData"]
+
+    public static let all: [Rule] = [
+        Rule(id: "app-caches", title: "App caches",
+             why: "Files apps keep so they load faster. Each app makes them again when it needs them.",
+             symbol: "shippingbox", area: .junk, safety: .safe, kind: .children("Library/Caches"),
+             skipPrefixes: ["com.apple.", "CloudKit", "FamilyCircle", "GeoServices", "Dustbunny", "dev.dustbunny", "com.oguzsabitay.dustbunny"]
+                 + testBrowserFolders),
+        Rule(id: "logs", title: "Logs",
+             why: "Records apps write about what they did. Nothing needs the old ones.",
+             symbol: "doc.text", area: .junk, safety: .safe, kind: .children("Library/Logs"),
+             minBytes: 500_000),
+
+        Rule(id: "derived-data", title: "Xcode build data",
+             why: "Xcode's DerivedData. Xcode rebuilds it the next time you build a project.",
+             symbol: "hammer", area: .developer, safety: .safe,
+             kind: .children("Library/Developer/Xcode/DerivedData"), owners: ["com.apple.dt.Xcode"]),
+        Rule(id: "simulator-caches", title: "Simulator caches",
+             why: "Caches the iOS Simulator rebuilds on its own.",
+             symbol: "iphone", area: .developer, safety: .safe,
+             kind: .paths(["Library/Developer/CoreSimulator/Caches"]),
+             owners: ["com.apple.iphonesimulator", "com.apple.dt.Xcode"]),
+        Rule(id: "npm-cache", title: "npm download cache",
+             why: "Copies of packages npm already downloaded. npm fetches them again when needed.",
+             symbol: "arrow.down.circle", area: .developer, safety: .safe,
+             kind: .paths([".npm/_cacache"])),
+        Rule(id: "gradle-cache", title: "Gradle caches",
+             why: "Downloaded build dependencies. Gradle fetches them again on the next build.",
+             symbol: "arrow.down.circle", area: .developer, safety: .safe,
+             kind: .paths([".gradle/caches"]), owners: ["com.google.android.studio"]),
+        Rule(id: "vscode-caches", title: "VS Code caches",
+             why: "Extension installers and caches. VS Code makes them again.",
+             symbol: "chevron.left.forwardslash.chevron.right", area: .developer, safety: .safe,
+             kind: .paths(editorCacheFolders.map { "Library/Application Support/Code/\($0)" }),
+             owners: ["com.microsoft.VSCode"]),
+        Rule(id: "cursor-caches", title: "Cursor caches",
+             why: "Extension installers and caches. Cursor makes them again.",
+             symbol: "chevron.left.forwardslash.chevron.right", area: .developer, safety: .safe,
+             kind: .paths(editorCacheFolders.map { "Library/Application Support/Cursor/\($0)" }),
+             owners: ["com.todesktop.230313mzl4w4u92", "Cursor"]),
+        Rule(id: "test-browsers", title: "Test browsers",
+             why: "Browsers that Playwright, Cypress or Puppeteer downloaded for tests. Your tests need them; they download again on the next install.",
+             symbol: "globe", area: .developer, safety: .review,
+             kind: .paths(testBrowserFolders.map { "Library/Caches/\($0)" } + [".cache/puppeteer"])),
+        Rule(id: "device-support", title: "iPhone debug symbols",
+             why: "Xcode copies these from every device you plug in. It copies them again when you reconnect a device.",
+             symbol: "cable.connector", area: .developer, safety: .review,
+             kind: .children("Library/Developer/Xcode/iOS DeviceSupport"), owners: ["com.apple.dt.Xcode"]),
+        Rule(id: "xcode-archives", title: "Xcode archives",
+             why: "Builds you archived for release. Keep the ones you still need crash reports for.",
+             symbol: "archivebox", area: .developer, safety: .review,
+             kind: .children("Library/Developer/Xcode/Archives"), owners: ["com.apple.dt.Xcode"]),
+
+        Rule(id: "project-artifacts", title: "Dependencies and build folders",
+             why: "node_modules and build output in projects untouched for 30+ days. Reinstall with npm install, swift build or cargo build.",
+             symbol: "folder.badge.gearshape", area: .projects, safety: .review, kind: .projectArtifacts,
+             minBytes: 20_000_000),
+
+        Rule(id: "unused-apps", title: "Apps you don't open",
+             why: "Not opened in 90+ days, going by Spotlight. Their settings stay behind, so reinstalling brings you back where you were.",
+             symbol: "app.dashed", area: .apps, safety: .review, kind: .unusedApps, minBytes: 20_000_000),
+
+        Rule(id: "large-files", title: "Large files",
+             why: "Files over 500 MB, and installers in Downloads. Check each one: this may be the only copy.",
+             symbol: "doc.zipper", area: .largeFiles, safety: .review, kind: .largeFiles, minBytes: 500_000_000),
+    ]
+
+    public static func rule(_ id: String) -> Rule? { all.first { $0.id == id } }
+}
