@@ -4,6 +4,8 @@ Goal: replace CleanMyMac for everyday use. Open source, downloaded from GitHub a
 
 Branch: `v2` (v1.0.0 is tagged on `main`).
 
+Feature reference: [CLEANMYMAC-REFERENCE.md](CLEANMYMAC-REFERENCE.md) lists what CleanMyMac 5.7.5 does, how, and where Dustbunny stands on each.
+
 ## Ground rules (apply to every phase)
 
 - Scanning only reads. Moving to the Trash goes through `Cleaner` + `PathGuard`, never anything else.
@@ -37,6 +39,53 @@ Branch: `v2` (v1.0.0 is tagged on `main`).
 9. [x] Menu bar monitor: cards + detail windows (memory pressure/swap/top consumers; CPU load/top/uptime/temperature; battery; network)
 10. [x] DMG with drag-to-Applications layout (`make-dmg.sh`), README update
 
+## Next: CleanMyMac parity (from the 2026-12-05 runtime pass)
+
+These come from the "Seen at runtime" blocks in [CLEANMYMAC-REFERENCE.md](CLEANMYMAC-REFERENCE.md). Each section of that doc also ends with a "Missing" line, the full gap list. Work through them top to bottom; the first three matter most.
+
+11. [ ] **AI Clutter: Claude folders.**
+    - Add the Claude Code temp folder `/private/tmp/claude-<uid>` (7.9 GB on this Mac).
+    - Add Claude desktop's `~/Library/Application Support/Claude/Cache` (1.4 GB) and `~/Library/Logs/Claude`.
+    - Never touch `Claude/vm_bundles` or `~/.claude/projects`.
+    - The temp folder is outside home: let `PathGuard` allow only that exact root.
+    - Split each AI tool into Temp Files / Caches / Logs, as CleanMyMac does.
+    - Also: the Codex, Gemini/Antigravity, Cursor and opencode cache and log paths and the Chrome DevTools MCP profile (reference 3.2).
+12. [ ] **Smart Scan pre-ticks a safe set only.**
+    - Ticked: all caches (user and system), unused language files, logs.
+    - Never ticked: Xcode simulator runtimes, universal-binary stripping, document versions.
+    - A module's own review opens with nothing ticked.
+    - Check what Dustbunny ticks today and align it (reference section 2).
+13. [ ] **Large Files limit and grouping.**
+    - CleanMyMac lists from about 50 MB; ours is 500 MB (`minBytes` in `Rules.swift`). Decide the value.
+    - Add groups: By Kind (archives, videos, documents, images, audio, other), By Size (50 MB–1 GB, over 1 GB), By Access Date (a year, a month, a week ago, last week).
+    - Its overview card counts only files untouched for a year (reference section 6).
+14. [ ] **Duplicates and Similar Images selection.**
+    - Duplicates: per-file Select menu with Smartly / Oldest / Newest / Deselect All.
+    - Overview counts only copies from the last 3 months.
+    - Similar Images: mark a suggested best copy (reference section 6).
+15. [ ] **Leftovers.**
+    - Count orphaned `~/Library/Preferences/<id>.plist` files (bundle ID matches no installed app).
+    - Name rows by app when known, else by bundle ID.
+    - Group each app's files by kind: Binaries, Logs, Preferences, Supporting Files, Container (reference section 4).
+    - Side finding on this Mac: about 49,000 test-suite plists (`SnappingSettingsTests.<UUID>`, `MeasureToolTests…`, ~199 MB) sit in `~/Library/Preferences`. They slow every scan. Consider a "test leftovers" rule for `*Tests.<UUID>.plist`.
+16. [ ] **Installers anywhere in home.** Find DMG/PKG files with Spotlight across the home folder (`mdfind -onlyin ~ "kMDItemContentType == 'com.apple.disk-image-udif'"`), not only Downloads, when the app is installed.
+17. [ ] **Maintenance list matches the Mac.**
+    - Show only tasks that apply. For example, hide snapshot thinning when `tmutil listlocalsnapshots /` is empty, and periodic scripts when `/usr/sbin/periodic` is missing.
+    - Candidates to add: Speed Up Mail (Envelope Index vacuum), Repair Disk Permissions, Free Up Purgeable Space.
+18. [ ] **Privacy items per source.**
+    - Recent Items lists (servers, apps, documents).
+    - Tabs from last session.
+    - Safari HTML5 local storage.
+    - Ask to quit a running browser first (reference 8.2).
+19. [ ] **Menu bar alerts.**
+    - Trash over 2 GB.
+    - Free space under 50 GB.
+    - Offer leftover cleanup when an app is put in the Trash.
+    - Hung apps (reference section 9).
+20. [ ] **Ignore List per category**, with the user's own system languages added automatically to the language-files list (reference section 10).
+
+Still unknown, so decide on our own: how Smartly chooses which duplicate to keep, Free Up RAM, purgeable space, and the exact paths behind most CleanMyMac categories.
+
 ## Left out on purpose
 
 - App Updater, Cloud Cleanup, Email Cleanup, AI assistant: need the network.
@@ -51,3 +100,4 @@ Branch: `v2` (v1.0.0 is tagged on `main`).
 - 2026-12-02: Duplicates, Similar Images (Vision), Login & Background items (launch agents; yours can go to the Trash), Maintenance (fixed-argument tools; admin ones through osascript's password dialog), Privacy (Chromium/Firefox/Safari history, cookies, form data; never bookmarks, passwords or Firefox places.sqlite), Permissions viewer (TCC.db read-only, needs Full Disk Access), Screen Cleaning mode, menu bar monitor (tests in Tests/MonitorTests), DMG window (`scripts/make-dmg.sh`). Finder styling of the DMG and the menu bar popover not yet checked by eye.
 - 2026-12-03: v2.0.1 after a full correctness, security and simplify review: stricter guard (any letter case, media libraries), Put back only from the Trash, nested picks moved once, Uninstaller matching tightened, admin tasks as a fixed list, about 30 cleanups.
 - 2026-12-03: v2.0.2: picks inside a folder that stays are listed as staying; totals count them once; tests for the guard and the every-copy check in Clean.
+- 2026-12-05: CleanMyMac 5.7.5 studied (static, then a live scan-only pass) into CLEANMYMAC-REFERENCE.md. Next targets listed above as phases 11–20.
