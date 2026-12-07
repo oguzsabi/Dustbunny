@@ -120,7 +120,9 @@ Also fixed, found in the first pass: Mail's downloaded attachments and JetBrains
 
 ## Not verified
 
-- Return on the permanent-action alerts and the Quit dialog on macOS 14 to 26 (checked on macOS 27 only).
-- Volumes mounted inside the home folder, and volumes without a Trash.
-- iCloud Desktop and Documents placeholders during a clean and a Put back.
-- Whether Finder's own Put Back works for items Dustbunny moved.
+Updated in phase 23 (2026-12-07). What could be automated now has tests; the rest is checked by hand.
+
+- **Volumes mounted inside the home folder, and volumes Dustbunny can't move things on:** now tested by `VolumeTests` (opt-in: `DUSTBUNNY_VOLUME_TESTS=1 swift test --filter VolumeTests`). Moving and Put back work on a volume inside home, and a read-only volume is reported with nothing moved. **Still open:** Put back can't find another volume's Trash once the item's original folder was deleted too (see docs/PHASE-23-TESTS.md).
+- **Return on the permanent-action alerts and the Quit dialog on macOS 14 to 26** (checked on macOS 27 only). By hand, on each version (a virtual machine is fine): open Maintenance, run "Remove local snapshots" or remove a simulator, and press Return when the alert shows: it must close without removing anything. In the menu bar helper, pick an app in the top list, choose Quit, and press Return: the app must keep running.
+- **iCloud Desktop and Documents placeholders during a clean and a Put back.** By hand, with Desktop and Documents in iCloud and "Optimize Mac Storage" on: pick a file that shows the cloud icon in the Space Map, clean it up, then Put back from History. It must go to the Trash without downloading, and come back to the same folder, still in iCloud.
+- **Whether Finder's own Put Back works for items Dustbunny moved.** By hand: make a test folder (`mkdir -p ~/Library/Caches/dustbunny-check && echo x > ~/Library/Caches/dustbunny-check/a`), clean it up from the Space Map, then in Finder's Trash right-click it and choose Put Back. It must return to `~/Library/Caches`.

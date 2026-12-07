@@ -14,7 +14,7 @@
 - Sources/Dustbunny/AppModel.swift: pre-pick (l. 311, 164), clean (l. 350), restore trash folders (l. 410), SmartTrasher (l. 7)
 - All 13 test files (names and fixtures read; guard, clean, restore, mail and app-data bodies read)
 - scripts/demo-home.sh: plants clutter as APFS clones of one file (`cp -c`); FakeHome reuses the idea (`FileManager.copyItem` clones on APFS), so big findings cost almost no disk or time
-- Baseline: `swift test` → 101 XCTest tests, 0 failures (2026-12-07)
+- Baseline: `swift test` → DustbunnyCoreTests 101, MonitorTests 32, 0 failures (2026-12-07)
 
 ### Goal
 Every behaviour that decides what moves, where it lands and how it comes back has a test that fails if it breaks. No change to what the app does.
@@ -165,3 +165,4 @@ Re-sweep after round 1:
 - Step 4 (2026-12-07): `AppModel.prePicks(_:blockedBy:ignored:)` now used by `scan()` and `setExtra(preselectSafe:)`; same filter as before. Test `testScansPickOnlySafeClosedAndShownFinds` went into SelectionTests.swift (picks live there) instead of AuditAppTests.swift. Proven: dropping the open-app check, and `setExtra` picking everything, each fail it. `swift build`: no warnings.
 - Step 5 (2026-12-07): `Cleaner.trashFolders(for:home:)` moved out of `AppModel.restore` unchanged. VolumeTests.swift, 3 tests, opt-in (`DUSTBUNNY_VOLUME_TESTS=1`, about 6 s; skipped in the default run). Each makes a 40 MB APFS image, mounts it at `<fake home>/External`, cleans with the real trash API and checks the item landed in the image's own `.Trashes`. Checked after the runs: no test volume left mounted, no temp folders left, nothing new in `~/.Trash`. Proven: with the volume's Trash left out of the lookup, `testAVolumeInsideHomeCleansAndPutsBack` fails. The read-only test isn't proven by a break (making a read-only volume writable isn't a code change).
 - **Found, waiting for the maintainer:** Put back can't find another volume's Trash when the item's original folder was deleted too: it says "It isn't in the Trash, so Dustbunny left it alone." (`testPutBackWhenItsFolderOnAVolumeIsGone`, marked `XCTExpectFailure` until decided). The home Trash case works, because home's `.Trash` is always in the list.
+- Step 6 (2026-12-07): SECURITY-AUDIT.md "Not verified" rewritten (volumes now tested; manual steps for Return on alerts, iCloud placeholders, Finder's Put Back); roadmap phase 23 done, 24 open with manual steps. Full `swift test`: DustbunnyCoreTests 128 (3 opt-in skipped), MonitorTests 33, 0 failures; `swift build` no warnings. With `DUSTBUNNY_VOLUME_TESTS=1`: 3 pass, one of them an expected failure.
