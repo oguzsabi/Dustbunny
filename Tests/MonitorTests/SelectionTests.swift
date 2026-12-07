@@ -20,6 +20,26 @@ final class SelectionTests: XCTestCase {
         XCTAssertNil(model.uninstallFiles[app])
     }
 
+    // Smart Scan and the areas with their own scan both pick only Safe finds whose app is closed and that aren't hidden.
+    func testScansPickOnlySafeClosedAndShownFinds() {
+        func f(_ name: String, _ safety: Safety, owner: String = "com.example.none") -> Finding {
+            Finding(ruleID: "x", area: .junk, url: URL(fileURLWithPath: "/u/Library/Caches/\(name)"), title: name,
+                    detail: "", bytes: 1, safety: safety, ownerHints: [owner])
+        }
+        let safe = f("safe", .safe), review = f("review", .review), open = f("open", .safe, owner: "com.example.open"),
+            hidden = f("hidden", .safe)
+        let picks = AppModel.prePicks([safe, review, open, hidden],
+                                      blockedBy: { $0.ownerHints == ["com.example.open"] ? "Open" : nil },
+                                      ignored: [hidden.id])
+        XCTAssertEqual(picks, [safe.id])
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dustbunny-sel-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = AppModel(store: HistoryStore(directory: dir))
+        model.setExtra(.junk, [safe, review], preselectSafe: true)
+        XCTAssertEqual(model.selected, [safe.id])
+    }
+
     func testCleanRefusesWhenEveryCopyIsPicked() async {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dustbunny-sel-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }

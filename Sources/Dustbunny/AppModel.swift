@@ -160,10 +160,13 @@ final class AppModel {
         extra.removeAll { $0.area == area }
         extra += list
         pruneSelection()
-        if preselectSafe {
-            for f in list where f.safety == .safe && blockedBy(f) == nil && !ignored.contains(f.id) { selected.insert(f.id) }
-        }
+        if preselectSafe { selected.formUnion(AppModel.prePicks(list, blockedBy: blockedBy, ignored: ignored)) }
         scannedAreas.insert(area)
+    }
+
+    /// What a scan picks for you: Safe finds whose app isn't open and that you haven't hidden.
+    static func prePicks(_ found: [Finding], blockedBy: (Finding) -> String?, ignored: Set<String>) -> Set<String> {
+        Set(found.filter { $0.safety == .safe && blockedBy($0) == nil && !ignored.contains($0.id) }.map(\.id))
     }
 
     func blockedBy(_ f: Finding) -> String? {
@@ -308,7 +311,7 @@ final class AppModel {
         }.value
         scanFraction = 1
         findings = results.filter { FileManager.default.fileExists(atPath: $0.url.path) || AppModel.isSymlink($0.url) }
-        selected = Set(results.filter { $0.safety == .safe && blockedBy($0) == nil && !ignored.contains($0.id) }.map(\.id))
+        selected = AppModel.prePicks(results, blockedBy: blockedBy, ignored: ignored)
             .union(selected.filter { id in extra.contains { $0.id == id } })
         refreshDisk()
         withAnimation(.spring) { phase = .scanned }
