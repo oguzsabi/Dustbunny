@@ -78,7 +78,9 @@ struct AreaView: View {
         }
     }
 
-    private var intro: (title: String, text: String, button: String) {
+    private var intro: (title: String, text: String, button: String) { Self.intro(area) }
+
+    static func intro(_ area: Area) -> (title: String, text: String, button: String) {
         switch area {
         case .downloads:
             return ("Tidy your Downloads", "I'll list things in Downloads you haven't opened in 3 months. macOS will ask whether I may look in Downloads; that's expected.", "Look in Downloads")

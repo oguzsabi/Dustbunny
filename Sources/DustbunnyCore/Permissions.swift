@@ -44,17 +44,30 @@ public enum PermissionsReader {
          URL(fileURLWithPath: "/Library/Application Support/com.apple.TCC/TCC.db")]
     }
 
+    /// A read-only SQLite URI for `url`. The path is escaped, so a "?", "#" or "%" in it can't change what
+    /// opens. Not `immutable`: that would skip the database's journal and show grants from before a change.
+    static func uri(_ url: URL) -> String {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "?#%")
+        return "file:\(url.path.addingPercentEncoding(withAllowedCharacters: allowed) ?? url.path)?mode=ro"
+    }
+
     /// Grants from the databases that could be opened. Unknown services are left out.
     public static func read(_ dbs: [URL]) -> [PermissionGrant] {
         var out = Set<PermissionGrant>()
         for url in dbs {
+            // Read-only first, so recent changes in the journal show. If the journal can't be read without
+            // writing (a read-only folder), fall back to reading the database file alone.
             var db: OpaquePointer?
-            guard sqlite3_open_v2("file:\(url.path)?mode=ro&immutable=1", &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK
-            else { sqlite3_close(db); continue }
-            defer { sqlite3_close(db) }
             var stmt: OpaquePointer?
-            guard sqlite3_prepare_v2(db, "SELECT service, client, client_type, auth_value, last_modified FROM access", -1, &stmt, nil) == SQLITE_OK
-            else { continue }
+            for u in [uri(url), uri(url) + "&immutable=1"] {
+                guard sqlite3_open_v2(u, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK,
+                      sqlite3_prepare_v2(db, "SELECT service, client, client_type, auth_value, last_modified FROM access", -1, &stmt, nil) == SQLITE_OK
+                else { sqlite3_close(db); db = nil; continue }
+                break
+            }
+            guard db != nil, stmt != nil else { continue }
+            defer { sqlite3_close(db) }
             defer { sqlite3_finalize(stmt) }
             while sqlite3_step(stmt) == SQLITE_ROW {
                 guard let s = sqlite3_column_text(stmt, 0), let c = sqlite3_column_text(stmt, 1) else { continue }

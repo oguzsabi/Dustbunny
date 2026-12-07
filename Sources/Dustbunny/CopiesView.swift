@@ -93,11 +93,11 @@ struct CopiesView: View {
                              : "Photos that look almost the same. Pick the ones you don't need; one always stays.") {
                     if copies.scanned && !copies.scanning {
                         HStack {
-                            if !copies.groups.isEmpty {
+                            if !copies.groups.isEmpty && copies.kind == .duplicates {
                                 Button("Keep one of each") {
-                                    for g in copies.groups {
-                                        for f in g.files { if f == g.keeper { model.selected.remove(f.path) } else { model.selected.insert(f.path) } }
-                                    }
+                                    let picks = DuplicateFinder.keepOnePicks(copies.groups, identical: copies.kind == .duplicates)
+                                    model.selected.subtract(picks.unpick)
+                                    model.selected.formUnion(picks.pick)
                                 }
                                 .buttonStyle(SoftButtonStyle())
                             }

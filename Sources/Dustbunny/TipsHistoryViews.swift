@@ -24,7 +24,9 @@ struct TipsView: View {
     @State private var sizes: [String: Int64] = [:]
     @State private var copied: String?
 
-    private let tips: [Tip] = [
+    private var tips: [Tip] { Self.tips }
+
+    static let tips: [Tip] = [
         Tip(id: "sims", symbol: "iphone.gen3", color: Theme.lavender, title: "iOS Simulators",
             text: "Old simulators can take tens of GB. Remove the ones you don't use in Xcode → Window → Devices and Simulators, or clear out ones for iOS versions you no longer have. That command can't be undone, and it also takes simulators whose iOS version is only missing for now; Maintenance lists them by name first.",
             measure: "Library/Developer/CoreSimulator/Devices",

@@ -25,7 +25,7 @@ enum SystemTool {
     }
 
     /// The only commands that run with admin rights. A closed list, so no text ever reaches the AppleScript.
-    enum AdminCommand: String {
+    enum AdminCommand: String, CaseIterable {
         case flushDNS = "/usr/bin/dscacheutil -flushcache; /usr/bin/killall -HUP mDNSResponder"
         case reindexSpotlight = "/usr/bin/mdutil -E /"
         case deleteLocalSnapshots = "/usr/bin/tmutil deletelocalsnapshots /"
@@ -45,7 +45,11 @@ enum SystemTool {
     /// Runs one of the fixed maintenance commands with admin rights. macOS shows its own password dialog;
     /// Dustbunny never sees the password.
     static func runAsAdmin(_ command: AdminCommand) async -> Result {
-        await run("/usr/bin/osascript", ["-e", "do shell script \"\(command.rawValue)\" with prompt \"\(command.prompt)\" with administrator privileges"])
+        await run("/usr/bin/osascript", ["-e", adminScript(command)])
+    }
+
+    static func adminScript(_ command: AdminCommand) -> String {
+        "do shell script \"\(command.rawValue)\" with prompt \"\(command.prompt)\" with administrator privileges"
     }
 }
 
@@ -137,8 +141,6 @@ struct LaunchRow: View {
 
 struct MaintenanceView: View {
     @Environment(AppModel.self) private var model
-    @State private var running: Task_?
-    @State private var results: [Task_: SystemTool.Result] = [:]
     @State private var snapshots: [String]?
     @State private var unavailableSims: [Simulators.Device]?
     @State private var confirm: Task_?
@@ -207,7 +209,7 @@ struct MaintenanceView: View {
                 Button("Rebuild") { if let t = confirm { Task { await run(t) } } }
             }
         } message: {
-            Text(confirmMessage(confirm))
+            Text(Self.confirmMessage(confirm, snapshots: snapshots, sims: unavailableSims))
         }
     }
 
@@ -230,26 +232,52 @@ struct MaintenanceView: View {
                         Text(unavailableSims.isEmpty ? "None right now." : "\(unavailableSims.count) found: \(unavailableSims.map(\.name).joined(separator: ", ")).")
                             .font(.rounded(12, .semibold)).foregroundStyle(Theme.ink)
                     }
-                    if let r = results[t] {
+                    if let r = model.maintenanceResults[t] {
                         Label(r.ok ? "Done." : "Didn't work: \(r.output.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))",
                               systemImage: r.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                             .font(.rounded(12, .semibold)).foregroundStyle(r.ok ? Theme.mint : Theme.peach)
                     }
                 }
                 Spacer()
-                if running == t {
+                if model.maintenanceRunning == t {
                     ProgressView().controlSize(.small)
                 } else {
                     Button("Run") { if t.asksFirst { confirm = t } else { Task { await run(t) } } }
                         .buttonStyle(SoftButtonStyle())
-                        .disabled(running != nil || (t == .snapshots && snapshots?.isEmpty != false)
-                                  || (t == .simulators && unavailableSims?.isEmpty != false))
+                        .disabled(!Self.canRun(t, running: model.maintenanceRunning, snapshots: snapshots, sims: unavailableSims))
                 }
             }
         }
     }
 
-    private func confirmMessage(_ t: Task_?) -> String {
+    /// Run is off while another task runs (here or from an earlier visit to this screen), and for the
+    /// removals until it's known there's something to remove.
+    static func canRun(_ t: Task_, running: Task_?, snapshots: [String]?, sims: [Simulators.Device]?) -> Bool {
+        guard running == nil else { return false }
+        if t == .snapshots { return snapshots?.isEmpty == false }
+        if t == .simulators { return sims?.isEmpty == false }
+        return true
+    }
+
+    /// Local snapshot names from `tmutil listlocalsnapshots /`; nil if it failed, so a failure never reads as
+    /// "none".
+    static func snapshots(from r: SystemTool.Result) -> [String]? {
+        r.ok ? r.output.split(separator: "\n").map(String.init).filter { $0.contains("com.apple.TimeMachine") } : nil
+    }
+
+    /// `simctl delete` arguments for exactly the devices the confirm listed; nil when there are none.
+    static func deleteArguments(_ sims: [Simulators.Device]?) -> [String]? {
+        let ids = (sims ?? []).map(\.udid)
+        return ids.isEmpty ? nil : ["simctl", "delete"] + ids
+    }
+
+    /// osascript reports a cancelled password dialog as error -128. Only a failed run can be a cancel.
+    static func outcome(_ r: SystemTool.Result) -> SystemTool.Result {
+        !r.ok && r.output.contains("-128") ? SystemTool.Result(ok: false, output: "Cancelled.") : r
+    }
+
+    static func confirmMessage(_ t: Task_?, snapshots: [String]?, sims: [Simulators.Device]?) -> String {
+        let unavailableSims = sims
         switch t {
         case .snapshots:
             let n = snapshots?.count ?? 0
@@ -268,8 +296,7 @@ struct MaintenanceView: View {
     }
 
     private func refreshCounts() async {
-        let snap = await SystemTool.run("/usr/bin/tmutil", ["listlocalsnapshots", "/"])
-        snapshots = snap.ok ? snap.output.split(separator: "\n").map(String.init).filter { $0.contains("com.apple.TimeMachine") } : nil
+        snapshots = Self.snapshots(from: await SystemTool.run("/usr/bin/tmutil", ["listlocalsnapshots", "/"]))
         if Self.hasDevTools {
             let sims = await SystemTool.run("/usr/bin/xcrun", ["simctl", "list", "devices", "unavailable", "-j"])
             unavailableSims = sims.ok ? Simulators.unavailable(fromJSON: Data(sims.output.utf8)) : nil
@@ -277,7 +304,7 @@ struct MaintenanceView: View {
     }
 
     private func run(_ t: Task_) async {
-        running = t
+        guard model.beginMaintenance(t) else { return }
         let r: SystemTool.Result
         switch t {
         case .flushDNS: r = await SystemTool.runAsAdmin(.flushDNS)
@@ -290,13 +317,13 @@ struct MaintenanceView: View {
         case .simulators:
             // Only the devices shown in the confirm, by ID; never "unavailable", which acts on whatever is
             // unavailable at that moment.
-            let ids = (unavailableSims ?? []).map(\.udid)
-            r = ids.isEmpty ? SystemTool.Result(ok: true, output: "")
-                            : await SystemTool.run("/usr/bin/xcrun", ["simctl", "delete"] + ids)
+            if let args = Self.deleteArguments(unavailableSims) {
+                r = await SystemTool.run("/usr/bin/xcrun", args)
+            } else {
+                r = SystemTool.Result(ok: true, output: "")
+            }
         }
-        // osascript reports a cancelled password dialog as error -128.
-        results[t] = !r.ok && r.output.contains("-128") ? SystemTool.Result(ok: false, output: "Cancelled.") : r
-        running = nil
+        model.endMaintenance(t, Self.outcome(r))
         await refreshCounts()
         model.refreshDisk()
     }

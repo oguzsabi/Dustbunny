@@ -152,20 +152,23 @@ final class ScreenCleaner {
     private var safetyTimer: Timer?
     private var resignObserver: NSObjectProtocol?
 
-    func start() {
+    var isActive: Bool { !windows.isEmpty }
+
+    /// `frames`: the screens to cover; all of them unless a test passes its own.
+    func start(frames: [NSRect] = NSScreen.screens.map(\.frame)) {
         guard windows.isEmpty else { return }
-        for screen in NSScreen.screens {
-            let w = KeyWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        for frame in frames {
+            let w = KeyWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
             w.level = .screenSaver
             w.backgroundColor = .black
             w.isOpaque = true
             w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
             w.contentView = NSHostingView(rootView: CleaningOverlay())
-            w.setFrame(screen.frame, display: true)
+            w.setFrame(frame, display: true)
             w.makeKeyAndOrderFront(nil)
             windows.append(w)
         }
-        NSApp.activate()
+        NSApplication.shared.activate()
         NSCursor.hide()
         // Cmd-Tab or Spotlight can hand the keyboard to another app under the black windows, and every wipe
         // would then type into it. So cleaning ends the moment Dustbunny stops being the active app.

@@ -331,6 +331,8 @@ struct TopProcessList: View {
         let id: Int32
         let name: String
         let app: NSRunningApplication
+        /// Destructive: macOS gives such a button no Return key, so a stray Return can't quit an app.
+        static let quitRole: ButtonRole = .destructive
     }
 
     var body: some View {
@@ -356,7 +358,8 @@ struct TopProcessList: View {
         }
         .confirmationDialog("Quit \(pendingQuit?.name ?? "")?", isPresented: Binding(
             get: { pendingQuit != nil }, set: { if !$0 { pendingQuit = nil } }), presenting: pendingQuit) { t in
-            Button("Quit \(t.name)") { _ = t.app.terminate() }
+            // Destructive, so Return doesn't quit an app by accident.
+            Button("Quit \(t.name)", role: QuitTarget.quitRole) { _ = t.app.terminate() }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("The app is asked to quit normally, so it can ask you to save your work first.")

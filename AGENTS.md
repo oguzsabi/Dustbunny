@@ -96,7 +96,9 @@ The README makes promises to users. Code that breaks one is a bug, whatever else
 - `swift build` with no warnings and `swift test` passing, `PrivacyTests` included.
 - New rules and guard changes have tests against the fake home: what is picked, what is protected, what is marked
   "Check first".
-- A test for a bug fix fails without the fix. Check that it does.
+- Every bug found gets a test, however small, so it can't come back: the test fails without the fix (check that it
+  does) and passes with it. A bug from a review or audit is listed with its test in docs/SECURITY-AUDIT.md or the
+  roadmap's Status log.
 - README and roadmap updated.
 
 ## Testing

@@ -53,18 +53,35 @@ final class MonitorMathTests: XCTestCase {
 
     func testParseProcessList() {
         let text = """
-          123   12.5  20480   501 Google Chrome Helper
-            1    0.0   1024     0 launchd
+          123   12.5  20480   501
+            1    0.0   1024     0
         garbage line
-           77    abc    10    501 bad
+           77    abc    10    501
         """
-        let p = MonitorMath.parseProcessList(text)
+        let names: [Int32: String] = [123: "Google Chrome Helper", 1: "launchd", 77: "bad"]
+        let p = MonitorMath.parseProcessList(text, name: { names[$0] })
         XCTAssertEqual(p.count, 2)
         XCTAssertEqual(p[0].pid, 123)
         XCTAssertEqual(p[0].name, "Google Chrome Helper")
         XCTAssertEqual(p[0].rssBytes, 20480 * 1024)
         XCTAssertEqual(p[0].cpu, 12.5)
         XCTAssertEqual(p[1].uid, 0)
+    }
+
+    // B-L10: a process name with a line break could fake a row in `ps` output. Names no longer come from
+    // the text, a row with anything after the four numbers is dropped, and a process ID listed twice is
+    // dropped altogether.
+    func testProcessNamesCantFakeRows() {
+        let text = """
+          123   12.5  20480   501
+          123   99.0  99999   501
+          200    1.0    100   501 Safari
+          300    2.0    200   501
+        """
+        let p = MonitorMath.parseProcessList(text, name: { "proc\($0)" })
+        XCTAssertEqual(p.map(\.pid), [300])
+        XCTAssertEqual(p.first?.name, "proc300")
+        XCTAssertEqual(MonitorMath.parseProcessList("  5 1.0 10 501", name: { _ in nil }), [], "gone processes are left out")
     }
 
     func testFormatting() {

@@ -316,11 +316,37 @@ final class RulesTests: XCTestCase {
         try file("Library/Application Support/Firefox/Profiles/abc.default/cookies.sqlite", bytes: 100)
         try file("Library/Application Support/Firefox/Profiles/abc.default/cookies.sqlite-shm", bytes: 100)
         let cookies = await scan("browser-cookies")
-        XCTAssertEqual(Set(cookies.map(\.url.lastPathComponent)), ["cookies.sqlite", "cookies.sqlite-shm"])
+        // B-M2: the -shm file is never offered alone; it goes with its database.
+        XCTAssertEqual(cookies.map(\.url.lastPathComponent), ["cookies.sqlite"])
         for app in [RunningApp(bundleID: "org.mozilla.firefoxdeveloperedition", name: "Firefox Developer Edition"),
                     RunningApp(bundleID: "org.mozilla.nightly", name: "Firefox Nightly")] {
             for f in cookies { XCTAssertNotNil(RunningAppMatcher.blockingApp(for: f.ownerHints, running: [app]), app.name) }
         }
+    }
+
+    // B-M2: browsers' journal files are never offered on their own, so a database can't be picked without them.
+    func testBrowserDataOffersDatabasesNotTheirJournals() async throws {
+        let chrome = "Library/Application Support/Google/Chrome/Default/"
+        for f in ["History", "History-journal", "Cookies", "Cookies-journal", "Web Data", "Web Data-journal"] { try file(chrome + f, bytes: 100) }
+        let ff = "Library/Application Support/Firefox/Profiles/abc.default/"
+        for f in ["formhistory.sqlite", "formhistory.sqlite-wal", "formhistory.sqlite-shm"] { try file(ff + f, bytes: 100) }
+        var all: [Finding] = []
+        for id in ["browser-history", "browser-cookies", "browser-forms"] { all += await scan(id) }
+        XCTAssertEqual(Set(all.map(\.url.lastPathComponent)), ["History", "Cookies", "Web Data", "formhistory.sqlite"])
+    }
+
+    // B-L7: Chromium's Web Data also holds the search engines you added; the text says so.
+    func testFormHistorySaysWhatElseGoes() async throws {
+        try file("Library/Application Support/Google/Chrome/Default/Web Data", bytes: 100)
+        XCTAssertTrue(Rules.rule("browser-forms")!.why.contains("search engines"))
+        let forms = await scan("browser-forms")
+        XCTAssertTrue(forms.first?.note?.contains("search engines") == true)
+    }
+
+    // A-L6: the Mail area never says attachments always stay on the server.
+    func testMailBlurbNamesPOPAccounts() {
+        XCTAssertTrue(Area.mail.blurb.contains("POP"))
+        XCTAssertTrue(Rules.rule("mail-attachments")!.why.contains("POP"))
     }
 
     func testEveryRuleHasUniqueID() {

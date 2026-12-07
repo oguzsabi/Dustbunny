@@ -62,7 +62,13 @@ public struct Cleaner: Sendable {
                       recorded: @Sendable (CleanupSession) -> Void = { _ in },
                       progress: @Sendable (Int) -> Void = { _ in }) async -> CleanupSession {
         let started = Date()
-        let nested = Cleaner.withoutNested(findings)
+        // A database's companion files go with it (see `companions`), so a companion picked on its own
+        // waits for its database instead of being moved twice.
+        let pickedPaths = Set(findings.map { PathGuard.resolveParent($0.url).path })
+        let nested = Cleaner.withoutNested(findings).filter { f in
+            guard let main = Cleaner.mainFile(ofCompanion: PathGuard.resolveParent(f.url).path) else { return true }
+            return !pickedPaths.contains(main)
+        }
         let owners = Set(dependsOn.values)
         let outer = nested.filter { owners.contains($0.id) } + nested.filter { !owners.contains($0.id) }
         var records: [TrashRecord] = []
@@ -83,13 +89,35 @@ public struct Cleaner: Sendable {
             }
             do {
                 let target = try pathGuard.check(f.url)
-                // Moving to the Trash keeps the file number, so read it before the move as well, in case the
-                // Trash can't be read afterwards.
-                let before = Cleaner.fileID(target.path)
-                let landed = try await trasher.trash(target)
-                records.append(TrashRecord(title: f.title, originalPath: target.path, trashedPath: landed?.path, bytes: f.bytes,
-                                           fileID: landed.flatMap { Cleaner.fileID($0.path) } ?? before))
-                movedIDs.insert(f.id)
+                let isFile = Cleaner.isRegularFile(target.path)
+                switch try await move(target, title: f.title, bytes: f.bytes) {
+                case .moved(let record):
+                    records.append(record)
+                    movedIDs.insert(f.id)
+                case .swapped(let record, let reason):
+                    if let record { records.append(record) }
+                    failures.append(Failure(title: f.title, path: f.url.path, reason: reason))
+                    stayed.insert(PathGuard.resolveParent(f.url).path)
+                    continue
+                }
+                // A database's journal files are moved with it: left behind, they could be replayed into the
+                // fresh database the app makes next.
+                if isFile {
+                    for companion in Cleaner.companions(of: target) {
+                        let title = "\(f.title) (\(companion.lastPathComponent.dropFirst(target.lastPathComponent.count)))"
+                        do {
+                            let c = try pathGuard.check(companion)
+                            switch try await move(c, title: title, bytes: DiskSize.allocated(c)) {
+                            case .moved(let record): records.append(record)
+                            case .swapped(let record, let reason):
+                                if let record { records.append(record) }
+                                failures.append(Failure(title: title, path: companion.path, reason: reason))
+                            }
+                        } catch {
+                            failures.append(Failure(title: title, path: companion.path, reason: Cleaner.explain(error)))
+                        }
+                    }
+                }
                 recorded(CleanupSession(id: sessionID, date: started, records: records, failures: failures, restored: false))
             } catch {
                 failures.append(Failure(title: f.title, path: f.url.path, reason: Cleaner.explain(error)))
@@ -108,6 +136,55 @@ public struct Cleaner: Sendable {
         }
         progress(outer.count)
         return CleanupSession(id: sessionID, date: started, records: records, failures: failures, restored: false)
+    }
+
+    enum Moved {
+        case moved(TrashRecord)
+        /// Something else was moved than what the guard checked (a folder above it was swapped for a link in
+        /// between). It's put back; the record is there only if that failed, so History can still find it.
+        case swapped(TrashRecord?, String)
+    }
+
+    /// Moves one checked item to the Trash and records it. The file number is read before the move (a move
+    /// keeps it, and the Trash may not be readable afterwards) and compared with what landed.
+    private func move(_ target: URL, title: String, bytes: Int64) async throws -> Moved {
+        let before = Cleaner.fileID(target.path)
+        let landed = try await trasher.trash(target)
+        let after = landed.flatMap { Cleaner.fileID($0.path) }
+        if let before, let after, let landed, before != after {
+            do {
+                try FileManager.default.moveItem(at: landed, to: target)
+                return .swapped(nil, "It changed while it was being moved, so it was put back.")
+            } catch {
+                return .swapped(TrashRecord(title: title, originalPath: target.path, trashedPath: landed.path, bytes: bytes, fileID: after),
+                                "It changed while it was being moved. Look for it in the Trash.")
+            }
+        }
+        return .moved(TrashRecord(title: title, originalPath: target.path, trashedPath: landed?.path, bytes: bytes,
+                                  fileID: after ?? before))
+    }
+
+    /// Files SQLite keeps next to a database. Moving the database without them leaves a journal that
+    /// doesn't belong to anything, or that the app replays into its next database.
+    static let companionSuffixes = ["-wal", "-shm", "-journal"]
+
+    /// The companion files of `file` that exist.
+    static func companions(of file: URL) -> [URL] {
+        companionSuffixes.map { URL(fileURLWithPath: file.path + $0) }.filter {
+            var st = stat()
+            return lstat($0.path, &st) == 0
+        }
+    }
+
+    /// The database a companion file belongs to, or nil if `path` isn't one.
+    static func mainFile(ofCompanion path: String) -> String? {
+        guard let s = companionSuffixes.first(where: { path.hasSuffix($0) }) else { return nil }
+        return String(path.dropLast(s.count))
+    }
+
+    static func isRegularFile(_ path: String) -> Bool {
+        var st = stat()
+        return lstat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG
     }
 
     /// The picks to clean: only those the confirm showed. Anything picked while it was open (a scan that
@@ -184,7 +261,7 @@ public struct Cleaner: Sendable {
                 count += 1
             } catch {
                 let reason = fm.fileExists(atPath: from.path)
-                    ? Cleaner.explain(error)
+                    ? Cleaner.explainRestore(error)
                     : "It's no longer in the Trash (the Trash was probably emptied)."
                 failures.append(Failure(title: r.title, path: r.originalPath, reason: reason))
             }
@@ -209,6 +286,15 @@ public struct Cleaner: Sendable {
     static func fileID(_ path: String) -> UInt64? {
         var st = stat()
         return lstat(path, &st) == 0 ? UInt64(st.st_ino) : nil
+    }
+
+    /// Why Put back failed. Not `explain`: its advice is about moving to the Trash.
+    static func explainRestore(_ error: Error) -> String {
+        let ns = error as NSError
+        if ns.domain == NSCocoaErrorDomain && (ns.code == NSFileWriteNoPermissionError || ns.code == NSFileReadNoPermissionError) {
+            return "macOS didn't allow putting it back there. Drag it out of the Trash in Finder."
+        }
+        return explain(error)
     }
 
     static func explain(_ error: Error) -> String {

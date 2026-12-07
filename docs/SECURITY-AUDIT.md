@@ -10,9 +10,10 @@ Dustbunny moves files to the Trash and runs a few system tools. This audit check
 - A first pass over the rules, then two independent read-only reviews of branch `v2`:
   - **A: moving, trashing, restoring.** PathGuard, Cleaner, History, Duplicates, Uninstaller, Space Map, the confirm sheet. Checked with a probe that compiled the real core sources against a fake home and a fake Trash.
   - **B: everything that runs a process or touches system state.** Maintenance, admin commands, Privacy, Login Items, Permissions, Empty Trash, Screen Cleaning, the menu bar.
-- No cleanup, Maintenance task or Privacy action ran on real files. Fixes come with tests (`Tests/DustbunnyCoreTests/AuditTests.swift`, plus additions in `CoreTests`, `RulesTests`, `SimulatorsTests` and `SelectionTests`).
+- No cleanup, Maintenance task or Privacy action ran on real files.
+- **Every finding has a test** that fails without its fix; the table below names it. The key ones were checked by undoing the fix and watching the test fail.
 
-Result: no critical findings. 3 high and 9 medium findings, fixed (one small part of B-M2 is still open). 17 low findings: 8 fixed, 9 open and listed below.
+Result: no critical findings. 3 high, 9 medium and 17 low findings, all fixed, plus 3 more found while fixing them.
 
 ## Fixed
 
@@ -40,30 +41,69 @@ Result: no critical findings. 3 high and 9 medium findings, fixed (one small par
 
 Also fixed, found in the first pass: Mail's downloaded attachments and JetBrains caches (which hold Local History) were "Safe". Both are now "Check first".
 
-### Low, fixed
+### Low
 
-- Snapshot removal confirm gives the count. A failed snapshot listing says so and disables Run. The cancel check only applies when the command failed. (B-L1, B-L3, B-L4)
-- Rebuilding Spotlight or the "Open With" list asks first and says what you lose for a while. (B-L2)
-- The Tips card says its simulator command can't be undone. (B-L8)
-- Put back refuses history entries from before file IDs were recorded, rather than guessing which Trash item is theirs. (A-L1)
-- Mail's area text no longer says attachments always stay on the server; POP accounts are named. (A-L6)
-- "Put back until you empty the Trash" now mentions that Finder's 30-day setting and iCloud's Trash empty it on their own. (A-L7)
-- A running app's name matches a folder only at a word start, so "Code" no longer locks Xcode's data.
+| # | What could go wrong | Fix |
+|---|---|---|
+| A-L1 | Put back on history from before file IDs could move a later item that took the same name in the Trash. | Such entries are refused with "Look in the Trash and drag it back". |
+| A-L2 | If Finder's fallback named the item by another spelling, Put back didn't know where it went; a refused Put back gave advice about moving *to* the Trash. | The item is found by its other spelling; a refused Put back says to drag it out of the Trash. |
+| A-L3 | Another process could swap a folder above an item for a link between the guard's check and the move. | The file number is compared before and after; if something else moved, it's put back and reported. |
+| A-L4 | "Keep one of each" on Similar Images picked many different photos in one click. | Offered only for exact duplicates. |
+| A-L5 | Sizes were too high for APFS clones and hard links, and "space back when you empty the Trash" ignored local snapshots. | A clone of the kept copy frees nothing; hard links count once; the text mentions snapshots. |
+| A-L6 | The Mail screen said attachments always stay on the server. | POP accounts are named. |
+| A-L7 | "Put back until you empty the Trash" ignored Finder's 30-day setting and iCloud's Trash. | Both are named. |
+| B-L1 | The snapshot confirm gave no count. | It does. |
+| B-L2 | Spotlight and "Open With" rebuilds ran on one click. | They ask first and say what you lose for a while. |
+| B-L3 | "-128" in a *successful* run's output showed "Cancelled". | Only a failed run can be a cancel. |
+| B-L4 | A failed snapshot listing read as "none". | It stays unknown and Run stays off. |
+| B-L5 | Leaving Maintenance while a password dialog waited let a second task start and lost the first result. | The running task and results live in the app, not the screen. |
+| B-L6 | Empty Trash froze the app on a big Trash, then reported a failure while Finder kept going; the warning didn't name other drives. | Finder isn't waited for; a timeout isn't a failure; the warning names other drives and iCloud Drive. |
+| B-L7 | Chromium's "Web Data" also holds search engines you added; the text didn't say so. | It does. |
+| B-L8 | The Tips card copied a permanent simulator command with no warning. | It says it can't be undone. |
+| B-L9 | The permissions reader could show stale grants, and a "?", "#" or "%" in the path opened the wrong file. | The path is escaped, and the journal is read. |
+| B-L10 | Return quit an app from the menu bar's dialog; a process name with a line break could fake a row in the top list. | Quit is a destructive button (no Return); names come from the system by process ID, never from `ps` text. |
+| — | A running app's name matched anywhere, so "Code" (VS Code) locked Xcode's data. | Matched only at a word start. |
+| — | A second click on "Move to Trash" during the checks could start a second clean. | The clean is marked running before its first check. |
+| — | Put back needed to read the Trash to record an item's file number. | It's read before the move too. |
 
-## Open
+## Tests
 
-None of these moves or deletes something you didn't pick.
-
-- **A-L2.** If macOS's Trash fallback doesn't report where an item went, it can't be put back from History. Restoring a root-owned app into Applications fails with Finder advice that doesn't fit a restore.
-- **A-L3.** A race between the guard check and the move needs another process to swap a parent folder for a link in between. Not an accident scenario.
-- **A-L4.** "Keep one of each" on Similar Images picks many different photos in one click. They're "Check first" and shown in the confirm.
-- **A-L5.** Space counts can be too high for APFS clones and hard links, and ignore local snapshots.
-- **B-M2, rest.** A single Firefox or Chromium database file can be picked without its companion files.
-- **B-L5.** Leaving Maintenance while a password dialog waits loses the "running" state, so a second task can start.
-- **B-L6.** Empty Trash also empties other volumes' Trash (as Finder does), and a very large Trash can time out and report failure while Finder keeps going.
-- **B-L7.** Chromium's "Web Data" also holds custom search engines; the description doesn't say so.
-- **B-L9.** The permissions reader can show slightly stale data, and its database path isn't escaped.
-- **B-L10.** Return confirms "Quit" in the menu bar's quit dialog. Quit is graceful and names the app, so this stays.
+| Finding | Test |
+|---|---|
+| H1 | `AuditTests.testAppDataStaysWhenTheAppStays`, `testAppDataGoesWithTheApp` |
+| H2 | `AuditTests.testKeptCopyMustStillMatch`, `testGroupsWithNothingPickedAreLeftAlone` |
+| H3 | `AuditTests.testOnlyConfirmedPicksAreCleaned`, `AuditAppTests.testConfirmCleansOnlyWhatItShowed` |
+| A-M1 | `AuditTests.testGuardRefusesFoldersHoldingAMediaLibrary`, `testGuardRefusesPiecesOfBundles` |
+| A-M2 | `AuditTests.testGuardProtectsPersonalAppleData` |
+| A-M3 | `AuditAppTests.testContainersAreNeverPickedForYou` |
+| A-M4 | `AuditAppTests.testDataSharedWithAnotherCopyIsNotPicked` |
+| A-M5 | `AuditTests.testHistoryIsRecordedAsItemsMove`, `testOldSessionsWithItemsInTheTrashAreKept` |
+| B-M1 | `AuditAppTests.testScreenCleaningEndsWhenAnotherAppTakesOver` |
+| B-M2 | `RulesTests.testAnyFirefoxEditionLocksTheSharedProfiles`, `testBrowserDataOffersDatabasesNotTheirJournals`; `AuditTests.testDatabaseCompanionsMoveAndComeBackWithIt`, `testACompanionPickedWithItsDatabaseMovesOnce`, `testACompanionPickedAloneStillMoves` |
+| B-M3 | `SimulatorsTests.testOnlyUnavailableDevicesWithRealIDs`, `AuditAppTests.testSimulatorsAreRemovedOnlyByListedID` |
+| B-M4 | `AuditAppTests.testAdminPromptsNameTheTask` |
+| Mail Downloads, JetBrains | `RulesTests.testMailDownloadsAreAllowed`, `testCachesThatHoldYourWorkAreCheckFirst` |
+| A-L1 | `CoreTests.testOldHistoryWithoutAFileIDIsNotPutBackBlindly` |
+| A-L2 | `AuditAppTests.testFinderTrashFallbackFindsWhereItWent`, `AuditTests.testRefusedPutBackSaysToDragItOutOfTheTrash` |
+| A-L3 | `AuditTests.testSomethingSwappedInDuringTheMoveIsPutBack` |
+| A-L4 | `AuditTests.testKeepOneOfEachIsForExactCopiesOnly` |
+| A-L5 | `AuditTests.testClonesOfTheKeptCopyFreeNothing`, `testHardLinksCountOnceInAFolder`, `testSimilarImagesSkipHardLinks`; `AuditAppTests.testSpaceBackMentionsSnapshots` |
+| A-L6 | `RulesTests.testMailBlurbNamesPOPAccounts`, `AuditAppTests.testMailIntroNamesPOPAccounts` |
+| A-L7 | `AuditAppTests.testTrashPromiseNamesAutomaticEmptying` |
+| B-L1 | `AuditAppTests.testSnapshotConfirmGivesTheCount` |
+| B-L2 | `AuditAppTests.testRebuildsAskFirst` |
+| B-L3 | `AuditAppTests.testCancelIsOnlyAFailedRun` |
+| B-L4 | `AuditAppTests.testFailedSnapshotListingIsNotNone` |
+| B-L5 | `AuditAppTests.testOneMaintenanceTaskAtATime` |
+| B-L6 | `AuditAppTests.testEmptyTrashDoesntWaitOrMisreport` |
+| B-L7 | `RulesTests.testFormHistorySaysWhatElseGoes` |
+| B-L8 | `AuditAppTests.testTipsWarnBeforeAPermanentCommand` |
+| B-L9 | `AuditTests.testPermissionsReadEscapesThePathAndSeesTheJournal` |
+| B-L10 | `AuditAppTests.testReturnDoesntQuitAnApp`, `MonitorMathTests.testProcessNamesCantFakeRows` |
+| App name matching | `CoreTests.testLongAppNamesMatchOnlyAtWordStart` |
+| Second clean | `AuditAppTests.testCleanIsMarkedRunningBeforeItsFirstWait` |
+| File number before the move | `AuditTests.testFileIDIsKeptWhenTheTrashCantBeRead` |
+| Every copy picked | `SelectionTests.testCleanRefusesWhenEveryCopyIsPicked` |
 
 ## Checked and found sound
 
@@ -76,11 +116,11 @@ None of these moves or deletes something you didn't pick.
 - **Permissions** reads the privacy database read-only (tested: the file's bytes don't change).
 - **Login Items** only lists; only your own `~/Library/LaunchAgents` items can be picked, and they go to the Trash.
 
-- **The built app, end to end**, on a fake home without Full Disk Access: scan, confirm, Move to Trash (11 items, each with its file ID in History), Put back (all 11 back where they were). Rebuilding Spotlight asks first and Cancel runs nothing.
+- **The built app, end to end**, on a fake home without Full Disk Access: scan, confirm, Move to Trash (11 items, each with its file ID in History), Put back (all 11 back where they were). Rebuilding Spotlight asks first and Cancel runs nothing. After the follow-up fixes, a Firefox cookies database with its `-wal` and `-shm` files: Privacy lists only the database, all three move together, and Put back returns all three.
 
 ## Not verified
 
-- Return on the permanent-action alerts on macOS 14 to 26 (checked on macOS 27 only).
+- Return on the permanent-action alerts and the Quit dialog on macOS 14 to 26 (checked on macOS 27 only).
 - Volumes mounted inside the home folder, and volumes without a Trash.
 - iCloud Desktop and Documents placeholders during a clean and a Put back.
 - Whether Finder's own Put Back works for items Dustbunny moved.

@@ -11,6 +11,8 @@ public enum SimilarImageFinder {
     public static func imageFiles(in roots: [URL]) -> [URL] {
         let fm = FileManager.default
         var out: [URL] = []
+        // Hard links are one photo under two names: removing one frees nothing.
+        var seenInodes = Set<String>()
         for root in roots {
             guard let e = fm.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
                                         options: [.skipsHiddenFiles, .skipsPackageDescendants],
@@ -20,6 +22,8 @@ public enum SimilarImageFinder {
                 guard imageExtensions.contains(url.pathExtension.lowercased()),
                       let v = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
                       v.isRegularFile == true, v.isSymbolicLink != true, (v.fileSize ?? 0) >= 20_000 else { continue }
+                var st = stat()
+                guard lstat(url.path, &st) == 0, seenInodes.insert("\(st.st_dev):\(st.st_ino)").inserted else { continue }
                 out.append(url)
                 if out.count >= maxImages { return out }
             }
@@ -61,7 +65,8 @@ public enum SimilarImageFinder {
             let sorted = urls.sorted { $0.path < $1.path }
             let bytes = sorted.map { DiskSize.allocated($0) }
             // The biggest file is kept by default: usually the best quality.
-            return CopyGroup(files: sorted, bytes: bytes, keeper: zip(sorted, bytes).max { $0.1 < $1.1 }!.0)
+            let keeper = zip(sorted, bytes).max { $0.1 < $1.1 }!.0
+            return CopyGroup(files: sorted, bytes: CopyGroup.freeable(sorted, bytes: bytes, keeper: keeper), keeper: keeper)
         }
         .sorted { $0.totalBytes > $1.totalBytes }
         return (groups, hitLimit)

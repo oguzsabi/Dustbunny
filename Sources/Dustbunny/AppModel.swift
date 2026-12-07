@@ -5,6 +5,13 @@ import DustbunnyCore
 /// Tries a normal move to the Trash; if macOS refuses (an app owned by the system),
 /// asks Finder, which can ask for your password.
 struct SmartTrasher: Trasher {
+    /// Where Finder put `url`. Its map can key the item by another spelling of the same path, so with one
+    /// item the only entry is the answer; without it, Put back wouldn't know where it went.
+    static func landed(_ url: URL, in map: [URL: URL]) -> URL? {
+        map[url] ?? map.first { $0.key.standardizedFileURL.path == url.standardizedFileURL.path }?.value
+            ?? (map.count == 1 ? map.values.first : nil)
+    }
+
     func trash(_ url: URL) async throws -> URL? {
         do {
             return try await FileManagerTrasher().trash(url)
@@ -12,7 +19,7 @@ struct SmartTrasher: Trasher {
             return try await withCheckedThrowingContinuation { cont in
                 DispatchQueue.main.async {
                     NSWorkspace.shared.recycle([url]) { map, err in
-                        if let err { cont.resume(throwing: err) } else { cont.resume(returning: map[url]) }
+                        if let err { cont.resume(throwing: err) } else { cont.resume(returning: SmartTrasher.landed(url, in: map)) }
                     }
                 }
             }
@@ -234,6 +241,17 @@ final class AppModel {
     }
 
     /// Picks an app and everything that surely belongs to it; unpicks it all again.
+    /// Whether an app's trace is picked with the app, and the note it carries. Containers hold what you
+    /// made in sandboxed apps (notes, journals, drafts), and without Full Disk Access their size reads as
+    /// zero; another copy of the app uses the same data. Those are listed, but never picked for you.
+    static func tracePick(_ t: AppTrace, sharedWithAnotherCopy: Bool) -> (sure: Bool, note: String?) {
+        let folder = t.url.deletingLastPathComponent().lastPathComponent
+        let isContainer = folder == "Containers" || folder == "Group Containers"
+        let sure = t.exact && !isContainer && !sharedWithAnotherCopy
+        return (sure, sharedWithAnotherCopy ? "Another copy of this app on your Mac uses it too."
+                      : isContainer ? "Can hold documents you made in this app." : nil)
+    }
+
     func toggleUninstall(_ app: InstalledApp, traces: [AppTrace]) {
         let ids = [app.url.path] + traces.map(\.url.path)
         if selected.contains(app.url.path) { return unpick(ids, in: .uninstall) }
@@ -248,16 +266,10 @@ final class AppModel {
         // Another copy of the same app (Xcode and Xcode-beta, an old copy elsewhere) uses the same data.
         let sharedWithAnotherCopy = uninstaller.apps.contains { $0.bundleID == app.bundleID && $0.url != app.url }
         for t in traces where trashRefusal(t.url) == nil {
-            // Containers hold what you made in sandboxed apps (notes, journals, drafts), and without Full Disk
-            // Access their size reads as zero. So they're listed, but never picked for you.
-            let folder = t.url.deletingLastPathComponent().lastPathComponent
-            let isContainer = folder == "Containers" || folder == "Group Containers"
-            let sure = t.exact && !isContainer && !sharedWithAnotherCopy
+            let (sure, note) = AppModel.tracePick(t, sharedWithAnotherCopy: sharedWithAnotherCopy)
             pick(Finding(ruleID: ManualRule.uninstall, area: .uninstall, url: t.url, title: t.url.lastPathComponent,
                          detail: t.url.tildePath(home: home), bytes: uninstaller.sizes[t.url.path] ?? 0,
-                         safety: sure ? .safe : .review, ownerHints: hints,
-                         note: sharedWithAnotherCopy ? "Another copy of this app on your Mac uses it too."
-                             : isContainer ? "Can hold documents you made in this app." : nil),
+                         safety: sure ? .safe : .review, ownerHints: hints, note: note),
                  select: sure)
             files.insert(t.url.path)
         }
@@ -312,6 +324,25 @@ final class AppModel {
         let found = await Task.detached { await scanner.scan(rules) }.value
         setExtra(area, found, preselectSafe: true)
         scanningAreas.remove(area)
+    }
+
+    // MARK: Maintenance
+
+    /// Kept here, not in the screen, so leaving Maintenance while a password dialog waits and coming back
+    /// can't start a second task or lose the first one's result.
+    private(set) var maintenanceRunning: MaintenanceView.Task_?
+    private(set) var maintenanceResults: [MaintenanceView.Task_: SystemTool.Result] = [:]
+
+    /// False if a task is already running.
+    func beginMaintenance(_ t: MaintenanceView.Task_) -> Bool {
+        guard maintenanceRunning == nil else { return false }
+        maintenanceRunning = t
+        return true
+    }
+
+    func endMaintenance(_ t: MaintenanceView.Task_, _ result: SystemTool.Result) {
+        maintenanceResults[t] = result
+        if maintenanceRunning == t { maintenanceRunning = nil }
     }
 
     // MARK: cleaning (moves to Trash only)
@@ -400,17 +431,26 @@ final class AppModel {
         refreshDisk()
     }
 
-    /// Asks Finder to empty the Trash.
+    /// Asks Finder to empty the Trash. Finder isn't waited for: a big Trash takes longer than an Apple event
+    /// may, and waiting would freeze Dustbunny and then report a failure while Finder kept going.
+    static let emptyTrashScript = "ignoring application responses\ntell application \"Finder\" to empty trash\nend ignoring"
+
     func emptyTrash() async {
         // In process, as in 2.0.0: the Automation permission is Dustbunny's own.
         var err: NSDictionary?
-        NSAppleScript(source: "tell application \"Finder\" to empty trash")?.executeAndReturnError(&err)
-        if let err {
-            notice = "Couldn't empty the Trash: \(err[NSAppleScript.errorMessage] as? String ?? "macOS said no"). You can empty it from the Dock."
-        } else {
-            notice = "Trash emptied. The space is yours again."
-        }
+        NSAppleScript(source: AppModel.emptyTrashScript)?.executeAndReturnError(&err)
+        notice = AppModel.emptyTrashNotice(error: err.map { ($0[NSAppleScript.errorNumber] as? Int, $0[NSAppleScript.errorMessage] as? String) })
         refreshDisk()
+        // Finder works on; measure again once it has had time.
+        try? await Task.sleep(for: .seconds(5))
+        refreshDisk()
+    }
+
+    /// What to say after asking Finder. A timeout (-1712) means Finder is still at it, not that it failed.
+    static func emptyTrashNotice(error: (number: Int?, message: String?)?) -> String {
+        guard let error else { return "Finder is emptying the Trash. The space comes back as it goes." }
+        if error.number == -1712 { return "Finder is still emptying the Trash. The space comes back as it goes." }
+        return "Couldn't empty the Trash: \(error.message ?? "macOS said no"). You can empty it from the Dock."
     }
 
     func openTrash() {

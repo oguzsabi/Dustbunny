@@ -433,10 +433,12 @@ public struct Scanner: Sendable {
     /// Every Firefox edition shares the one Profiles folder, so any of them being open locks its files.
     static let firefoxOwners = ["org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly",
                                 "org.mozilla.firefoxbeta", "Firefox"]
+    /// Databases only: their -journal, -wal and -shm files always go with them (`Cleaner.companions`), so
+    /// they're never offered on their own.
     static let browserFiles: [String: [String]] = [
-        "history": ["History", "History-journal", "Visited Links", "Top Sites", "Top Sites-journal"],
-        "cookies": ["Cookies", "Cookies-journal", "Network/Cookies", "Network/Cookies-journal"],
-        "forms": ["Web Data", "Web Data-journal"],
+        "history": ["History", "Visited Links", "Top Sites"],
+        "cookies": ["Cookies", "Network/Cookies"],
+        "forms": ["Web Data"],
     ]
 
     func browserData(_ rule: Rule, _ kind: String) -> [Finding] {
@@ -454,15 +456,13 @@ public struct Scanner: Sendable {
                 for file in Scanner.browserFiles[kind] ?? [] {
                     let label = profiles.count > 1 ? "\(name) (\(profile))" : name
                     add(base.appendingPathComponent(profile).appendingPathComponent(file), "\(label) · \(file)", [bid],
-                        note: kind == "forms" && !file.hasSuffix("journal")
-                            ? "Also holds saved addresses and cards for autofill." : nil)
+                        note: kind == "forms" ? "Also holds saved addresses and cards for autofill, and search engines you added." : nil)
                 }
             }
         }
         // Firefox keeps history and bookmarks in one file, so only cookies and form history are offered.
         let firefox = support.appendingPathComponent("Firefox/Profiles")
-        let ffFiles = ["cookies": ["cookies.sqlite", "cookies.sqlite-wal", "cookies.sqlite-shm"],
-                       "forms": ["formhistory.sqlite", "formhistory.sqlite-wal", "formhistory.sqlite-shm"]][kind] ?? []
+        let ffFiles = ["cookies": ["cookies.sqlite"], "forms": ["formhistory.sqlite"]][kind] ?? []
         for profile in ((try? fm.contentsOfDirectory(atPath: firefox.path)) ?? []).sorted() {
             for file in ffFiles {
                 add(firefox.appendingPathComponent(profile).appendingPathComponent(file), "Firefox · \(file)", Scanner.firefoxOwners)
@@ -471,9 +471,7 @@ public struct Scanner: Sendable {
         // Safari: only with Full Disk Access. Without it, peeking into Safari's container makes macOS ask.
         guard env.fullDiskAccess else { return out }
         if kind == "history" {
-            for file in ["History.db", "History.db-wal", "History.db-shm"] {
-                add(env.home.appendingPathComponent("Library/Safari").appendingPathComponent(file), "Safari · \(file)", ["com.apple.Safari"])
-            }
+            add(env.home.appendingPathComponent("Library/Safari/History.db"), "Safari · History.db", ["com.apple.Safari"])
         }
         if kind == "cookies" {
             add(env.home.appendingPathComponent("Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies"),

@@ -237,26 +237,21 @@ enum MonitorMath {
         return m
     }
 
-    /// Parses `ps -Aceo pid=,pcpu=,rss=,uid=,comm=` output (C locale). The name may contain spaces.
-    static func parseProcessList(_ text: String) -> [ProcessSample] {
+    /// Parses `ps -Aeo pid=,pcpu=,rss=,uid=` output (C locale): four numbers a line, nothing else. A line
+    /// with anything more is dropped, and each name comes from `name` by process ID, never from the text.
+    /// A process ID listed twice is dropped altogether.
+    static func parseProcessList(_ text: String, name: (Int32) -> String?) -> [ProcessSample] {
         var out: [ProcessSample] = []
+        var seen: [Int32: Int] = [:]
         for line in text.split(whereSeparator: \.isNewline) {
-            var rest = Substring(line)
-            var fields: [Substring] = []
-            for _ in 0..<4 {
-                rest = rest.drop(while: { $0 == " " || $0 == "\t" })
-                let token = rest.prefix(while: { $0 != " " && $0 != "\t" })
-                guard !token.isEmpty else { break }
-                fields.append(token)
-                rest = rest.dropFirst(token.count)
-            }
-            let name = rest.trimmingCharacters(in: .whitespaces)
-            guard fields.count == 4, !name.isEmpty,
-                  let pid = Int32(fields[0]), let cpu = Double(fields[1]),
+            let fields = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            guard fields.count == 4, let pid = Int32(fields[0]), pid > 0, let cpu = Double(fields[1]),
                   let rss = UInt64(fields[2]), let uid = UInt32(fields[3]) else { continue }
-            out.append(ProcessSample(pid: pid, cpu: cpu, rssBytes: rss * 1024, uid: uid, name: name))
+            seen[pid, default: 0] += 1
+            guard let n = name(pid), !n.isEmpty else { continue }
+            out.append(ProcessSample(pid: pid, cpu: cpu, rssBytes: rss * 1024, uid: uid, name: n))
         }
-        return out
+        return out.filter { seen[$0.pid] == 1 }
     }
 
     /// "3 d 4 h", "5 h 12 min", "8 min".

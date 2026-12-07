@@ -8,7 +8,7 @@ extension URLResourceValues {
 public enum DiskSize {
     private static let keys: Set<URLResourceKey> = [
         .isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey,
-        .totalFileAllocatedSizeKey, .fileAllocatedSizeKey,
+        .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .linkCountKey, .fileResourceIdentifierKey,
     ]
 
     /// Space a file or folder takes on disk. Does not follow symlinks; skips anything unreadable.
@@ -19,6 +19,8 @@ public enum DiskSize {
             return rv.allocatedBytes
         }
         var total: Int64 = 0
+        // A hard-linked file is one file under several names: count it once.
+        var linked = Set<String>()
         guard let e = FileManager.default.enumerator(
             at: url, includingPropertiesForKeys: Array(keys), options: [],
             errorHandler: { _, _ in true }
@@ -26,6 +28,9 @@ public enum DiskSize {
         while let f = e.nextObject() as? URL {
             guard let v = try? f.resourceValues(forKeys: keys),
                   v.isRegularFile == true, v.isSymbolicLink != true else { continue }
+            if (v.linkCount ?? 1) > 1, let id = v.fileResourceIdentifier {
+                guard linked.insert(String(describing: id)).inserted else { continue }
+            }
             total += v.allocatedBytes
         }
         return total

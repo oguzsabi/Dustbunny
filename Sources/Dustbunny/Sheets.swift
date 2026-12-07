@@ -59,7 +59,7 @@ struct ConfirmSheet: View {
             .background(Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
 
             Callout(symbol: "arrow.uturn.backward.circle.fill", color: Theme.mint,
-                    text: "Nothing gets deleted. It all goes to the Trash, and you can put it back from History until the Trash is emptied (Finder or iCloud may empty it after 30 days).")
+                    text: Wording.trashPromise)
             if !review.isEmpty {
                 Callout(symbol: "exclamationmark.circle.fill", color: Theme.peach,
                         text: "\(review.count) of these are marked “Check first”. Make sure you don't need them.")
@@ -127,8 +127,9 @@ struct ResultSheet: View {
             if let s, !s.records.isEmpty {
                 Text("Moved \(Bytes.format(s.bytes)) to the Trash")
                     .font(.rounded(22, .bold)).foregroundStyle(Theme.ink)
-                Text("Your Mac gets the space back when you empty the Trash.")
+                Text(Wording.spaceBack)
                     .font(.rounded(14)).foregroundStyle(Theme.muted)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("Nothing was moved").font(.rounded(22, .bold)).foregroundStyle(Theme.ink)
             }
@@ -177,13 +178,20 @@ struct ResultSheet: View {
     }
 }
 
+/// Promises the app makes in words, kept in one place so tests can hold them to what the app does.
+enum Wording {
+    static let trashPromise = "Nothing gets deleted. It all goes to the Trash, and you can put it back from History until the Trash is emptied (Finder or iCloud may empty it after 30 days)."
+    static let spaceBack = "Your Mac gets the space back when you empty the Trash. Time Machine's local snapshots can hold some of it for a day or so after that."
+    static let emptyTrashWarning = "This deletes everything in the Trash forever, including things you put there yourself, items in the Trash on other drives, and iCloud Drive items you deleted on this Mac. Nothing can be put back afterwards."
+}
+
 extension View {
     func emptyTrashAlert(isPresented: Binding<Bool>, perform: @escaping () -> Void) -> some View {
         alert("Empty the Trash for good?", isPresented: isPresented) {
             Button("Cancel", role: .cancel) {}
             Button("Empty Trash", role: .destructive, action: perform)
         } message: {
-            Text("This deletes everything in the Trash forever, including things you put there yourself. Nothing can be put back afterwards.")
+            Text(Wording.emptyTrashWarning)
         }
     }
 }

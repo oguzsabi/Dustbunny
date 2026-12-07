@@ -28,7 +28,23 @@ public struct CopyGroup: Identifiable, Sendable, Hashable {
             let (da, db) = (created(a), created(b))
             return da != db ? da < db : a.path.count < b.path.count
         }!
-        return CopyGroup(files: sorted, bytes: Array(repeating: size, count: sorted.count), keeper: keeper)
+        return CopyGroup(files: sorted, bytes: freeable(sorted, bytes: Array(repeating: size, count: sorted.count), keeper: keeper),
+                         keeper: keeper)
+    }
+
+    /// What removing each file frees. An APFS clone shares its data with the file it was cloned from (Finder's
+    /// Duplicate makes clones), so a file sharing the kept copy's data frees nothing, and of several sharing
+    /// other data only the first counts. The kept copy keeps its own size.
+    static func freeable(_ files: [URL], bytes: [Int64], keeper: URL) -> [Int64] {
+        let ids = files.map { try? $0.resourceValues(forKeys: [.fileContentIdentifierKey]).fileContentIdentifier }
+        var seen = Set<Int64>()
+        if let i = files.firstIndex(of: keeper), let k = ids[i] { seen.insert(k) }
+        return zip(zip(files, bytes), ids).map { pair, id in
+            let (file, size) = pair
+            if file == keeper { return size }
+            guard let id else { return size }
+            return seen.insert(id).inserted ? size : 0
+        }
     }
 }
 
@@ -104,6 +120,15 @@ public enum DuplicateFinder {
             }
         }
         return groups.sorted { $0.extraBytes > $1.extraBytes }
+    }
+
+    /// "Keep one of each": every copy but the kept one of each group. Only for exact duplicates; look-alike
+    /// photos are different photos, so those are picked one by one.
+    public static func keepOnePicks(_ groups: [CopyGroup], identical: Bool) -> (pick: Set<String>, unpick: Set<String>) {
+        guard identical else { return ([], []) }
+        var pick = Set<String>(), unpick = Set<String>()
+        for g in groups { for f in g.files { if f == g.keeper { unpick.insert(f.path) } else { pick.insert(f.path) } } }
+        return (pick, unpick)
     }
 
     /// Hash of the first `bytes` bytes. Nil if they can't all be read: two files that both fail early

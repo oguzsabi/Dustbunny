@@ -332,7 +332,9 @@ enum ProcessReader {
     static func read() -> [ProcessSample] {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/ps")
-        p.arguments = ["-Aceo", "pid=,pcpu=,rss=,uid=,comm="]
+        // Numbers only. A process name can contain a line break, which could fake a row; names come from
+        // the system by process ID instead (`processName`).
+        p.arguments = ["-Aeo", "pid=,pcpu=,rss=,uid="]
         p.environment = ["LC_ALL": "C", "PATH": "/usr/bin:/bin"]
         let pipe = Pipe()
         p.standardOutput = pipe
@@ -341,6 +343,13 @@ enum ProcessReader {
         do { try p.run() } catch { return [] }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
-        return MonitorMath.parseProcessList(String(decoding: data, as: UTF8.self))
+        return MonitorMath.parseProcessList(String(decoding: data, as: UTF8.self), name: processName)
+    }
+
+    /// The executable name of `pid`, from the kernel. Nil if the process is gone.
+    static func processName(_ pid: Int32) -> String? {
+        var buf = [CChar](repeating: 0, count: 256)
+        guard proc_name(pid, &buf, UInt32(buf.count)) > 0 else { return nil }
+        return String(cString: buf)
     }
 }
