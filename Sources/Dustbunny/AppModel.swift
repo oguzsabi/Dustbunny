@@ -65,7 +65,14 @@ final class AppModel {
     var showPrivacy = false
     var showWelcome = !UserDefaults.standard.bool(forKey: "welcomed")
 
-    var showConfirm = false
+    /// The picks the confirm shows, frozen when it opens: only these are cleaned, even if a scan finishing
+    /// or a click elsewhere picks more while it's open.
+    private(set) var confirmShown: Set<String> = []
+    var showConfirm = false {
+        didSet { if showConfirm && !oldValue { confirmShown = Set(selectedFindings.map(\.id)) } }
+    }
+    /// What the confirm lists and what Clean moves.
+    var confirmPicks: [Finding] { Cleaner.confirmed(selectedFindings, shown: confirmShown) }
     var cleaning = false
     var cleanProgress = 0.0
     var lastSession: CleanupSession?
@@ -238,11 +245,20 @@ final class AppModel {
         extra.removeAll { $0.area == .uninstall && ids.contains($0.id) }
         pick(appFinding)
         var files: Set<String> = []
+        // Another copy of the same app (Xcode and Xcode-beta, an old copy elsewhere) uses the same data.
+        let sharedWithAnotherCopy = uninstaller.apps.contains { $0.bundleID == app.bundleID && $0.url != app.url }
         for t in traces where trashRefusal(t.url) == nil {
+            // Containers hold what you made in sandboxed apps (notes, journals, drafts), and without Full Disk
+            // Access their size reads as zero. So they're listed, but never picked for you.
+            let folder = t.url.deletingLastPathComponent().lastPathComponent
+            let isContainer = folder == "Containers" || folder == "Group Containers"
+            let sure = t.exact && !isContainer && !sharedWithAnotherCopy
             pick(Finding(ruleID: ManualRule.uninstall, area: .uninstall, url: t.url, title: t.url.lastPathComponent,
                          detail: t.url.tildePath(home: home), bytes: uninstaller.sizes[t.url.path] ?? 0,
-                         safety: t.exact ? .safe : .review, ownerHints: hints),
-                 select: t.exact)
+                         safety: sure ? .safe : .review, ownerHints: hints,
+                         note: sharedWithAnotherCopy ? "Another copy of this app on your Mac uses it too."
+                             : isContainer ? "Can hold documents you made in this app." : nil),
+                 select: sure)
             files.insert(t.url.path)
         }
         uninstallFiles[app.url.path] = files
@@ -303,7 +319,7 @@ final class AppModel {
     func clean() async {
         guard !cleaning else { return }
         refreshRunning()
-        let all = selectedFindings
+        let all = confirmPicks
         let picked = Cleaner.withoutNested(all)
         guard !picked.isEmpty else { return }
         // Last line of defence: never every copy of a group, also when a picked folder holds the last one.
@@ -314,12 +330,30 @@ final class AppModel {
             showConfirm = false
             return
         }
+        // And the copy that stays must still be there, unchanged, right now; not only at scan time.
+        let urls = all.map(\.url), dupes = duplicates.groups, alike = similar.groups
+        let changed = await Task.detached {
+            DuplicateFinder.keptCopyChanged(dupes, picked: urls, identical: true)
+                || DuplicateFinder.keptCopyChanged(alike, picked: urls, identical: false)
+        }.value
+        if changed {
+            notice = "A copy that would stay has changed or is gone since the scan. Look for copies again first."
+            showConfirm = false
+            return
+        }
         cleaning = true
         cleanProgress = 0
         let cleaner = Cleaner(pathGuard: pathGuard, trasher: SmartTrasher())
         let count = Double(picked.count)
         // Asked again for each item, so an app opened during the clean still stops its files.
-        let session = await cleaner.clean(all, blockedBy: { RunningAppMatcher.blockingApp(for: $0.ownerHints, running: AppModel.runningApps()) }) { i in
+        // An app's data goes only if the app itself went.
+        var dependsOn: [String: String] = [:]
+        for (app, files) in uninstallFiles { for file in files { dependsOn[file] = app } }
+        // History is written after every move, not only at the end.
+        let store = self.store, before = history
+        let session = await cleaner.clean(all, dependsOn: dependsOn,
+                                          blockedBy: { RunningAppMatcher.blockingApp(for: $0.ownerHints, running: AppModel.runningApps()) },
+                                          recorded: { so_far in store.save([so_far] + before) }) { i in
             Task { @MainActor in self.cleanProgress = Double(i) / count }
         }
         let gone = Set(session.records.map(\.originalPath))
@@ -333,7 +367,9 @@ final class AppModel {
         pruneSelection()
         if !session.records.isEmpty {
             history.insert(session, at: 0)
-            store.save(history)
+            if !store.save(history) {
+                notice = "Moved to the Trash, but History couldn't be saved, so Put back won't list this. Use Put Back in the Trash instead."
+            }
         }
         lastSession = session
         cleaning = false

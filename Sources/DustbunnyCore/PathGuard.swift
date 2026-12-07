@@ -23,6 +23,10 @@ public struct PathGuard: Sendable {
     private let exactlyProtected: Set<String>
     private let protectedTrees: [(String, String)]
     private let mailRoot: String
+    private let safariRoot: String
+    private let appleContainerRoots: [String]
+    /// The only places inside Apple's own app data that a rule may touch, exactly.
+    private let appleContainerExceptions: [String]
 
     public init(home: URL, applicationFolders: [URL]) {
         let h = PathGuard.resolve(home)
@@ -39,6 +43,12 @@ public struct PathGuard: Sendable {
         for app in applicationFolders.map(PathGuard.resolve) { exact.insert(app.path) }
         self.exactlyProtected = Set(exact.map { $0.lowercased() })
         self.mailRoot = h.appendingPathComponent("Library/Mail").path.lowercased()
+        self.safariRoot = h.appendingPathComponent("Library/Safari").path.lowercased()
+        self.appleContainerRoots = ["Library/Containers", "Library/Group Containers"].map { h.appendingPathComponent($0).path.lowercased() }
+        self.appleContainerExceptions = [
+            "Library/Containers/com.apple.mail/Data/Library/Mail Downloads",
+            "Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies",
+        ].map { h.appendingPathComponent($0).path.lowercased() }
 
         let trees: [(String, String)] = [
             ("Library/Keychains", "your passwords live there"),
@@ -51,6 +61,14 @@ public struct PathGuard: Sendable {
             (".ssh", "your SSH keys live there"),
             (".gnupg", "your signing keys live there"),
             (".Trash", "it's already in the Trash"),
+            ("Library/Application Support/AddressBook", "those are your contacts"),
+            ("Library/Calendars", "those are your calendars"),
+            ("Library/Application Support/MobileSync", "those are your iPhone and iPad backups"),
+            ("Library/Application Support/CallHistoryDB", "that's your call history"),
+            ("Library/Application Support/com.apple.TCC", "those are your privacy settings"),
+            ("Library/HomeKit", "that's your home setup"),
+            ("Library/Photos", "those are your photo libraries"),
+            ("Library/Passes", "those are your Wallet passes"),
         ]
         self.protectedTrees = trees.map { (h.appendingPathComponent($0.0).path.lowercased(), $0.1) }
     }
@@ -71,6 +89,22 @@ public struct PathGuard: Sendable {
     }
 
     public static let mediaLibraryExtensions: Set<String> = ["photoslibrary", "musiclibrary", "tvlibrary"]
+    /// Bundles that only make sense whole: apps and creative projects.
+    static let wholeOnlyExtensions: Set<String> = ["app", "fcpbundle", "logicx", "imovielibrary", "band", "aplibrary"]
+
+    /// True if a real folder (not a link) holds a media library within three levels.
+    static func holdsMediaLibrary(_ url: URL) -> Bool {
+        var st = stat()
+        guard lstat(url.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else { return false }
+        guard let e = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.isDirectoryKey],
+                                                     options: [.skipsPackageDescendants],
+                                                     errorHandler: { _, _ in true }) else { return false }
+        while let child = e.nextObject() as? URL {
+            if mediaLibraryExtensions.contains(child.pathExtension.lowercased()) { return true }
+            if e.level >= 3 { e.skipDescendants() }
+        }
+        return false
+    }
 
     /// Throws unless `url` is safe to move to the Trash. Returns the resolved URL to act on.
     @discardableResult
@@ -106,9 +140,35 @@ public struct PathGuard: Sendable {
         for (tree, why) in protectedTrees where lp == tree || PathGuard.isInside(lp, tree) {
             throw GuardError.protectedFolder(why)
         }
+        // Safari keeps bookmarks, reading list and passwords' metadata here; only its history files may go.
+        if lp == safariRoot || PathGuard.isInside(lp, safariRoot) {
+            let rel = lp.dropFirst(safariRoot.count + 1)
+            guard ["history.db", "history.db-wal", "history.db-shm"].contains(String(rel)) else {
+                throw GuardError.protectedFolder("that's Safari's data: bookmarks, reading list, settings")
+            }
+        }
+        // Apple's own apps (Notes, Calendar, Reminders, Voice Memos, Journal…) keep what you made in their
+        // containers. None of it is touched, except the exact places a rule cleans.
+        for root in appleContainerRoots where PathGuard.isInside(lp, root) {
+            let name = lp.dropFirst(root.count + 1).split(separator: "/").first.map(String.init) ?? ""
+            let isApple = name.hasPrefix("com.apple.") || name.hasPrefix("group.com.apple.")
+            if isApple && !appleContainerExceptions.contains(where: { lp == $0 || PathGuard.isInside(lp, $0) }) {
+                throw GuardError.protectedFolder("it's data of an Apple app, like your notes or calendars")
+            }
+        }
+        // A piece of an app or a project bundle breaks the whole thing; only the whole bundle may go.
+        if !destination, r.pathComponents.dropLast().contains(where: {
+            PathGuard.wholeOnlyExtensions.contains(($0 as NSString).pathExtension.lowercased())
+        }) {
+            throw GuardError.protectedFolder("it's inside an app or a project; remove the whole thing")
+        }
         // The library itself and anything inside it: removing a piece breaks the whole library.
         if !destination, r.pathComponents.contains(where: { PathGuard.mediaLibraryExtensions.contains(($0 as NSString).pathExtension.lowercased()) }) {
             throw GuardError.protectedFolder("it's a media library; clean it from inside its app")
+        }
+        // A folder that holds a media library would take the library with it.
+        if !destination, PathGuard.holdsMediaLibrary(r) {
+            throw GuardError.protectedFolder("a media library is inside it; clean that from inside its app")
         }
         return r
     }

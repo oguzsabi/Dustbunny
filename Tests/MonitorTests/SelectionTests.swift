@@ -32,6 +32,7 @@ final class SelectionTests: XCTestCase {
         model.setExtra(.duplicates, picks)
         // Both copies and the folder holding them: the copies fold into the folder, but every copy would still go.
         model.selected = Set(picks.map(\.id))
+        model.showConfirm = true
         await model.clean()
         XCTAssertNil(model.lastSession)
         XCTAssertEqual(model.notice, "Every copy of a file is picked. Unpick one so it stays.")

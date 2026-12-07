@@ -53,14 +53,29 @@ public struct Cleaner: Sendable {
     /// A finding inside another picked folder goes with that folder (see `withoutNested`); if the folder
     /// stays, it's listed as staying too. `progress` counts the items actually moved.
     /// `blockedBy` is asked again right before each move, so an app opened since the scan still stops it.
-    public func clean(_ findings: [Finding], blockedBy: @Sendable (Finding) -> String? = { _ in nil },
+    /// `dependsOn` maps a finding's id to the id of the finding it belongs to (an app's data to the app):
+    /// that one is moved first, and if it stays, so does everything that depends on it.
+    /// `recorded` gets the session so far after every move, so History can be saved as it goes: a quit or
+    /// crash halfway through still leaves a way to put back what already moved.
+    public func clean(_ findings: [Finding], dependsOn: [String: String] = [:], sessionID: UUID = UUID(),
+                      blockedBy: @Sendable (Finding) -> String? = { _ in nil },
+                      recorded: @Sendable (CleanupSession) -> Void = { _ in },
                       progress: @Sendable (Int) -> Void = { _ in }) async -> CleanupSession {
-        let outer = Cleaner.withoutNested(findings)
+        let started = Date()
+        let nested = Cleaner.withoutNested(findings)
+        let owners = Set(dependsOn.values)
+        let outer = nested.filter { owners.contains($0.id) } + nested.filter { !owners.contains($0.id) }
         var records: [TrashRecord] = []
         var failures: [Failure] = []
         var stayed: Set<String> = []
+        var movedIDs: Set<String> = []
         for (i, f) in outer.enumerated() {
             progress(i)
+            if let owner = dependsOn[f.id], !movedIDs.contains(owner) {
+                failures.append(Failure(title: f.title, path: f.url.path, reason: "Its app stayed, so this stayed too."))
+                stayed.insert(PathGuard.resolveParent(f.url).path)
+                continue
+            }
             if let app = blockedBy(f) {
                 failures.append(Failure(title: f.title, path: f.url.path, reason: "\(app) is open. Quit it and try again."))
                 stayed.insert(PathGuard.resolveParent(f.url).path)
@@ -71,6 +86,8 @@ public struct Cleaner: Sendable {
                 let landed = try await trasher.trash(target)
                 records.append(TrashRecord(title: f.title, originalPath: target.path, trashedPath: landed?.path, bytes: f.bytes,
                                            fileID: landed.flatMap { Cleaner.fileID($0.path) }))
+                movedIDs.insert(f.id)
+                recorded(CleanupSession(id: sessionID, date: started, records: records, failures: failures, restored: false))
             } catch {
                 failures.append(Failure(title: f.title, path: f.url.path, reason: Cleaner.explain(error)))
                 // Already gone: so is everything inside it.
@@ -87,7 +104,13 @@ public struct Cleaner: Sendable {
             }
         }
         progress(outer.count)
-        return CleanupSession(id: UUID(), date: Date(), records: records, failures: failures, restored: false)
+        return CleanupSession(id: sessionID, date: started, records: records, failures: failures, restored: false)
+    }
+
+    /// The picks to clean: only those the confirm showed. Anything picked while it was open (a scan that
+    /// finished, a click elsewhere) waits for the next confirm.
+    public static func confirmed(_ picked: [Finding], shown: Set<String>) -> [Finding] {
+        picked.filter { shown.contains($0.id) }
     }
 
     /// Drops picks that sit inside another pick: moving the folder takes them along, and moving them
@@ -133,8 +156,13 @@ public struct Cleaner: Sendable {
                 failures.append(Failure(title: r.title, path: r.originalPath, reason: "It isn't in the Trash, so Dustbunny left it alone."))
                 continue
             }
-            if let id = r.fileID, let now = Cleaner.fileID(from.path), now != id {
-                failures.append(Failure(title: r.title, path: r.originalPath, reason: "Something else in the Trash has its name now. Look in the Trash."))
+            // Same item only if its file ID still matches. Old history has no ID, so it can't be told apart from
+            // a later item that took the same name in the Trash; leave those for the user to drag back.
+            guard let id = r.fileID, let now = Cleaner.fileID(from.path), now == id else {
+                failures.append(Failure(title: r.title, path: r.originalPath,
+                                        reason: r.fileID == nil
+                                            ? "Dustbunny can't be sure it's the same item. Look in the Trash and drag it back."
+                                            : "Something else in the Trash has its name now. Look in the Trash."))
                 continue
             }
             do { try pathGuard.checkDestination(to) } catch {
@@ -214,12 +242,19 @@ public struct HistoryStore: Sendable {
         return []
     }
 
-    public func save(_ sessions: [CleanupSession]) {
+    /// Keeps the latest 50 sessions, and any older one whose items are still in the Trash, so Put back
+    /// never disappears while there's something to put back. Returns false if it couldn't be written.
+    @discardableResult
+    public func save(_ sessions: [CleanupSession]) -> Bool {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .iso8601
         e.outputFormatting = [.prettyPrinted]
-        guard let data = try? e.encode(Array(sessions.prefix(50))) else { return }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: file, options: .atomic)
+        let fm = FileManager.default
+        let kept = sessions.enumerated().filter { i, s in
+            i < 50 || (!s.restored && s.records.contains { $0.trashedPath.map(fm.fileExists(atPath:)) == true })
+        }.map(\.element)
+        guard let data = try? e.encode(Array(kept.prefix(500))) else { return false }
+        try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        return (try? data.write(to: file, options: .atomic)) != nil
     }
 }

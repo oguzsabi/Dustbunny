@@ -121,6 +121,26 @@ public enum DuplicateFinder {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Checked right before cleaning: true if, in a group you picked copies from, no copy that stays is still
+    /// there as it was. For exact duplicates a staying copy must still hash the same as a picked one, so a copy
+    /// edited or removed since the scan can't leave you with none; for look-alike photos it must still exist.
+    /// Reads files, so call it off the main thread.
+    public static func keptCopyChanged(_ groups: [CopyGroup], picked: [URL], identical: Bool) -> Bool {
+        let gone = Set(picked.map { PathGuard.resolveParent($0).path })
+        let fm = FileManager.default
+        return groups.contains { g in
+            let paths = g.files.map { PathGuard.resolveParent($0).path }
+            guard paths.contains(where: gone.contains) else { return false }
+            let staying = paths.filter { !Cleaner.isGone($0, in: gone) && fm.fileExists(atPath: $0) }
+            guard !staying.isEmpty else { return true }
+            guard identical else { return false }
+            let size = g.bytes.first ?? 0
+            let pickedHashes = Set(paths.filter { gone.contains($0) && fm.fileExists(atPath: $0) }
+                                        .compactMap { hash(URL(fileURLWithPath: $0), bytes: size) })
+            return !staying.contains { p in hash(URL(fileURLWithPath: p), bytes: size).map(pickedHashes.contains) == true }
+        }
+    }
+
     /// True if moving `picked` would leave no copy of a group you picked copies from. Once a copy is picked
     /// itself, the others count as gone when they're picked or sit inside a picked folder.
     /// Groups with no copy picked directly are left alone: a picked folder that holds a whole group is your call.

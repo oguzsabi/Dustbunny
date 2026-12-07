@@ -20,7 +20,7 @@ struct ConfirmSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let picked = model.selectedFindings
+        let picked = model.confirmPicks
         let review = picked.filter { $0.safety == .review }
         VStack(spacing: 16) {
             DustBunny(mood: .calm, size: 80)
@@ -59,7 +59,7 @@ struct ConfirmSheet: View {
             .background(Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
 
             Callout(symbol: "arrow.uturn.backward.circle.fill", color: Theme.mint,
-                    text: "Nothing gets deleted. It all goes to the Trash, and you can put it back from History until you empty the Trash.")
+                    text: "Nothing gets deleted. It all goes to the Trash, and you can put it back from History until the Trash is emptied (Finder or iCloud may empty it after 30 days).")
             if !review.isEmpty {
                 Callout(symbol: "exclamationmark.circle.fill", color: Theme.peach,
                         text: "\(review.count) of these are marked “Check first”. Make sure you don't need them.")

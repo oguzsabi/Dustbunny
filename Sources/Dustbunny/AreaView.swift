@@ -85,7 +85,7 @@ struct AreaView: View {
         case .privacy:
             return ("Browser traces", "I'll list the history, cookies and form data your browsers keep. Bookmarks and saved passwords are never touched. Quit a browser before cleaning it. Safari's needs Full Disk Access.", "Look at my browsers")
         case .mail:
-            return ("Mail attachments", "I'll find attachments Mail has downloaded. They stay on your mail server, so Mail can fetch them again. Needs Full Disk Access.", "Find attachments")
+            return ("Mail attachments", "I'll find attachments Mail has downloaded. With iCloud, Gmail, Exchange or IMAP they stay on your mail server and Mail fetches them again; with a POP account they may be the only copy. Needs Full Disk Access.", "Find attachments")
         default:
             return ("Find big files", "I'll look in Downloads, Desktop, Documents, Movies, Music and Pictures for files over 500 MB and old installers. macOS will ask whether I may look in each folder; that's expected.", "Look for big files")
         }

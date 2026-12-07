@@ -178,6 +178,8 @@ struct MaintenanceView: View {
         }
         var needsAdmin: Bool { [.flushDNS, .spotlight, .snapshots, .memory].contains(self) }
         var permanent: Bool { self == .snapshots || self == .simulators }
+        /// Permanent tasks, and the rebuilds that leave search or "Open With" incomplete for a while, ask first.
+        var asksFirst: Bool { permanent || self == .spotlight || self == .launchServices }
     }
 
     /// Checked once per launch.
@@ -199,7 +201,11 @@ struct MaintenanceView: View {
         .task { await refreshCounts() }
         .alert(confirm?.title ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
             Button("Cancel", role: .cancel) {}
-            Button("Remove", role: .destructive) { if let t = confirm { Task { await run(t) } } }
+            if confirm?.permanent == true {
+                Button("Remove", role: .destructive) { if let t = confirm { Task { await run(t) } } }
+            } else {
+                Button("Rebuild") { if let t = confirm { Task { await run(t) } } }
+            }
         } message: {
             Text(confirmMessage(confirm))
         }
@@ -234,7 +240,7 @@ struct MaintenanceView: View {
                 if running == t {
                     ProgressView().controlSize(.small)
                 } else {
-                    Button("Run") { if t.permanent { confirm = t } else { Task { await run(t) } } }
+                    Button("Run") { if t.asksFirst { confirm = t } else { Task { await run(t) } } }
                         .buttonStyle(SoftButtonStyle())
                         .disabled(running != nil || (t == .snapshots && snapshots?.isEmpty != false)
                                   || (t == .simulators && unavailableSims?.isEmpty != false))
@@ -252,6 +258,10 @@ struct MaintenanceView: View {
             let list = (unavailableSims ?? []).map(\.name)
             let names = list.prefix(8).joined(separator: ", ") + (list.count > 8 ? " and \(list.count - 8) more" : "")
             return "These will be removed with their apps and data: \(names). This can't be undone. If an iOS version is only missing for now (on a drive that isn't connected, or still downloading), they come back with it, so leave them."
+        case .spotlight:
+            return "Spotlight forgets its index and reads your disk again. Search, Mail search included, misses things for a few hours. Your files don't change."
+        case .launchServices:
+            return "macOS forgets which apps open which files and learns it again. Apps outside Applications (on another drive, or ones you built) are learned again when you next open them. Your files don't change."
         default:
             return "This can't be undone. It doesn't go to the Trash."
         }

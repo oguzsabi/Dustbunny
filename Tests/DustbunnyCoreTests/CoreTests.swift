@@ -310,9 +310,22 @@ final class CoreTests: XCTestCase {
         let lib = home.appendingPathComponent("Pictures/Photos Library.photoslibrary/originals")
         try fm.createDirectory(at: lib, withIntermediateDirectories: true)
         let inTrash = try file("IMG.heic", bytes: 10, in: trash)
-        let r = TrashRecord(title: "IMG", originalPath: lib.appendingPathComponent("IMG.heic").path, trashedPath: inTrash.path, bytes: 10)
+        let r = TrashRecord(title: "IMG", originalPath: lib.appendingPathComponent("IMG.heic").path, trashedPath: inTrash.path, bytes: 10,
+                            fileID: Cleaner.fileID(inTrash.path))
         let session = CleanupSession(id: UUID(), date: Date(), records: [r], failures: [], restored: false)
         XCTAssertEqual(Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard).restored, 1)
+    }
+
+    func testOldHistoryWithoutAFileIDIsNotPutBackBlindly() async throws {
+        // History from before file IDs: the item in the Trash may be a later one that took the same name.
+        let inTrash = try file("report.pdf", bytes: 10, in: trash)
+        let r = TrashRecord(title: "report", originalPath: home.appendingPathComponent("Downloads/report.pdf").path,
+                            trashedPath: inTrash.path, bytes: 10)
+        let result = Cleaner.restore(CleanupSession(id: UUID(), date: Date(), records: [r], failures: [], restored: false),
+                                     trashFolders: [trash], pathGuard: pathGuard)
+        XCTAssertEqual(result.restored, 0)
+        XCTAssertTrue(fm.fileExists(atPath: inTrash.path))
+        XCTAssertFalse(fm.fileExists(atPath: r.originalPath))
     }
 
     func testHistoryFromOlderVersionsStillLoads() throws {
