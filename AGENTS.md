@@ -10,7 +10,8 @@ The repository is **public**. Everything committed here, AGENTS.md included, is 
 
 Don't make the maintainer repeat a startup prompt. Read:
 
-1. [README.md](README.md): what the app does, privacy promises, how it stays safe, build and release steps.
+1. [README.md](README.md): what the app does, privacy promises, how it stays safe, build steps. Release and
+   screenshot steps are in [docs/RELEASING.md](docs/RELEASING.md).
 2. [docs/ROADMAP.md](docs/ROADMAP.md): ground rules, phases, what is left out on purpose, and the **Status log**
    (where the last session stopped).
 3. The sections of [docs/CLEANMYMAC-REFERENCE.md](docs/CLEANMYMAC-REFERENCE.md) that the task touches. It is long:

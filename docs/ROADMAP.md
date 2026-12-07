@@ -101,3 +101,4 @@ Still unknown, so decide on our own: how Smartly chooses which duplicate to keep
 - 2026-12-03: v2.0.1 after a full correctness, security and simplify review: stricter guard (any letter case, media libraries), Put back only from the Trash, nested picks moved once, Uninstaller matching tightened, admin tasks as a fixed list, about 30 cleanups.
 - 2026-12-03: v2.0.2: picks inside a folder that stays are listed as staying; totals count them once; tests for the guard and the every-copy check in Clean.
 - 2026-12-05: CleanMyMac 5.7.5 studied (static, then a live scan-only pass) into CLEANMYMAC-REFERENCE.md. Next targets listed above as phases 11–20.
+- 2026-12-07: README rewritten for visitors: header, badges, why, install, screenshots from a demo home (`scripts/demo-home.sh`). Release steps moved to docs/RELEASING.md.
