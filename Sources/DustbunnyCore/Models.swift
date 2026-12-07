@@ -143,10 +143,28 @@ public enum RunningAppMatcher {
                 if name.count >= 3 && (name == hint || ["-", ".", " ", "_"].contains(where: { hint.hasPrefix(name + $0) })) {
                     return app.name
                 }
-                if hint.count >= 4 && name.count >= 4 && (name.contains(hint) || hint.contains(name)) { return app.name }
+                // Longer names match inside each other only at a word start, so "Code" (VS Code) doesn't
+                // match "com.apple.dt.Xcode" while "Spotify" still matches "com.example.SpotifyHelper".
+                if hint.count >= 4 && name.count >= 4
+                    && (startsWord(app.name, in: raw) || startsWord(raw, in: app.name)) { return app.name }
             }
         }
         return nil
+    }
+
+    /// True when `needle` appears in `text`, ignoring case, at a word start: the beginning, after a character
+    /// that isn't a letter or digit, or at a capital right after a lowercase letter ("GoogleChrome").
+    static func startsWord(_ needle: String, in text: String) -> Bool {
+        let original = Array(text), lower = Array(text.lowercased()), n = Array(needle.lowercased())
+        guard !n.isEmpty, n.count <= lower.count else { return false }
+        let caseKnown = original.count == lower.count
+        for i in 0...(lower.count - n.count) where lower[i..<(i + n.count)].elementsEqual(n) {
+            if i == 0 { return true }
+            let prev = caseKnown ? original[i - 1] : lower[i - 1]
+            if !(prev.isLetter || prev.isNumber) { return true }
+            if caseKnown && original[i].isUppercase && prev.isLowercase { return true }
+        }
+        return false
     }
 }
 

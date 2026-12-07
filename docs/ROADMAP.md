@@ -102,3 +102,4 @@ Still unknown, so decide on our own: how Smartly chooses which duplicate to keep
 - 2026-12-03: v2.0.2: picks inside a folder that stays are listed as staying; totals count them once; tests for the guard and the every-copy check in Clean.
 - 2026-12-05: CleanMyMac 5.7.5 studied (static, then a live scan-only pass) into CLEANMYMAC-REFERENCE.md. Next targets listed above as phases 11–20.
 - 2026-12-07: README rewritten for visitors: header, badges, why, install, screenshots from a demo home (`scripts/demo-home.sh`). Release steps moved to docs/RELEASING.md.
+- 2026-12-07: Fix: a running app's name matches a folder or bundle ID only at a word start, so VS Code ("Code") no longer locks Xcode's data. README pitch wraps naturally.

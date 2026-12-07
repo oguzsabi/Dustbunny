@@ -6,8 +6,7 @@
 
 <p align="center">
   <b>A free, open-source Mac cleaner. Nothing leaves your Mac.</b><br>
-  Finds caches, Xcode and npm leftovers, AI model downloads, old projects and apps you don't use,<br>
-  then moves only what you pick to the Trash, where you can put it back.
+  Finds caches, Xcode and npm leftovers, AI model downloads, old projects and apps you don't use, then moves only what you pick to the Trash, where you can put it back.
 </p>
 
 <p align="center">

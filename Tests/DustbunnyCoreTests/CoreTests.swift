@@ -360,6 +360,22 @@ final class CoreTests: XCTestCase {
         XCTAssertNil(RunningAppMatcher.blockingApp(for: ["openssl-cache"], running: running))
         XCTAssertNil(RunningAppMatcher.blockingApp(for: ["penguin"], running: running))
     }
+    func testLongAppNamesMatchOnlyAtWordStart() {
+        // VS Code's app name is "Code"; it must not lock Xcode's data ("com.apple.dt.Xcode").
+        let code = [RunningApp(bundleID: "com.microsoft.VSCode", name: "Code")]
+        XCTAssertNil(RunningAppMatcher.blockingApp(for: ["com.apple.dt.Xcode", "WeatherApp-bxkqzrd"], running: code))
+        XCTAssertEqual(RunningAppMatcher.blockingApp(for: ["com.microsoft.VSCode"], running: code), "Code")
+        XCTAssertEqual(RunningAppMatcher.blockingApp(for: ["Code"], running: code), "Code")
+        // Names still match as whole words or at a capital, inside folder names and bundle IDs.
+        let spotify = [RunningApp(bundleID: "com.spotify.client", name: "Spotify")]
+        XCTAssertEqual(RunningAppMatcher.blockingApp(for: ["com.example.spotify-helper"], running: spotify), "Spotify")
+        XCTAssertEqual(RunningAppMatcher.blockingApp(for: ["SpotifyCache"], running: spotify), "Spotify")
+        XCTAssertEqual(RunningAppMatcher.blockingApp(for: ["MySpotifyData"], running: spotify), "Spotify")
+        XCTAssertNil(RunningAppMatcher.blockingApp(for: ["notspotify"], running: spotify))
+        let chrome = [RunningApp(bundleID: "com.google.Chrome", name: "Google Chrome")]
+        XCTAssertEqual(RunningAppMatcher.blockingApp(for: ["Chrome"], running: chrome), "Google Chrome")
+        XCTAssertNil(RunningAppMatcher.blockingApp(for: ["Achrome"], running: chrome))
+    }
 
     func testRestoreKeepsFailedItemsForRetry() async throws {
         let a = try file("Library/Caches/com.example.A/x")
