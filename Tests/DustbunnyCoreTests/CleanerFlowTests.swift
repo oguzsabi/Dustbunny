@@ -126,6 +126,34 @@ final class CleanerFlowTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: try XCTUnwrap(session.records.first?.trashedPath)))
     }
 
+    // The folder an item came from was deleted: its Trash is still found, from the nearest folder that exists.
+    // (Only looks the Trash up; nothing is moved.)
+    func testTrashFoldersFindATrashWhenTheFolderIsGone() {
+        let gone = h.home.appendingPathComponent("deleted-folder/deeper/blob").path
+        let session = CleanupSession(id: UUID(), date: Date(),
+                                     records: [TrashRecord(title: "x", originalPath: gone, trashedPath: nil, bytes: 1)],
+                                     failures: [], restored: false)
+        XCTAssertEqual(Cleaner.trashFolders(for: session, home: h.home).count, 2)
+    }
+
+    // A damaged or hand-edited history.json can hold paths with "..". Finding their Trash must still finish
+    // (it used to loop for ever on "/missing/x/.." and hang Put back).
+    func testTrashFoldersFinishForDamagedPaths() {
+        let paths = ["/dustbunny-missing/x/..", "/dustbunny-missing/a/../../b/c", "/..", "relative/path", "",
+                     h.home.appendingPathComponent("gone/../also-gone/blob").path]
+        let session = CleanupSession(id: UUID(), date: Date(),
+                                     records: paths.map { TrashRecord(title: "x", originalPath: $0, trashedPath: nil, bytes: 1) },
+                                     failures: [], restored: false)
+        let done = expectation(description: "trashFolders returns")
+        let home = h.home
+        DispatchQueue.global().async {
+            let folders = Cleaner.trashFolders(for: session, home: home)
+            XCTAssertEqual(folders.first, home.appendingPathComponent(".Trash"))
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 10)
+    }
+
     // MARK: History
 
     func testHistoryDropsOldSessionsWithNothingLeftToPutBack() throws {

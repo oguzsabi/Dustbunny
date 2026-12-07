@@ -224,7 +224,8 @@ public struct Cleaner: Sendable {
     public static func trashFolders(for session: CleanupSession, home: URL) -> [URL] {
         let fm = FileManager.default
         return [home.appendingPathComponent(".Trash")] + session.records.compactMap {
-            var folder = URL(fileURLWithPath: $0.originalPath).deletingLastPathComponent()
+            // Standardized first: walking up a path that still holds ".." never reaches "/".
+            var folder = URL(fileURLWithPath: $0.originalPath).standardizedFileURL.deletingLastPathComponent()
             while !fm.fileExists(atPath: folder.path), folder.path != "/" { folder.deleteLastPathComponent() }
             return try? fm.url(for: .trashDirectory, in: .userDomainMask, appropriateFor: folder, create: false)
         }

@@ -1,10 +1,11 @@
 # Phase 23: more tests where files move (and what of phase 24 can be automated)
 
 ## Resume here
-- Stage: implement — done (2026-12-07); volume Put back gap fixed
-- Next: `/deep-test`, then `/security-review` (Cleaner.swift changed)
+- Stage: deep-test — done (2026-12-07); one bug fixed (lookup hang on `..` paths)
+- Security review (2026-12-07): no findings. The walk-up adds no Trash folder the old lookup couldn't reach (asking about "/" gives `~/.Trash`); where items come from and go to is checked as before; only same-user code can write history.json.
+- Next: commit the deep-test fix and tests (needs the maintainer's yes to push); then release v2.0.4 when asked
 - Open questions: none
-- Working tree: v2, clean after the fix commit; local commits after 112d68f not pushed
+- Working tree: v2, deep-test fix and tests not committed yet
 
 ## Plan
 
@@ -171,3 +172,53 @@ Re-sweep after round 1:
 - Volume gap, fix tried and reverted: looking up the Trash from the nearest folder of the original path that still exists makes `testPutBackWhenItsFolderOnAVolumeIsGone` pass. The same lookup serves iCloud-synced folders, so the gap may reach them too.
 - `.app`-named folders: the scanner never offers anything inside one (it treats them as packages, checked with a probe); only a hand pick inside one, in the Space Map, is refused. Left as is (default; fails safe).
 - Fix (2026-12-07, maintainer said yes): `Cleaner.trashFolders` asks macOS about the nearest folder of the original path that still exists. `testPutBackWhenItsFolderOnAVolumeIsGone` no longer expects a failure and also checks the item is back; it failed before the fix. Put back's other checks are unchanged: the item must sit directly in a folder macOS calls a Trash, and its destination must pass the guard. Volume tests 3/3, full suite 128 + 33, 0 failures.
+
+## Unit test pass (deep-test, 2026-12-07)
+
+**Verdict:** proven
+
+### Scope
+- Target: 112d68f..ef419c7 on v2 · Units: 2 (`AppModel.prePicks`, `Cleaner.trashFolders`) plus the new test files · Reference: this doc (R1–R7, edge cases, implementation notes)
+- Baseline: `swift test` DustbunnyCoreTests 128 (3 opt-in skipped), MonitorTests 33, 0 failures
+- Independent edge-case pass: skipped: two small units, and every test file was already proven by breaks during implementation
+
+### Change model
+| Unit | Purpose (R#) | Inputs and sources | Invariants | Callers / modes |
+|------|--------------|--------------------|------------|-----------------|
+| `AppModel.prePicks` | pick only Safe, closed, shown finds (R6) | scan results; `blockedBy` (running apps); `ignored` (Settings) | never picks Check first, locked or hidden | `scan()`, `setExtra(preselectSafe:)` |
+| `Cleaner.trashFolders` | Trash folders Put back may take items from (R4, phase 24) | `history.json` records (`originalPath` written from the resolved target, or edited by hand) | always home `.Trash` first; ends for any path; adds only folders macOS calls a Trash | `AppModel.restore`, VolumeTests |
+
+### Edge cases
+| # | Case | Real path that produces it | Unit | Test | Result |
+|---|------|----------------------------|------|------|--------|
+| E1 | `originalPath` with `..` over missing folders | damaged or hand-edited history.json | Cleaner.swift `trashFolders` | CleanerFlowTests: `testTrashFoldersFinishForDamagedPaths` | bug fixed (looped for ever) |
+| E2 | original folder deleted on the boot volume | user deletes the folder after cleaning | same | `testTrashFoldersFindATrashWhenTheFolderIsGone` | pass (the walk now has a default-run test) |
+| E3 | original folder deleted on another volume | same, on a disk inside home | same | VolumeTests: `testPutBackWhenItsFolderOnAVolumeIsGone` | pass (opt-in) |
+| E4 | walk reaches "/" | nothing on the path exists | same | E1 test (`/..`, `/dustbunny-missing/...`) | pass; macOS returns `~/.Trash`, already trusted (checked with a probe) |
+| E5 | relative or empty path | damaged history.json | same | E1 test | pass (resolved against the working folder, ends) |
+| E6 | pre-pick with open app, hidden, Check first | user state | `prePicks` | SelectionTests: `testScansPickOnlySafeClosedAndShownFinds` | pass |
+
+Ruled out: a symlinked ancestor widening trust: `restore` resolves both the item's folder and each Trash folder, and still needs a matching file ID and a destination the guard allows.
+
+### Test audit
+| Test | Verdict | Reason | Mutation check |
+|------|---------|--------|----------------|
+| RulesSafetyTests (8), GuardBoundaryTests (6), CleanerFlowTests (10), SelectionTests pre-pick (1), VolumeTests (2 of 3) | keep | each traces to an R# and asserts what moves or stays | proven during implementation (see Implementation notes) |
+| VolumeTests read-only | keep | only a mount option makes it fail | not provable by a code break |
+| CleanerFlowTests `testTrashFolders…` (2, new) | keep | E1, E2 | walk removed → E2 test fails; without the standardize step → E1 test times out |
+
+### Bugs
+- Fixed: Cleaner.swift `trashFolders`: `deleteLastPathComponent` on a path ending in `..` never reaches "/", so Put back hung → path standardized before the walk; regression test `testTrashFoldersFinishForDamagedPaths`
+
+### Checks
+| Check | Command | Result |
+|-------|---------|--------|
+| Build | `swift build` | no warnings |
+| Unit tests | `swift test` | DustbunnyCoreTests 130 (3 opt-in skipped), MonitorTests 33, 0 failures |
+| Volume tests | `DUSTBUNNY_VOLUME_TESTS=1 swift test --filter VolumeTests` | 3 of 3 pass; no test volume left mounted |
+
+### For deep-ui-test
+- N/A: native app, no web UI. Put back's messages are checked by eye.
+
+### Not verified
+- Volumes without a Trash (network shares), as before.
