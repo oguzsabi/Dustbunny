@@ -124,7 +124,7 @@ To make a signed, notarized release, see [docs/RELEASING.md](docs/RELEASING.md).
 - `Sources/DustbunnyCore`: rules, scanner, path guard, cleaner, history. No UI.
 - `Sources/Dustbunny`: the SwiftUI app. `Monitor/` is the menu bar helper.
 - `Sources/DustbunnySensors`: reads temperature sensors through IOKit.
-- `Tests`: run `swift test`. Tests use a fake home folder and a fake Trash.
+- `Tests`: run `swift test`. Tests use a fake home folder and a fake Trash. `DUSTBUNNY_VOLUME_TESTS=1 swift test --filter VolumeTests` also runs the disk image tests, which mount a small image inside the fake home and use its own Trash.
 - `scripts/build-app.sh` builds and signs the app; `scripts/make-dmg.sh` makes the drag-to-Applications disk image; `scripts/release.sh` does both and notarizes. `scripts/demo-home.sh` builds a fake home folder for screenshots.
 
 ## Credits

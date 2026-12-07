@@ -1,10 +1,10 @@
 # Phase 23: more tests where files move (and what of phase 24 can be automated)
 
 ## Resume here
-- Stage: implement — step 5 of 6 done — waiting for the maintainer on the volume Put back gap (2026-12-07)
-- Next: decide the volume Put back fix; then step 6 (docs: SECURITY-AUDIT manual steps, roadmap), full `swift test`
-- Open questions: Put back on a volume whose folder is gone; `.app`-named folders refused as bundles
-- Working tree: v2, this file uncommitted; one local commit (112d68f, roadmap) not pushed
+- Stage: implement — all 6 steps done (2026-12-07); one decision open
+- Next: maintainer decides the volume Put back fix (below); then `/deep-test` and `/security-review` (Cleaner.swift changed)
+- Open questions: Put back on a volume whose folder is gone
+- Working tree: v2, clean; 8 local commits after 112d68f, not pushed
 
 ## Plan
 
@@ -166,3 +166,6 @@ Re-sweep after round 1:
 - Step 5 (2026-12-07): `Cleaner.trashFolders(for:home:)` moved out of `AppModel.restore` unchanged. VolumeTests.swift, 3 tests, opt-in (`DUSTBUNNY_VOLUME_TESTS=1`, about 6 s; skipped in the default run). Each makes a 40 MB APFS image, mounts it at `<fake home>/External`, cleans with the real trash API and checks the item landed in the image's own `.Trashes`. Checked after the runs: no test volume left mounted, no temp folders left, nothing new in `~/.Trash`. Proven: with the volume's Trash left out of the lookup, `testAVolumeInsideHomeCleansAndPutsBack` fails. The read-only test isn't proven by a break (making a read-only volume writable isn't a code change).
 - **Found, waiting for the maintainer:** Put back can't find another volume's Trash when the item's original folder was deleted too: it says "It isn't in the Trash, so Dustbunny left it alone." (`testPutBackWhenItsFolderOnAVolumeIsGone`, marked `XCTExpectFailure` until decided). The home Trash case works, because home's `.Trash` is always in the list.
 - Step 6 (2026-12-07): SECURITY-AUDIT.md "Not verified" rewritten (volumes now tested; manual steps for Return on alerts, iCloud placeholders, Finder's Put Back); roadmap phase 23 done, 24 open with manual steps. Full `swift test`: DustbunnyCoreTests 128 (3 opt-in skipped), MonitorTests 33, 0 failures; `swift build` no warnings. With `DUSTBUNNY_VOLUME_TESTS=1`: 3 pass, one of them an expected failure.
+- Advisor review fixes (2026-12-07): three more tests proven by breaks (a plant removed from FakeHome → `testEveryRuleFindsItsExample`; the Mail attachment exception dropped → `testEveryFindIsSomethingTheGuardAllows`; the scanner writing a file → `testAFullScanChangesNothing`). Manual steps checked against the code (task titles, Run, Cancel/Remove, menu bar Quit) and now warn that a failed Return check removes snapshots for good. "Volumes without a Trash" put back as not tested.
+- Volume gap, fix tried and reverted: looking up the Trash from the nearest folder of the original path that still exists makes `testPutBackWhenItsFolderOnAVolumeIsGone` pass. The same lookup serves iCloud-synced folders, so the gap may reach them too.
+- `.app`-named folders: the scanner never offers anything inside one (it treats them as packages, checked with a probe); only a hand pick inside one, in the Space Map, is refused. Left as is (default; fails safe).
