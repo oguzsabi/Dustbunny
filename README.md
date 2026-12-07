@@ -5,8 +5,8 @@
 <h1 align="center">Dustbunny</h1>
 
 <p align="center">
-  <b>A free, open-source Mac cleaner. Nothing leaves your Mac.</b><br>
-  Finds caches, Xcode and npm leftovers, AI model downloads, old projects and apps you don't use, then moves only what you pick to the Trash, where you can put it back.
+  <b>A Mac cleaner you can undo.</b><br>
+  Finds caches, Xcode and npm leftovers, AI model downloads, old projects and apps you don't use, then moves only what you pick to the Trash, where you can put it back. Free, open source, and nothing leaves your Mac.
 </p>
 
 <p align="center">
@@ -22,13 +22,25 @@
 
 ## Why Dustbunny
 
-- **Free and open source.** No subscription, no trial, no upsell. Every line is here to read.
+- **Safe first.** Scanning only looks. Cleaning moves things to the Trash, never deletes them, and History puts them back. Only caches that rebuild themselves are picked for you; old projects, apps, large files and duplicates wait for you to choose. A [safety audit](docs/SECURITY-AUDIT.md) checked every way it moves files, and each finding is fixed and has a test.
+- **Developer and AI clutter.** Xcode DerivedData and device support, simulators, npm, Gradle, VS Code and Cursor caches, old Node versions, `node_modules` in idle projects, and Hugging Face, Whisper, Ollama and LM Studio models.
 - **Private by design.** No network code at all: no analytics, no accounts, no update checks. A test fails if networking code ever appears, and no release is built unless it passes.
-- **Safe by default.** Scanning only looks. Cleaning moves things to the Trash, never deletes them, and History can put them back. Only caches that rebuild themselves are picked for you.
-- **Made for developers too.** Xcode DerivedData and device support, simulators, npm, Gradle, VS Code and Cursor caches, old Node versions, `node_modules` in idle projects, and Hugging Face, Whisper, Ollama and LM Studio models.
+- **Free and open source.** No subscription, no trial, no upsell. Every line is here to read.
 - **A menu bar helper** shows storage, memory, CPU, battery and network at a glance.
 
 ## Install
+
+With Homebrew:
+
+```bash
+brew tap oguzsabi/tap
+brew trust --cask oguzsabi/tap/dustbunny
+brew install --cask dustbunny
+```
+
+Homebrew loads casks from other people's taps only after you trust them; the second line trusts only this one. `brew upgrade --cask dustbunny` updates it, since the app never checks for updates itself.
+
+Or download it:
 
 1. Download `Dustbunny-<version>.dmg` from the [latest release](https://github.com/oguzsabi/Dustbunny/releases/latest).
 2. Open it and drag Dusty into Applications.

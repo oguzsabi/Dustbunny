@@ -90,10 +90,10 @@ Still unknown, so decide on our own: how Smartly chooses which duplicate to keep
 
 Other free cleaners (a popular open-source command-line cleaner, two open-source GUI apps) cover much of the same ground, and one has far more users. Dustbunny's edge is safety (Trash only, Put back, `PathGuard`, a public audit) and developer and AI clutter. These phases make that easy to find, install and trust. Do 21–25 before 11.
 
-21. [ ] **Homebrew.** `brew install --cask dustbunny`. Homebrew also handles updates, so the app stays free of network code.
+21. [ ] **Homebrew.** Cask drafted in a local `homebrew-tap` repo (passes `brew style`, `brew audit --strict --online`, livecheck); waits for the GitHub repo. `brew install --cask dustbunny`. Homebrew also handles updates, so the app stays free of network code.
     - Homebrew's own cask list wants a well-known repo (a star minimum, higher for self-submitted casks). Until then, our own tap: `brew install oguzsabi/tap/dustbunny`.
     - Publishing the tap or a cask PR is an outward action: maintainer's yes first.
-22. [ ] **README leads with safety.** First lines: everything goes to the Trash, History puts it back, the audit is public. Then developer and AI clutter, which few other cleaners clean.
+22. [x] **README leads with safety.** First lines: everything goes to the Trash, History puts it back, the audit is public. Then developer and AI clutter, which few other cleaners clean.
 23. [ ] **More tests where files move.** `Cleaner`, Put back, `PathGuard` and the rules that pick files. Today about 1,800 test lines cover about 8,500 source lines.
 24. [ ] **What the audit couldn't check** ("Not verified" in [SECURITY-AUDIT.md](SECURITY-AUDIT.md)): Return on the permanent-action alerts on macOS 14–26, volumes inside the home folder or without a Trash, iCloud Desktop and Documents placeholders during a clean and a Put back, and Finder's own Put Back for items Dustbunny moved.
 25. [ ] **Eye check** the DMG window and the menu bar popover (never checked by a person).
@@ -123,3 +123,4 @@ Later, from the gap lists in [CLEANMYMAC-REFERENCE.md](CLEANMYMAC-REFERENCE.md):
 - 2026-12-07: Every remaining audit finding fixed, each with a test (table in docs/SECURITY-AUDIT.md): database journals move with their database; a swapped folder during a move is put back; clones and hard links counted once; "Keep one of each" only for exact copies; Maintenance state kept in the app; Empty Trash doesn't wait on Finder; permissions reader escapes its path and reads the journal; `ps` names come from the system; Quit has no Return key. Rule added to AGENTS.md: every bug gets a test.
 - 2026-12-07: v2.0.3 released (tag v2.0.3, notarized DMG on GitHub): the safety-audit fixes, each with its test.
 - 2026-12-07: Competitor review. New phases 21–27 (Homebrew, README leads with safety, more tests, audit's unchecked cases, eye check, scheduled scan and command-line tool as proposals), done before 11. Added docs/FOR-AI-AGENTS.md: how an AI agent installs, checks and helps run the app.
+- 2026-12-07: Phase 22 done: README opens with "A Mac cleaner you can undo" and lists safety first. Phase 21: cask for `oguzsabi/tap` written and checked locally; Homebrew 7 needs `brew trust` for other taps, so the install lines include it. README, FOR-AI-AGENTS.md and RELEASING.md show the Homebrew path; `release.sh` prints the cask's new version and sha256. The README's Homebrew lines work once `oguzsabi/homebrew-tap` exists on GitHub.

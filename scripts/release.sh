@@ -54,7 +54,9 @@ xcrun stapler staple "$DMG"
 xcrun stapler validate "$DMG"
 spctl --assess --type open --context context:primary-signature -v "$DMG"
 
-shasum -a 256 "$DMG"
+SHA256=$(shasum -a 256 "$DMG" | cut -d ' ' -f 1)
+echo "sha256: $SHA256"
 echo
 echo "Ready: $PWD/$DMG"
 echo "To publish:  gh release create v${VERSION} \"$DMG\" --title \"Dustbunny ${VERSION}\" --notes \"…\""
+echo "Then Homebrew: in oguzsabi/homebrew-tap, set Casks/dustbunny.rb to version \"${VERSION}\" and sha256 \"${SHA256}\"."

@@ -12,7 +12,17 @@ This page is for AI agents (Claude, Codex and others) that help a person on thei
 
 ## Install
 
-Download the DMG from the latest GitHub release. With the GitHub CLI:
+If the person uses Homebrew, this is the simplest way. Ask before you trust the tap: it lets Homebrew load this one cask from the maintainer's own tap.
+
+```bash
+brew tap oguzsabi/tap
+brew trust --cask oguzsabi/tap/dustbunny
+brew install --cask dustbunny
+```
+
+Homebrew checks the download against the checksum in the cask. You can still check the app as below, at `/Applications/Dustbunny.app`. Update with `brew upgrade --cask dustbunny`; uninstall with `brew uninstall --cask dustbunny` (ask first).
+
+Without Homebrew, download the DMG from the latest GitHub release. With the GitHub CLI:
 
 ```bash
 dir=$(mktemp -d)
@@ -71,7 +81,7 @@ The first prints the version installed, the second the latest release (`v` plus 
 
 ## Update
 
-Dustbunny never checks for updates. To update:
+Dustbunny never checks for updates. If it came from Homebrew, run `brew upgrade --cask dustbunny`. Otherwise:
 
 1. Download and check the new DMG as in [Install](#install).
 2. Quit the app if it is running:

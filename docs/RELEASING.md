@@ -16,6 +16,7 @@ Each release:
 1. Bump `VERSION`.
 2. `scripts/release.sh` builds a universal app, signs it with hardened runtime, notarizes and staples the app, makes the drag-to-Applications DMG (`scripts/make-dmg.sh`), then notarizes and staples that too: `build/Dustbunny-<version>.dmg`. The first run may ask you to let Terminal control Finder, which arranges the DMG window.
 3. Attach the DMG to a GitHub release (the script prints the `gh release create` command).
+4. Update the Homebrew cask in [oguzsabi/homebrew-tap](https://github.com/oguzsabi/homebrew-tap): set `version` and `sha256` in `Casks/dustbunny.rb` (the script prints both), check with `brew style oguzsabi/tap` and `brew audit --cask --online oguzsabi/tap/dustbunny`, then push.
 
 Not on the Mac App Store: App Store apps must be sandboxed, and a sandboxed app can't clean other apps' caches.
 
