@@ -1,0 +1,132 @@
+import XCTest
+@testable import DustbunnyCore
+
+/// Phase 23: the rules as a whole. What may be picked for you, that every rule's finds can really be moved,
+/// and that scanning never changes anything. Runs on a fake home with an example for every rule.
+final class RulesSafetyTests: XCTestCase {
+    var h: FakeHome!
+    let fm = FileManager.default
+
+    override func setUpWithError() throws { h = try FakeHome() }
+    override func tearDownWithError() throws { h.remove() }
+
+    /// The only rules whose finds are picked for you: data that rebuilds itself. Adding one here must be a decision.
+    static let safeRules: Set<String> = [
+        "app-caches", "logs", "app-data-caches", "derived-data", "simulator-caches", "npm-cache", "gradle-cache",
+        "vscode-caches", "cursor-caches", "claude-cli-versions", "codex-runtime-leftovers",
+    ]
+
+    func testOnlyRebuildableRulesAreSafe() {
+        XCTAssertEqual(Set(Rules.all.filter { $0.safety == .safe }.map(\.id)), RulesSafetyTests.safeRules)
+    }
+
+    func testEveryRuleFindsItsExample() async throws {
+        try h.plantEveryRule()
+        let found = await h.scan()
+        let missing = Set(Rules.all.map(\.id)).subtracting(found.map(\.ruleID))
+        XCTAssertEqual(missing, [], "Add an example for these rules to FakeHome.plantEveryRule")
+    }
+
+    // A find the guard refuses could be picked, then fail at Clean up.
+    func testEveryFindIsSomethingTheGuardAllows() async throws {
+        try h.plantEveryRule()
+        try h.plantPrivate()
+        let found = await h.scan()
+        XCTAssertFalse(found.isEmpty)
+        for f in found { XCTAssertNoThrow(try h.pathGuard.check(f.url), f.url.path) }
+    }
+
+    func testPrivateThingsAreNeverOffered() async throws {
+        try h.plantEveryRule()
+        try h.plantPrivate()
+        let found = await h.scan()
+        for rel in FakeHome.privateFiles {
+            let p = h.home.appendingPathComponent(rel).path
+            let hit = found.first { p == $0.url.path || PathGuard.isInside(p, $0.url.path) }
+            XCTAssertNil(hit, "\(rel) is offered by \(hit?.ruleID ?? "")")
+        }
+        // The fake home's own path says "dustbunny", so only what's below it counts.
+        let mine = found.filter { $0.url.path.dropFirst(h.root.path.count).lowercased().contains("dustbunny") }
+        XCTAssertEqual(mine.map(\.url.path), [], "Dustbunny's own data")
+    }
+
+    // Scanner can lower a find to Check first, never raise it: Safe finds come only from Safe rules.
+    func testSafeFindsComeOnlyFromSafeRules() async throws {
+        try h.plantEveryRule()
+        try h.put("Library/Caches/JetBrains/IntelliJIdea/blob")           // Local History lives here
+        try h.put("Library/Application Support/SomeTool/Cache/blob")      // a plain "Cache" with no Chromium next to it
+        let found = await h.scan()
+        for f in found where f.safety == .safe {
+            XCTAssertTrue(RulesSafetyTests.safeRules.contains(f.ruleID), "\(f.ruleID): \(f.url.path)")
+        }
+        XCTAssertEqual(found.first { $0.url.lastPathComponent == "JetBrains" }?.safety, .review)
+        XCTAssertEqual(found.first { $0.title == "SomeTool · Cache" }?.safety, .review)
+        XCTAssertTrue(found.contains { $0.safety == .safe })
+    }
+
+    func testAFullScanChangesNothing() async throws {
+        try h.plantEveryRule()
+        try h.plantPrivate()
+        let before = try snapshot(h.root)
+        _ = await h.scan()
+        _ = await h.scan(fullDiskAccess: false)
+        XCTAssertEqual(try snapshot(h.root), before)
+    }
+
+    func testWithoutFullDiskAccessSafariAndContainersAreLeftOut() async throws {
+        try h.plantEveryRule()
+        try h.put("Library/Containers/com.example.gone2/Data/blob")
+        let found = await h.scan(fullDiskAccess: false)
+        let safari = h.home.appendingPathComponent("Library/Safari").path
+        let containers = h.home.appendingPathComponent("Library/Containers").path
+        XCTAssertFalse(found.contains { PathGuard.isInside($0.url.path, safari) })
+        XCTAssertFalse(found.contains { $0.ruleID == "orphans" && PathGuard.isInside($0.url.path, containers) })
+        // With access, both are there.
+        let all = await h.scan()
+        XCTAssertTrue(all.contains { PathGuard.isInside($0.url.path, safari) })
+        XCTAssertTrue(all.contains { $0.ruleID == "orphans" && PathGuard.isInside($0.url.path, containers) })
+    }
+
+    // A rule's folder that is a link (an Ollama models folder moved to another disk, say) is never offered:
+    // moving the link frees nothing, and the size would be the target's.
+    func testRuleFoldersThatAreLinksAreNeverOffered() async throws {
+        let elsewhere = try h.put("elsewhere/blob", big: true, in: h.root).deletingLastPathComponent()
+        var rules: [Rule] = []
+        for rule in Rules.all {
+            guard case .paths(let rels) = rule.kind else { continue }
+            rules.append(rule)
+            for rel in rels { try h.link(rel, to: elsewhere) }
+        }
+        XCTAssertGreaterThan(rules.count, 5)
+        let found = await h.scan(rules)
+        XCTAssertEqual(found.map(\.url.path), [])
+    }
+
+    // MARK: helpers
+
+    struct Entry: Equatable {
+        let size: Int64
+        let modified: timespec
+        let inode: UInt64
+        let link: String?
+        static func == (a: Entry, b: Entry) -> Bool {
+            a.size == b.size && a.modified.tv_sec == b.modified.tv_sec && a.modified.tv_nsec == b.modified.tv_nsec
+                && a.inode == b.inode && a.link == b.link
+        }
+    }
+
+    /// Every item under `dir` (links not followed): size, modification time, file number, link target.
+    func snapshot(_ dir: URL) throws -> [String: Entry] {
+        var out: [String: Entry] = [:]
+        let e = try XCTUnwrap(fm.enumerator(atPath: dir.path))
+        while let rel = e.nextObject() as? String {
+            let p = dir.appendingPathComponent(rel).path
+            var st = stat()
+            guard lstat(p, &st) == 0 else { continue }
+            let isLink = (st.st_mode & S_IFMT) == S_IFLNK
+            out[rel] = Entry(size: st.st_size, modified: st.st_mtimespec, inode: UInt64(st.st_ino),
+                             link: isLink ? try fm.destinationOfSymbolicLink(atPath: p) : nil)
+        }
+        return out
+    }
+}

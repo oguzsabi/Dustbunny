@@ -1,0 +1,141 @@
+import Foundation
+@testable import DustbunnyCore
+
+/// A fake home folder, Applications folder and Trash in a temporary folder, with one example of what each rule in
+/// `Rules.all` looks for (`plantEveryRule`) and things no rule may ever offer (`plantPrivate`).
+/// Big files are clones of one file, so on APFS they take almost no disk space or time (as scripts/demo-home.sh does).
+struct FakeHome {
+    let root: URL
+    let home: URL
+    let apps: URL
+    let trash: URL
+    /// A year ahead, so everything planted counts as old, idle or unused, without changing file dates.
+    let now = Date().addingTimeInterval(400 * 86_400)
+    private let big: URL
+    private let fm = FileManager.default
+
+    /// Big enough for every rule's lower limit except Large Files' 500 MB (its installer limit, 20 MB, is used).
+    static let bigBytes = 25_000_000
+
+    init() throws {
+        root = fm.temporaryDirectory.appendingPathComponent("dustbunny-fakehome-\(UUID().uuidString)")
+        home = root.appendingPathComponent("home")
+        apps = root.appendingPathComponent("Applications")
+        trash = root.appendingPathComponent("FakeTrash")
+        big = root.appendingPathComponent("big.bin")
+        for d in [home, apps, trash] { try fm.createDirectory(at: d, withIntermediateDirectories: true) }
+        try Data(count: FakeHome.bigBytes).write(to: big)
+    }
+
+    func remove() { try? fm.removeItem(at: root) }
+
+    /// A file of `bytes` at `rel` in the home folder (or `base`). `big` makes it a clone of the 25 MB file.
+    @discardableResult
+    func put(_ rel: String, bytes: Int = 2_000_000, big isBig: Bool = false, in base: URL? = nil) throws -> URL {
+        let u = (base ?? home).appendingPathComponent(rel)
+        try fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if isBig { try fm.copyItem(at: big, to: u) } else { try Data(count: bytes).write(to: u) }
+        return u
+    }
+
+    /// A symlink at `rel` in the home folder pointing at `target`.
+    func link(_ rel: String, to target: URL) throws {
+        let u = home.appendingPathComponent(rel)
+        try fm.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: u, withDestinationURL: target)
+    }
+
+    @discardableResult
+    func makeApp(_ name: String, id: String, big isBig: Bool = false) throws -> URL {
+        let app = apps.appendingPathComponent("\(name).app")
+        let plist: [String: Any] = ["CFBundleIdentifier": id, "CFBundleName": name, "CFBundleExecutable": name,
+                                    "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "1.0"]
+        try fm.createDirectory(at: app.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            .write(to: app.appendingPathComponent("Contents/Info.plist"))
+        try put("Contents/MacOS/\(name)", bytes: 1000, big: isBig, in: app)
+        return app
+    }
+
+    func env(fullDiskAccess: Bool = true) -> ScanEnvironment {
+        var e = ScanEnvironment(home: home, applicationFolders: [apps], projectRoots: [home.appendingPathComponent("www")], now: now)
+        e.fullDiskAccess = fullDiskAccess
+        return e
+    }
+
+    var pathGuard: PathGuard { PathGuard(home: home, applicationFolders: [apps]) }
+
+    func scan(_ rules: [Rule] = Rules.all, fullDiskAccess: Bool = true) async -> [Finding] {
+        await Scanner(env: env(fullDiskAccess: fullDiskAccess)).scan(rules)
+    }
+
+    /// One example for every rule. `RulesSafetyTests.testEveryRuleFindsItsExample` fails when a rule is added
+    /// without one here.
+    func plantEveryRule() throws {
+        // System Junk
+        try put("Library/Caches/com.example.Big/blob")
+        try put("Library/Logs/com.example.app/log.txt")
+        try put("Library/Application Support/discord/Cache/data_0")
+        try put("Library/Application Support/discord/Local Storage/leveldb", bytes: 10)
+        // Developer Junk
+        try put("Library/Developer/Xcode/DerivedData/Proj-abc/Build/blob")
+        try put("Library/Developer/CoreSimulator/Caches/dyld/blob")
+        try put(".npm/_cacache/content/blob")
+        try put(".gradle/caches/modules/blob")
+        try put("Library/Application Support/Code/CachedExtensionVSIXs/ext.vsix")
+        try put("Library/Application Support/Cursor/CachedData/blob")
+        try put("Library/Caches/ms-playwright/chromium-1/blob")
+        try put("Library/Developer/Xcode/iOS DeviceSupport/iPhone16,1 18.2/Symbols/blob")
+        try put("Library/Developer/Xcode/Archives/2026-01-01/App.xcarchive/blob")
+        try put(".nvm/versions/node/v18.0.0/bin/node", big: true)
+        try put(".nvm/versions/node/v20.0.0/bin/node", big: true)
+        try put(".nvm/alias/default", bytes: 0)
+        try "v20".write(to: home.appendingPathComponent(".nvm/alias/default"), atomically: true, encoding: .utf8)
+        try put(".local/share/claude/versions/1.0.0", big: true)
+        try put(".local/share/claude/versions/2.0.0", big: true)
+        try link(".local/bin/claude", to: home.appendingPathComponent(".local/share/claude/versions/2.0.0"))
+        try put(".cache/codex-runtimes/codex-runtime-install-abc/blob")
+        // AI Clutter
+        try put(".cache/huggingface/hub/models--x/blob", big: true)
+        try put(".cache/torch/hub/blob", big: true)
+        try put(".cache/whisper/base.pt", big: true)
+        try put(".ollama/models/blobs/sha256-x", big: true)
+        try put(".lmstudio/models/x/model.gguf", big: true)
+        // Leftovers, Old Projects, Unused Apps
+        try put("Library/Application Support/com.example.gone/data")
+        try put("www/site/package.json", bytes: 10)
+        try put("www/site/node_modules/pkg/blob", big: true)
+        try makeApp("Unused", id: "com.example.unused", big: true)
+        // Downloads, Mail, Large Files
+        try put("Downloads/old.zip")
+        try put("Downloads/Setup.dmg", big: true)
+        try put("Library/Containers/com.apple.mail/Data/Library/Mail Downloads/ABC/file.zip")
+        try put("Library/Mail/V10/ACC/INBOX.mbox/UUID/Data/Attachments/1/2/report.pdf")
+        // Privacy
+        for f in ["History", "Cookies", "Web Data"] { try put("Library/Application Support/Google/Chrome/Default/\(f)", bytes: 100) }
+        for f in ["cookies.sqlite", "formhistory.sqlite"] { try put("Library/Application Support/Firefox/Profiles/abc.default/\(f)", bytes: 100) }
+        try put("Library/Safari/History.db", bytes: 100)
+        try put("Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies", bytes: 100)
+    }
+
+    /// Things no rule may offer, next to what the rules look for. Paths relative to home.
+    static let privateFiles = [
+        "Documents/report.pdf", "Desktop/notes.txt", ".ssh/id_ed25519", "Library/Keychains/login.keychain-db",
+        "Library/Preferences/com.example.app.plist", "Library/Mail/V10/ACC/INBOX.mbox/UUID/Data/Messages/1.emlx",
+        "Library/Application Support/Google/Chrome/Default/Bookmarks",
+        "Library/Application Support/Google/Chrome/Default/Login Data",
+        "Library/Application Support/Firefox/Profiles/abc.default/places.sqlite",
+        "Library/Safari/Bookmarks.plist", "Library/Mobile Documents/com~apple~CloudDocs/file.txt",
+        "Library/Group Containers/group.com.apple.notes/NoteStore.sqlite",
+        "Library/Caches/com.apple.Safari/blob", "Library/Caches/com.oguzsabitay.dustbunny/blob",
+        "Library/Application Support/Dustbunny/history.json",
+        "Library/Application Support/Dustbunny/Cache/blob",
+        "Library/Application Support/com.oguzsabitay.dustbunny/blob",
+        "Pictures/Photos Library.photoslibrary/database/blob",
+    ]
+
+    func plantPrivate() throws {
+        for rel in FakeHome.privateFiles { try put(rel) }
+        try makeApp("Dustbunny", id: "com.oguzsabitay.dustbunny", big: true)
+    }
+}
