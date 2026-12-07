@@ -56,10 +56,10 @@ final class AppModel {
     /// For each app picked in the Uninstaller, the files picked along with it.
     var uninstallFiles: [String: Set<String>] = [:]
     var ignored: Set<String> {
-        didSet { UserDefaults.standard.set(Array(ignored), forKey: "ignored") }
+        didSet { UserDefaults.standard.set(Array(ignored), forKey: AppModel.ignoredKey) }
     }
     var projectRoots: [URL] {
-        didSet { UserDefaults.standard.set(projectRoots.map(\.path), forKey: "projectRoots") }
+        didSet { UserDefaults.standard.set(projectRoots.map(\.path), forKey: AppModel.projectRootsKey) }
     }
 
     var history: [CleanupSession]
@@ -88,7 +88,7 @@ final class AppModel {
 
     nonisolated static let home = FileManager.default.homeDirectoryForCurrentUser
     let home = AppModel.home
-    let applicationFolders = [URL(fileURLWithPath: "/Applications"), AppModel.home.appendingPathComponent("Applications")]
+    let applicationFolders = AppModel.applicationFolders(home: AppModel.home)
     private let store: HistoryStore
     let spaceMap = SpaceMapModel()
     let uninstaller = UninstallerModel()
@@ -100,12 +100,8 @@ final class AppModel {
     init(store: HistoryStore = .standard) {
         self.store = store
         pathGuard = PathGuard(home: AppModel.home, applicationFolders: applicationFolders)
-        ignored = Set(UserDefaults.standard.stringArray(forKey: "ignored") ?? [])
-        if let saved = UserDefaults.standard.stringArray(forKey: "projectRoots") {
-            projectRoots = saved.map { URL(fileURLWithPath: $0) }
-        } else {
-            projectRoots = ScanEnvironment.defaultProjectRoots(home: AppModel.home)
-        }
+        ignored = AppModel.savedIgnored(UserDefaults.standard.stringArray(forKey:))
+        projectRoots = AppModel.savedProjectRoots(UserDefaults.standard.stringArray(forKey:), home: AppModel.home)
         history = store.load()
         spaceMap.avoid = SpaceMapScanner.avoided(home: home, fullDiskAccess: hasFullDiskAccess)
         refreshRunning()
@@ -165,7 +161,7 @@ final class AppModel {
     }
 
     /// What a scan picks for you: Safe finds whose app isn't open and that you haven't hidden.
-    static func prePicks(_ found: [Finding], blockedBy: (Finding) -> String?, ignored: Set<String>) -> Set<String> {
+    nonisolated static func prePicks(_ found: [Finding], blockedBy: (Finding) -> String?, ignored: Set<String>) -> Set<String> {
         Set(found.filter { $0.safety == .safe && blockedBy($0) == nil && !ignored.contains($0.id) }.map(\.id))
     }
 
@@ -282,14 +278,8 @@ final class AppModel {
     // MARK: scanning (read-only)
 
     private func environment() -> ScanEnvironment {
-        var e = ScanEnvironment(
-            home: home, applicationFolders: applicationFolders, projectRoots: projectRoots,
-            appLastUsed: { url in NSMetadataItem(url: url)?.value(forAttribute: "kMDItemLastUsedDate") as? Date },
-            appAdded: { url in NSMetadataItem(url: url)?.value(forAttribute: "kMDItemDateAdded") as? Date }
-        )
-        e.appExists = { id in NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil }
-        e.fullDiskAccess = hasFullDiskAccess
-        return e
+        .live(home: home, applicationFolders: applicationFolders, projectRoots: projectRoots,
+              fullDiskAccess: hasFullDiskAccess)
     }
 
     func scan() async {
@@ -474,6 +464,28 @@ enum SpaceMapOwners {
 }
 
 extension AppModel {
+    // Settings the command line reads too (CLI.swift), so both scan with the same choices.
+    nonisolated static let ignoredKey = "ignored"
+    nonisolated static let projectRootsKey = "projectRoots"
+
+    nonisolated static func applicationFolders(home: URL) -> [URL] {
+        [URL(fileURLWithPath: "/Applications"), home.appendingPathComponent("Applications")]
+    }
+
+    /// Reads a saved list by key, such as `UserDefaults.stringArray(forKey:)`.
+    typealias SettingsReader = (String) -> [String]?
+
+    /// Finds you chose never to show.
+    nonisolated static func savedIgnored(_ read: SettingsReader) -> Set<String> {
+        Set(read(ignoredKey) ?? [])
+    }
+
+    /// Where Old Projects looks; the likely project folders until you change them.
+    nonisolated static func savedProjectRoots(_ read: SettingsReader, home: URL) -> [URL] {
+        read(projectRootsKey)?.map { URL(fileURLWithPath: $0) }
+            ?? ScanEnvironment.defaultProjectRoots(home: home)
+    }
+
     nonisolated static func isSymlink(_ url: URL) -> Bool {
         (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
     }

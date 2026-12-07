@@ -99,6 +99,25 @@ Screenshots show a demo home folder, not a real one.
 - **History**: your last 50 cleanups, with "Put back".
 - **Menu bar**: storage, memory (pressure, swap, top apps), CPU (load, cores, temperature, uptime, top apps), battery (health, cycles, power) and network. It measures while you have it open. Next to the icon it can show one figure (free space, processor, memory, network or battery) or nothing. Turn it off in Settings.
 - **Settings** (⌘,): project folders, menu bar, hidden items.
+- **Command line**: `dustbunny scan` prints what a scan finds, for scripts and AI agents. It only reads.
+
+## Command line
+
+`dustbunny scan` runs the Smart Scan from Terminal and prints what it finds. It only reads; to clean, open the app.
+
+```bash
+dustbunny scan                               # a summary per area and the largest finds
+dustbunny scan --json                        # every find, as JSON for scripts and AI agents
+dustbunny scan --area downloads,large-files  # other areas, or --area all
+```
+
+From version 2.1.0, Homebrew puts `dustbunny` on your PATH. With the DMG, link it once (add `~/.local/bin` to your PATH if it isn't):
+
+```bash
+mkdir -p ~/.local/bin && ln -s /Applications/Dustbunny.app/Contents/MacOS/Dustbunny ~/.local/bin/dustbunny
+```
+
+It uses the project folders and hidden items you set in the app. macOS gives it the access of the app you run it from (Terminal, iTerm or an agent's app), not Dustbunny's Full Disk Access. The JSON carries a `schemaVersion`; within one version, fields are only added. [docs/FOR-AI-AGENTS.md](docs/FOR-AI-AGENTS.md#scan-from-the-command-line) lists them.
 
 ## Full Disk Access
 
@@ -122,7 +141,7 @@ To make a signed, notarized release, see [docs/RELEASING.md](docs/RELEASING.md).
 ## Layout
 
 - `Sources/DustbunnyCore`: rules, scanner, path guard, cleaner, history. No UI.
-- `Sources/Dustbunny`: the SwiftUI app. `Monitor/` is the menu bar helper.
+- `Sources/Dustbunny`: the SwiftUI app. `Monitor/` is the menu bar helper; `CLI.swift` is `dustbunny scan`.
 - `Sources/DustbunnySensors`: reads temperature sensors through IOKit.
 - `Tests`: run `swift test`. Tests use a fake home folder and a fake Trash. `DUSTBUNNY_VOLUME_TESTS=1 swift test --filter VolumeTests` also runs the disk image tests, which mount a small image inside the fake home and use its own Trash.
 - `scripts/build-app.sh` builds and signs the app; `scripts/make-dmg.sh` makes the drag-to-Applications disk image; `scripts/release.sh` does both and notarizes. `scripts/demo-home.sh` builds a fake home folder for screenshots.

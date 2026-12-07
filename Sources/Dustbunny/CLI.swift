@@ -1,0 +1,181 @@
+import AppKit
+import DustbunnyCore
+
+/// `dustbunny scan`: the Smart Scan from the command line, for scripts and AI agents. It only reads: it never
+/// cleans, writes History or changes settings. Homebrew links the app's own binary as `dustbunny`.
+enum CLI {
+    static let domain = "com.oguzsabitay.dustbunny"
+
+    static let ok: Int32 = 0
+    /// Bad arguments (EX_USAGE).
+    static let usage: Int32 = 64
+    static let failed: Int32 = 1
+
+    enum Command: Equatable {
+        case scan(json: Bool, areas: [Area])
+        case help
+        case version
+    }
+
+    struct UsageError: Error, Equatable {
+        let message: String
+    }
+
+    /// Areas with rules, in the app's order. `--area` accepts these.
+    static let scannable = Area.allCases.filter { a in Rules.all.contains { $0.area == a } }
+    /// What the Scan button scans.
+    static let defaultAreas = scannable.filter(\.inSmartScan)
+
+    /// True when the command line, not the app, should run: started as `dustbunny` (Homebrew's link), or with a
+    /// command first. Finder, the Dock and `open` start `Dustbunny` with no command, so the app starts as before.
+    static func wants(_ argv: [String]) -> Bool {
+        if let name = argv.first, (name as NSString).lastPathComponent == "dustbunny" { return true }
+        guard argv.count > 1 else { return false }
+        return ["scan", "help", "version", "--help", "-h", "--version"].contains(argv[1])
+    }
+
+    /// `args` without the program name.
+    static func parse(_ args: [String]) throws -> Command {
+        guard let first = args.first else { return .help }
+        switch first {
+        case "help", "--help", "-h": return .help
+        case "version", "--version": return .version
+        case "scan": break
+        default: throw UsageError(message: "Unknown command \"\(first)\".")
+        }
+        var json = false
+        var areas: [Area] = []
+        var rest = args.dropFirst()[...]
+        while let arg = rest.popFirst() {
+            switch arg {
+            case "--json": json = true
+            case "--help", "-h": return .help
+            case "--area":
+                guard let value = rest.popFirst() else { throw UsageError(message: "--area needs a name.") }
+                areas += try parseAreas(value)
+            case let a where a.hasPrefix("--area="):
+                areas += try parseAreas(String(a.dropFirst("--area=".count)))
+            default: throw UsageError(message: "Unknown option \"\(arg)\".")
+            }
+        }
+        let chosen = areas.isEmpty ? defaultAreas : scannable.filter(areas.contains)
+        return .scan(json: json, areas: chosen)
+    }
+
+    private static func parseAreas(_ value: String) throws -> [Area] {
+        try value.split(separator: ",", omittingEmptySubsequences: false).flatMap { part -> [Area] in
+            let name = part.trimmingCharacters(in: .whitespaces).lowercased()
+            if name == "all" { return scannable }
+            guard let area = Area(commandLineName: name), scannable.contains(area) else {
+                throw UsageError(message: "Unknown area \"\(name)\". Areas: \(scannable.map(\.commandLineName).joined(separator: ", ")), all.")
+            }
+            return [area]
+        }
+    }
+
+    static var help: String {
+        """
+        Dustbunny \(version): finds what can be cleaned on this Mac. It only reads; nothing is moved or changed.
+
+        Usage:
+          dustbunny scan [--json] [--area NAME]...
+          dustbunny --version
+          dustbunny --help
+
+        scan         Runs the Smart Scan (the Scan button) and prints what it finds.
+          --json     Prints JSON for scripts and agents (schema \(ScanReport.currentSchema)) instead of a summary.
+          --area     Scans these areas instead: one or more, comma-separated, or "all".
+                     Areas: \(scannable.map(\.commandLineName).joined(separator: ", ")).
+                     Smart Scan: \(defaultAreas.map(\.commandLineName).joined(separator: ", ")).
+
+        It uses the folders and hidden items you set in the app. To clean, open Dustbunny.
+        Folders macOS guards need Full Disk Access for the app you run this from (Terminal or your agent),
+        not for Dustbunny.
+
+        Exit codes: 0 done, 64 bad arguments, 1 couldn't run.
+
+        """
+    }
+
+    /// The app's version, also when started through a link outside the app.
+    static var version: String {
+        appBundle?.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"
+    }
+
+    private static var appBundle: Bundle? {
+        if Bundle.main.bundleIdentifier == domain { return .main }
+        // Started through a link: Bundle.main isn't the app. The real binary is Dustbunny.app/Contents/MacOS/Dustbunny.
+        guard let exe = Bundle.main.executableURL?.resolvingSymlinksInPath() else { return nil }
+        let app = exe.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return Bundle(url: app).flatMap { $0.bundleIdentifier == domain ? $0 : nil }
+    }
+
+    /// The app's settings. Inside the app they're the standard ones; started through a link, the process has no
+    /// bundle id, so they're read by the app's id (a suite named after a process's own id isn't allowed).
+    static func settings(bundleID: String?) -> UserDefaults {
+        bundleID == domain ? .standard : UserDefaults(suiteName: domain) ?? .standard
+    }
+
+    /// Runs the command and returns the exit code. `argv` includes the program name.
+    static func run(_ argv: [String], out: (String) -> Void = { print($0, terminator: "") },
+                    err: (String) -> Void = { FileHandle.standardError.write(Data($0.utf8)) }) -> Int32 {
+        let command: Command
+        do {
+            command = try parse(Array(argv.dropFirst()))
+        } catch {
+            err("dustbunny: \((error as? UsageError)?.message ?? "\(error)")\nRun \"dustbunny --help\" for usage.\n")
+            return usage
+        }
+        switch command {
+        case .help: out(help); return ok
+        case .version: out("dustbunny \(version)\n"); return ok
+        case .scan(let json, let areas):
+            let home = AppModel.home
+            let r = report(areas: areas, home: home,
+                           settings: settings(bundleID: Bundle.main.bundleIdentifier).stringArray(forKey:),
+                           fullDiskAccess: FullDiskAccess.isGranted(home: home), running: AppModel.runningApps())
+            guard json else { out(r.text()); return ok }
+            do {
+                out(String(decoding: try r.json(), as: UTF8.self) + "\n")
+                return ok
+            } catch {
+                err("dustbunny: couldn't write the report: \(error)\n")
+                return failed
+            }
+        }
+    }
+
+    /// The same scan, filters and picks as the app's Scan button (`AppModel.scan`). Reads only.
+    static func report(areas: [Area], home: URL, settings: AppModel.SettingsReader, fullDiskAccess: Bool,
+                       running: [RunningApp], applicationFolders: [URL]? = nil, now: Date = Date()) -> ScanReport {
+        let roots = AppModel.savedProjectRoots(settings, home: home)
+        let hidden = AppModel.savedIgnored(settings)
+        let env = ScanEnvironment.live(home: home,
+                                       applicationFolders: applicationFolders ?? AppModel.applicationFolders(home: home),
+                                       projectRoots: roots, fullDiskAccess: fullDiskAccess)
+        let rules = Rules.all.filter { areas.contains($0.area) }
+        let found = wait { await Scanner(env: env).scan(rules) }
+            .filter { FileManager.default.fileExists(atPath: $0.url.path) || AppModel.isSymlink($0.url) }
+        let lockedBy = { (f: Finding) in RunningAppMatcher.blockingApp(for: f.ownerHints, running: running) }
+        return ScanReport(found: found, hidden: hidden,
+                          preselected: AppModel.prePicks(found, blockedBy: lockedBy, ignored: hidden),
+                          lockedBy: lockedBy, areas: areas, projectRoots: roots, home: home,
+                          fullDiskAccess: fullDiskAccess, version: version, scannedAt: now)
+    }
+
+    /// Runs async work from the synchronous start of the program. The scan runs off the main thread.
+    private static func wait<T: Sendable>(_ work: @escaping @Sendable () async -> T) -> T {
+        let box = Box<T>()
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            box.value = await work()
+            done.signal()
+        }
+        done.wait()
+        return box.value!
+    }
+
+    private final class Box<T>: @unchecked Sendable {
+        var value: T?
+    }
+}

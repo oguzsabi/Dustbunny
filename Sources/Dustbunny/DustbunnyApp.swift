@@ -6,6 +6,7 @@ import DustbunnyCore
 enum Main {
     static func main() {
         let args = CommandLine.arguments
+        if CLI.wants(args) { exit(CLI.run(args)) }
         if let i = args.firstIndex(of: "--render-icon"), i + 1 < args.count {
             MainActor.assumeIsolated { renderIcon(to: URL(fileURLWithPath: args[i + 1])) }
             return

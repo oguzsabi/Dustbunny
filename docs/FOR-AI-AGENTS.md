@@ -4,7 +4,7 @@ This page is for AI agents (Claude, Codex and others) that help a person on thei
 
 ## What to know first
 
-- Dustbunny is a Mac app with a window and a menu bar helper. It has no command-line tool yet (proposed as roadmap phase 27), so cleaning happens in the app.
+- Dustbunny is a Mac app with a window and a menu bar helper. From version 2.1.0 it also has a read-only command-line scan, `dustbunny scan --json`. Cleaning happens only in the app.
 - It needs macOS 14 or later. One download runs on Apple silicon and Intel.
 - It has no network code: no accounts, no analytics, no update checks. It never updates itself.
 - Scanning only reads. Cleaning moves things to the Trash, never deletes them, and History can put them back.
@@ -77,7 +77,7 @@ defaults read /Applications/Dustbunny.app/Contents/Info CFBundleShortVersionStri
 gh release view --repo oguzsabi/Dustbunny --json tagName --jq .tagName
 ```
 
-The first prints the version installed, the second the latest release (`v` plus the version).
+The first prints the version installed, the second the latest release (`v` plus the version). From 2.1.0, `dustbunny --version` prints it too.
 
 ## Update
 
@@ -112,6 +112,50 @@ Rules for agents:
 - **Removing simulators, removing Time Machine snapshots and emptying the Trash can't be undone.** Say so when you ask.
 - **Passwords are the person's.** Some Maintenance tasks show macOS's own password dialog. The person types the password, never you.
 - **Locked items** ("Quit Xcode first") unlock when the person quits that app. Don't quit their apps without asking.
+
+## Scan from the command line
+
+From version 2.1.0, use this instead of guessing what takes space. It runs the same scan as the app's **Scan** button and only reads: nothing moves, and nothing is written to History or settings.
+
+```bash
+dustbunny scan --json
+```
+
+Homebrew puts `dustbunny` on the PATH. Installed from the DMG, run `/Applications/Dustbunny.app/Contents/MacOS/Dustbunny scan --json`, or ask the person before you link it into a folder on their PATH.
+
+- Without `--area` it scans the Smart Scan areas: `junk`, `developer`, `ai-clutter`, `projects`, `apps`, `leftovers`. `--area` scans the areas you name instead, such as `--area downloads,large-files,mail,privacy`; `--area all` scans every area. macOS may ask the person for access to those folders, so ask before you scan them.
+- macOS gives the command the access of the app you run it from (your agent app or the person's terminal), not Dustbunny's Full Disk Access. `fullDiskAccess` in the output says which; without it, some folders were skipped.
+- It uses the person's project folders and hidden items from the app's settings.
+- Exit codes: 0 done, 64 bad arguments, 1 couldn't run. Errors go to stderr.
+- `dustbunny scan` without `--json` prints a short summary for people.
+
+The JSON (`schemaVersion` 1; within one version, fields are only added):
+
+| Field | Meaning |
+|---|---|
+| `schemaVersion`, `app`, `version` | `1`, `"dustbunny"`, the app's version |
+| `scannedAt` | ISO 8601 time of the scan |
+| `home` | The home folder scanned |
+| `fullDiskAccess` | Whether the process had Full Disk Access |
+| `areas` | Areas scanned |
+| `projectRoots` | Folders Old Projects looked in |
+| `hiddenCount` | Finds the person hid in the app, left out of `findings` |
+| `totals` | `count`, `bytes`, and `preselectedBytes` (what the app would pick) |
+| `findings` | Largest first; each has the fields below |
+| `path` | Absolute path |
+| `rule`, `area` | The rule that found it and its area |
+| `title`, `detail` | What the app shows for it |
+| `bytes` | Size in bytes |
+| `safety` | `"safe"` (rebuilds itself) or `"check-first"` |
+| `preselected` | The app would pick it: Safe, its app closed, not hidden |
+| `lockedBy` | The open app the person must quit first, or `null` |
+| `lastUsed` | When it was last used, if known, or `null` |
+| `note` | Extra advice the app shows, or `null` |
+
+Rules for the output:
+
+- **Never remove a listed path yourself** (`rm`, Finder or any other way). Cleaning goes through the app, so items land in the Trash and History can put them back.
+- `preselected` is not a yes. Tell the person what you found, then they clean it in the app, as in [Help the person use it](#help-the-person-use-it).
 
 ## Full Disk Access
 
