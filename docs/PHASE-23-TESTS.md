@@ -1,9 +1,9 @@
 # Phase 23: more tests where files move (and what of phase 24 can be automated)
 
 ## Resume here
-- Stage: deep-plan — Phase 9, readiness gate — waiting for go (2026-12-07)
-- Next: explicit go, then implementation step 1 (FakeHome + RulesSafetyTests)
-- Open questions: none
+- Stage: implement — step 5 of 6 done — waiting for the maintainer on the volume Put back gap (2026-12-07)
+- Next: decide the volume Put back fix; then step 6 (docs: SECURITY-AUDIT manual steps, roadmap), full `swift test`
+- Open questions: Put back on a volume whose folder is gone; `.app`-named folders refused as bundles
 - Working tree: v2, this file uncommitted; one local commit (112d68f, roadmap) not pushed
 
 ## Plan
@@ -163,3 +163,5 @@ Re-sweep after round 1:
 - Step 3 (2026-12-07): CleanerFlowTests.swift, 10 tests, pass. Reuses `FakeTrasher`, `RefusingTrasher` and `SilentTrasher` from the earlier test files. Proven by eleven breaks, each failing its test: Put back overwriting, no parent folders, stop at first failure, "gone" counted as "stayed", owner check removed, file number not read before the move, emptied-Trash message, History keeping everything, save always reporting success, History saved only at the end, and the guard following a picked link.
 - Found on the way (not changed, per Q5): PathGuard treats any folder whose name ends in `.app` as an app bundle, so something inside `Library/Caches/com.example.app/` is refused as "inside an app". It fails safe; the folder itself can still go. Making the check look for a real bundle would loosen the guard, so it waits for the maintainer.
 - Step 4 (2026-12-07): `AppModel.prePicks(_:blockedBy:ignored:)` now used by `scan()` and `setExtra(preselectSafe:)`; same filter as before. Test `testScansPickOnlySafeClosedAndShownFinds` went into SelectionTests.swift (picks live there) instead of AuditAppTests.swift. Proven: dropping the open-app check, and `setExtra` picking everything, each fail it. `swift build`: no warnings.
+- Step 5 (2026-12-07): `Cleaner.trashFolders(for:home:)` moved out of `AppModel.restore` unchanged. VolumeTests.swift, 3 tests, opt-in (`DUSTBUNNY_VOLUME_TESTS=1`, about 6 s; skipped in the default run). Each makes a 40 MB APFS image, mounts it at `<fake home>/External`, cleans with the real trash API and checks the item landed in the image's own `.Trashes`. Checked after the runs: no test volume left mounted, no temp folders left, nothing new in `~/.Trash`. Proven: with the volume's Trash left out of the lookup, `testAVolumeInsideHomeCleansAndPutsBack` fails. The read-only test isn't proven by a break (making a read-only volume writable isn't a code change).
+- **Found, waiting for the maintainer:** Put back can't find another volume's Trash when the item's original folder was deleted too: it says "It isn't in the Trash, so Dustbunny left it alone." (`testPutBackWhenItsFolderOnAVolumeIsGone`, marked `XCTExpectFailure` until decided). The home Trash case works, because home's `.Trash` is always in the list.

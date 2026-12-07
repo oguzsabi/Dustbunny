@@ -415,12 +415,7 @@ final class AppModel {
     }
 
     func restore(_ session: CleanupSession) {
-        // The Trash in home, plus the one macOS uses for each item's original folder (iCloud-synced folders have their own).
-        let fm = FileManager.default
-        let trashes = [home.appendingPathComponent(".Trash")] + session.records.compactMap {
-            try? fm.url(for: .trashDirectory, in: .userDomainMask,
-                        appropriateFor: URL(fileURLWithPath: $0.originalPath).deletingLastPathComponent(), create: false)
-        }
+        let trashes = Cleaner.trashFolders(for: session, home: home)
         let result = Cleaner.restore(session, trashFolders: trashes, pathGuard: pathGuard)
         if let i = history.firstIndex(where: { $0.id == session.id }) {
             history[i] = Cleaner.remaining(history[i], failures: result.failures)

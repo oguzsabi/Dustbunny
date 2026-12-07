@@ -218,6 +218,16 @@ public struct Cleaner: Sendable {
         return false
     }
 
+    /// Where Put back looks for a session's items: the Trash in home, plus the one macOS uses for each item's
+    /// original folder (iCloud-synced folders and other volumes have their own).
+    public static func trashFolders(for session: CleanupSession, home: URL) -> [URL] {
+        let fm = FileManager.default
+        return [home.appendingPathComponent(".Trash")] + session.records.compactMap {
+            try? fm.url(for: .trashDirectory, in: .userDomainMask,
+                        appropriateFor: URL(fileURLWithPath: $0.originalPath).deletingLastPathComponent(), create: false)
+        }
+    }
+
     /// Puts everything from a session back where it was. Skips anything whose original spot is taken.
     /// Only moves items that sit directly in one of `trashFolders`, back to places `pathGuard` allows.
     public static func restore(_ session: CleanupSession, trashFolders: [URL], pathGuard: PathGuard) -> (restored: Int, failures: [Failure]) {
