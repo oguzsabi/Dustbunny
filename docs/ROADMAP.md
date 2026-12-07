@@ -90,7 +90,7 @@ Still unknown, so decide on our own: how Smartly chooses which duplicate to keep
 
 Other free cleaners (a popular open-source command-line cleaner, two open-source GUI apps) cover much of the same ground, and one has far more users. Dustbunny's edge is safety (Trash only, Put back, `PathGuard`, a public audit) and developer and AI clutter. These phases make that easy to find, install and trust. Do 21–25 before 11.
 
-21. [ ] **Homebrew.** Cask drafted in a local `homebrew-tap` repo (passes `brew style`, `brew audit --strict --online`, livecheck); waits for the GitHub repo. `brew install --cask dustbunny`. Homebrew also handles updates, so the app stays free of network code.
+21. [x] **Homebrew.** Cask in [oguzsabi/homebrew-tap](https://github.com/oguzsabi/homebrew-tap) (passes `brew style`, `brew audit --strict --online`, livecheck; tapped and fetched from GitHub). `brew install --cask dustbunny`. Homebrew also handles updates, so the app stays free of network code.
     - Homebrew's own cask list wants a well-known repo (a star minimum, higher for self-submitted casks). Until then, our own tap: `brew install oguzsabi/tap/dustbunny`.
     - Publishing the tap or a cask PR is an outward action: maintainer's yes first.
 22. [x] **README leads with safety.** First lines: everything goes to the Trash, History puts it back, the audit is public. Then developer and AI clutter, which few other cleaners clean.
@@ -124,3 +124,4 @@ Later, from the gap lists in [CLEANMYMAC-REFERENCE.md](CLEANMYMAC-REFERENCE.md):
 - 2026-12-07: v2.0.3 released (tag v2.0.3, notarized DMG on GitHub): the safety-audit fixes, each with its test.
 - 2026-12-07: Competitor review. New phases 21–27 (Homebrew, README leads with safety, more tests, audit's unchecked cases, eye check, scheduled scan and command-line tool as proposals), done before 11. Added docs/FOR-AI-AGENTS.md: how an AI agent installs, checks and helps run the app.
 - 2026-12-07: Phase 22 done: README opens with "A Mac cleaner you can undo" and lists safety first. Phase 21: cask for `oguzsabi/tap` written and checked locally; Homebrew 7 needs `brew trust` for other taps, so the install lines include it. README, FOR-AI-AGENTS.md and RELEASING.md show the Homebrew path; `release.sh` prints the cask's new version and sha256. The README's Homebrew lines work once `oguzsabi/homebrew-tap` exists on GitHub.
+- 2026-12-07: Phase 21 done: `oguzsabi/homebrew-tap` published; tap, trust and fetch from GitHub work. A full `brew install` was not run here, so it would not replace the local build in /Applications.
