@@ -219,12 +219,14 @@ public struct Cleaner: Sendable {
     }
 
     /// Where Put back looks for a session's items: the Trash in home, plus the one macOS uses for each item's
-    /// original folder (iCloud-synced folders and other volumes have their own).
+    /// original folder (iCloud-synced folders and other volumes have their own). macOS answers only for a folder that
+    /// exists, so if the original folder is gone too, it's asked about the nearest one above that's still there.
     public static func trashFolders(for session: CleanupSession, home: URL) -> [URL] {
         let fm = FileManager.default
         return [home.appendingPathComponent(".Trash")] + session.records.compactMap {
-            try? fm.url(for: .trashDirectory, in: .userDomainMask,
-                        appropriateFor: URL(fileURLWithPath: $0.originalPath).deletingLastPathComponent(), create: false)
+            var folder = URL(fileURLWithPath: $0.originalPath).deletingLastPathComponent()
+            while !fm.fileExists(atPath: folder.path), folder.path != "/" { folder.deleteLastPathComponent() }
+            return try? fm.url(for: .trashDirectory, in: .userDomainMask, appropriateFor: folder, create: false)
         }
     }
 

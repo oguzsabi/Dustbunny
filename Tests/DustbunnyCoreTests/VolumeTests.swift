@@ -73,17 +73,15 @@ final class VolumeTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: folder.appendingPathComponent("blob").path))
     }
 
-    // The folder it came from was deleted too. Put back should still find the volume's Trash.
+    // The folder it came from was deleted too. Put back still finds the volume's Trash, and makes the folder again.
     func testPutBackWhenItsFolderOnAVolumeIsGone() async throws {
         let folder = try h.put("Caches/tool/blob", in: mount).deletingLastPathComponent()
         let session = try await clean(folder)
         XCTAssertEqual(session.records.count, 1, "\(session.failures)")
         try fm.removeItem(at: mount.appendingPathComponent("Caches"))
         let result = Cleaner.restore(session, trashFolders: Cleaner.trashFolders(for: session, home: h.home), pathGuard: h.pathGuard)
-        // Known gap, found by this test: the volume's Trash is looked up from the original folder, which is gone.
-        // Waiting for the maintainer's decision (docs/PHASE-23-TESTS.md); remove this line once it's fixed.
-        XCTExpectFailure("Put back can't find another volume's Trash once the original folder is gone")
         XCTAssertEqual(result.restored, 1, "\(result.failures)")
+        XCTAssertTrue(fm.fileExists(atPath: folder.appendingPathComponent("blob").path))
     }
 
     // Nothing can move on a read-only volume: said so, and everything stays.

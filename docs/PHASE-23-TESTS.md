@@ -1,10 +1,10 @@
 # Phase 23: more tests where files move (and what of phase 24 can be automated)
 
 ## Resume here
-- Stage: implement — all 6 steps done (2026-12-07); one decision open
-- Next: maintainer decides the volume Put back fix (below); then `/deep-test` and `/security-review` (Cleaner.swift changed)
-- Open questions: Put back on a volume whose folder is gone
-- Working tree: v2, clean; 8 local commits after 112d68f, not pushed
+- Stage: implement — done (2026-12-07); volume Put back gap fixed
+- Next: `/deep-test`, then `/security-review` (Cleaner.swift changed)
+- Open questions: none
+- Working tree: v2, clean after the fix commit; local commits after 112d68f not pushed
 
 ## Plan
 
@@ -131,6 +131,7 @@ Re-sweep after round 1:
 - The allowed-roots check is case-sensitive while protected checks aren't: a path spelled in another case is refused (fails closed).
 
 ## Decisions
+- Volume Put back gap → fix with the nearest existing folder (after implementation)
 - Pre-pick refactor → A: one `AppModel.prePicks` used by `scan()` and `setExtra`, with a test (round 1)
 - Volume tests → A: opt-in `DUSTBUNNY_VOLUME_TESTS=1`; trash-folder lookup moved from `AppModel.restore` into core unchanged (round 1)
 - Safe rule list → the 11 rules as listed (round 1)
@@ -169,3 +170,4 @@ Re-sweep after round 1:
 - Advisor review fixes (2026-12-07): three more tests proven by breaks (a plant removed from FakeHome → `testEveryRuleFindsItsExample`; the Mail attachment exception dropped → `testEveryFindIsSomethingTheGuardAllows`; the scanner writing a file → `testAFullScanChangesNothing`). Manual steps checked against the code (task titles, Run, Cancel/Remove, menu bar Quit) and now warn that a failed Return check removes snapshots for good. "Volumes without a Trash" put back as not tested.
 - Volume gap, fix tried and reverted: looking up the Trash from the nearest folder of the original path that still exists makes `testPutBackWhenItsFolderOnAVolumeIsGone` pass. The same lookup serves iCloud-synced folders, so the gap may reach them too.
 - `.app`-named folders: the scanner never offers anything inside one (it treats them as packages, checked with a probe); only a hand pick inside one, in the Space Map, is refused. Left as is (default; fails safe).
+- Fix (2026-12-07, maintainer said yes): `Cleaner.trashFolders` asks macOS about the nearest folder of the original path that still exists. `testPutBackWhenItsFolderOnAVolumeIsGone` no longer expects a failure and also checks the item is back; it failed before the fix. Put back's other checks are unchanged: the item must sit directly in a folder macOS calls a Trash, and its destination must pass the guard. Volume tests 3/3, full suite 128 + 33, 0 failures.
