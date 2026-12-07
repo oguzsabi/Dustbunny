@@ -46,7 +46,7 @@ public enum Area: String, CaseIterable, Codable, Sendable, Identifiable {
         case .developer: return "Build output and download caches from your dev tools."
         case .aiClutter: return "Models and caches from AI tools. They download again when a tool needs them."
         case .projects: return "Dependencies and build folders in projects you haven't touched in a while."
-        case .mail: return "Attachments Mail downloaded. They stay on the mail server, and Mail fetches them again when you open them."
+        case .mail: return "Attachments Mail downloaded. With iCloud, Gmail, Exchange or IMAP they stay on the mail server and Mail fetches them again; with a POP account they may be the only copy."
         case .apps: return "Apps you haven't opened in months."
         case .leftovers: return "Settings and data left behind by apps that are no longer on this Mac."
         case .largeFiles: return "Big files in your personal folders. Only you know if you still need them."

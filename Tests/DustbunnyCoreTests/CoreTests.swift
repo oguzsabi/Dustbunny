@@ -242,7 +242,7 @@ final class CoreTests: XCTestCase {
         ]
         let inTrash = try file("planted", bytes: 10, in: trash)
         let protectedDest = TrashRecord(title: "d", originalPath: home.appendingPathComponent(".ssh/authorized_keys").path,
-                                        trashedPath: inTrash.path, bytes: 1)
+                                        trashedPath: inTrash.path, bytes: 1, fileID: Cleaner.fileID(inTrash.path))
         let session = CleanupSession(id: UUID(), date: Date(), records: records + [protectedDest], failures: [], restored: false)
         let result = Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
         XCTAssertEqual(result.restored, 0)
@@ -251,6 +251,9 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: elsewhere.path))
         XCTAssertTrue(fm.fileExists(atPath: inTrash.path))
         XCTAssertFalse(fm.fileExists(atPath: home.appendingPathComponent(".ssh/authorized_keys").path))
+        // "d" is stopped by the destination check, not by a missing file ID.
+        let d = try XCTUnwrap(result.failures.first { $0.title == "d" })
+        XCTAssertFalse(d.reason.contains("can't be sure"))
     }
 
     func testRestoreSkipsALaterItemWithTheSameTrashName() async throws {

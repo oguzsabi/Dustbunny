@@ -322,12 +322,15 @@ final class AppModel {
         let all = confirmPicks
         let picked = Cleaner.withoutNested(all)
         guard !picked.isEmpty else { return }
+        // Set before the first await, so a second click during the checks below can't start a second clean.
+        cleaning = true
         // Last line of defence: never every copy of a group, also when a picked folder holds the last one.
         // Checked on every pick, before nested ones are folded into their folder.
         let groups = (duplicates.groups + similar.groups).map(\.files)
         if DuplicateFinder.wouldRemoveEveryCopy(groups, picked: all.map(\.url)) {
             notice = "Every copy of a file is picked. Unpick one so it stays."
             showConfirm = false
+            cleaning = false
             return
         }
         // And the copy that stays must still be there, unchanged, right now; not only at scan time.
@@ -339,9 +342,9 @@ final class AppModel {
         if changed {
             notice = "A copy that would stay has changed or is gone since the scan. Look for copies again first."
             showConfirm = false
+            cleaning = false
             return
         }
-        cleaning = true
         cleanProgress = 0
         let cleaner = Cleaner(pathGuard: pathGuard, trasher: SmartTrasher())
         let count = Double(picked.count)

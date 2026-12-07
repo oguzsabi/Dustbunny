@@ -83,9 +83,12 @@ public struct Cleaner: Sendable {
             }
             do {
                 let target = try pathGuard.check(f.url)
+                // Moving to the Trash keeps the file number, so read it before the move as well, in case the
+                // Trash can't be read afterwards.
+                let before = Cleaner.fileID(target.path)
                 let landed = try await trasher.trash(target)
                 records.append(TrashRecord(title: f.title, originalPath: target.path, trashedPath: landed?.path, bytes: f.bytes,
-                                           fileID: landed.flatMap { Cleaner.fileID($0.path) }))
+                                           fileID: landed.flatMap { Cleaner.fileID($0.path) } ?? before))
                 movedIDs.insert(f.id)
                 recorded(CleanupSession(id: sessionID, date: started, records: records, failures: failures, restored: false))
             } catch {
@@ -158,11 +161,13 @@ public struct Cleaner: Sendable {
             }
             // Same item only if its file ID still matches. Old history has no ID, so it can't be told apart from
             // a later item that took the same name in the Trash; leave those for the user to drag back.
-            guard let id = r.fileID, let now = Cleaner.fileID(from.path), now == id else {
+            guard let id = r.fileID else {
                 failures.append(Failure(title: r.title, path: r.originalPath,
-                                        reason: r.fileID == nil
-                                            ? "Dustbunny can't be sure it's the same item. Look in the Trash and drag it back."
-                                            : "Something else in the Trash has its name now. Look in the Trash."))
+                                        reason: "Dustbunny can't be sure it's the same item. Look in the Trash and drag it back."))
+                continue
+            }
+            if let now = Cleaner.fileID(from.path), now != id {
+                failures.append(Failure(title: r.title, path: r.originalPath, reason: "Something else in the Trash has its name now. Look in the Trash."))
                 continue
             }
             do { try pathGuard.checkDestination(to) } catch {

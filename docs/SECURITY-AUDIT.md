@@ -7,7 +7,7 @@ Dustbunny moves files to the Trash and runs a few system tools. This audit check
 
 ## How it was done
 
-- Two independent read-only reviews of branch `v2`, plus a pass by the maintainer's assistant:
+- A first pass over the rules, then two independent read-only reviews of branch `v2`:
   - **A: moving, trashing, restoring.** PathGuard, Cleaner, History, Duplicates, Uninstaller, Space Map, the confirm sheet. Checked with a probe that compiled the real core sources against a fake home and a fake Trash.
   - **B: everything that runs a process or touches system state.** Maintenance, admin commands, Privacy, Login Items, Permissions, Empty Trash, Screen Cleaning, the menu bar.
 - No cleanup, Maintenance task or Privacy action ran on real files. Fixes come with tests (`Tests/DustbunnyCoreTests/AuditTests.swift`, plus additions in `CoreTests`, `RulesTests`, `SimulatorsTests` and `SelectionTests`).
@@ -38,7 +38,7 @@ Result: no critical findings. 3 high and 9 medium findings, fixed (one small par
 | B-M3 | "Remove unavailable simulators" deleted whatever was unavailable at run time, including simulators whose iOS version was only missing for now. | The confirm names each simulator and warns about that case. Only those IDs are deleted. |
 | B-M4 | The admin password dialog didn't say what would run. | Each admin task has a fixed prompt naming it. |
 
-Also fixed in part 1, found by the assistant's pass: Mail's downloaded attachments and JetBrains caches (which hold Local History) were "Safe". Both are now "Check first".
+Also fixed, found in the first pass: Mail's downloaded attachments and JetBrains caches (which hold Local History) were "Safe". Both are now "Check first".
 
 ### Low, fixed
 
@@ -75,6 +75,8 @@ None of these moves or deletes something you didn't pick.
 - **Privacy** never touches bookmarks, saved passwords, Firefox `places.sqlite` or Keychains (tested). All privacy items are "Check first" and go through the normal Trash and History path.
 - **Permissions** reads the privacy database read-only (tested: the file's bytes don't change).
 - **Login Items** only lists; only your own `~/Library/LaunchAgents` items can be picked, and they go to the Trash.
+
+- **The built app, end to end**, on a fake home without Full Disk Access: scan, confirm, Move to Trash (11 items, each with its file ID in History), Put back (all 11 back where they were). Rebuilding Spotlight asks first and Cancel runs nothing.
 
 ## Not verified
 
