@@ -1,10 +1,10 @@
 # Phase 27: command-line scan (proposal)
 
 ## Resume here
-- Stage: implemented and committed on v2 (2026-12-07), steps 1–5 done; not pushed, not released
-- Next: `/deep-test`, `/code-review` and `/simplify` on the diff; then step 6 (release 2.1.0, cask `binary` line) after the maintainer's yes
+- Stage: implemented and checked (`/deep-test`, `/code-review`, `/simplify`), committed on v2 (2026-12-07); not pushed, not released
+- Next: maintainer compares the Scan button with `dustbunny scan`; then step 6 (release 2.1.0, cask `binary` line) after the maintainer's yes
 - Open questions: none
-- Working tree: v2, phase 27 commit on top of 1437e4c
+- Working tree: v2, phase 27 commits on top of 1437e4c; clean
 
 ## Plan
 
@@ -183,4 +183,59 @@ Answered 2026-12-07: "all recommended".
 - `CLI.report` takes `applicationFolders` (default: the real ones), so the read-only test scans a temporary Applications folder, never the real one.
 - Waiting for the maintainer: press Scan in the app on this Mac and compare with the command line (69 items, 31.59 GB on 2026-12-07); settings through the link with saved project folders or hidden items, seen end to end.
 - Assumptions checked: `NSWorkspace.runningApplications` and Spotlight work without `NSApplication` (30 finds came back locked by open apps). Still open: `brew audit` on the `binary` line (step 6).
+
+## Unit test pass (deep-test, 2026-12-07)
+
+**Verdict:** proven after two fixes; the open items below need a real run or the maintainer.
+
+### Scope
+- Target: c020731 (CLI.swift, ScanReport.swift, ScanEnvironment+Live.swift, AppModel settings helpers and `prePicks`, the `Main` hook)
+- Baseline: Core 137 (3 opt-in skipped), Monitor 42, 0 failures
+- Independent edge-case pass: one read-only agent, about 70 cases; 2 bugs and 3 doc gaps kept, the rest already handled or ruled out
+
+### Change model
+| Unit | Purpose | Inputs (source) | Invariants | Callers / modes |
+|------|---------|-----------------|------------|-----------------|
+| `CLI.wants` | R1 mode choice | argv (shell, Homebrew link, Finder/Dock/`open`) | GUI launches never match | `Main.main` |
+| `CLI.parse` | R5 | argv typed by people and scripts | bad input → 64, never a scan | `CLI.run` |
+| `CLI.settings(bundleID:)` | R2 | `Bundle.main` (inside the app or through a link) | the app's own domain | `CLI.run` |
+| `CLI.report` | R1–R3 | settings reader, home, running apps, FDA probe | reads only; same filters and pre-picks as `AppModel.scan` | `CLI.run`, tests |
+| `ScanReport` | R4 | `[Finding]` from the scanner | every key present; totals count a path once; text shows no control characters | `CLI.report` |
+| `ScanEnvironment.live`, `AppModel.saved*` | R2 | Spotlight, NSWorkspace, UserDefaults | unchanged app behaviour | `AppModel`, `CLI` |
+
+### Edge cases
+| # | Case | Real path | Test | Result |
+|---|------|-----------|------|--------|
+| E1 | Same file in Large Files and Downloads | `--area all` with an old big download (the app's own comment names it) | `ScanReportTests.testAFileInTwoAreasIsCountedOnce` | bug fixed: totals and `hiddenCount` counted it twice |
+| E2 | Control characters in a folder or app name | any app names its cache folder | `ScanReportTests.testTextDoesntPrintControlCharacters` | bug fixed: text mode printed them raw (terminal escape codes); JSON was already escaped |
+| E3 | `--area` followed by an option, or `--area=` | typing `--area --json` | `CLITests.testAreaWithoutANameSaysSo` | fixed: said "Unknown area \"--json\"" |
+| E4 | Area names in any letter case, spaces after commas | people typing | `CLITests.testArgumentsAreParsed` | pass |
+| E5 | Every project folder removed in Settings | Settings → remove all | `CLITests.testAnEmptiedProjectFolderListStaysEmpty` | pass (stays empty, as in the app) |
+| E6 | Nothing found | a clean Mac | `ScanReportTests.testNothingFound` | pass |
+| E7 | More than 10 finds in text mode | usual | `ScanReportTests.testTextListsOnlyTheLargestTen` | pass |
+| E8 | Area names renamed | a refactor of `Area` | `CLITests.testEveryRuleAreaHasACommandLineName` pins the list | pass |
+| E9 | Empty `mail`/`privacy` without Full Disk Access; a folder prompt waits for an answer | terminal or agent without the grant | docs (FOR-AI-AGENTS) | documented |
+| E10 | Names reach agents as data | file and app names | docs (FOR-AI-AGENTS) | documented |
+
+Ruled out: stderr closed (an uncatchable exception only if the caller closes stderr; not a real use); `CFFIXED_USER_HOME` (only `scripts/demo-home.sh` sets it, for the GUI; the scan only reads); relative paths in saved settings (the app saves absolute paths); repeated `--json` (harmless, accepted; the plan's "repeated flag → 64" is dropped).
+
+### Test audit
+| Test | Verdict | Reason | Mutation check |
+|------|---------|--------|----------------|
+| ScanReportTests.testReportHasTheDocumentedFields | keep | pins keys and nulls | `encodeIfPresent` for `lockedBy` → fails |
+| ScanReportTests.testHiddenItemsAreLeftOutAndCounted | keep | R2 | hidden filter removed → fails |
+| CLITests.testGUILaunchIsNotTakenAsCLI | keep | GUI regression guard | case-insensitive name match → fails |
+| CLITests.testScanReadsOnlyAndMatchesTheApp | keep | R2, R3 | hidden filter removed, every find pre-picked → fails |
+| other new tests | keep | each traces to E# or R# | E1–E3 failed before their fixes |
+
+### Checks
+| Check | Command | Result |
+|-------|---------|--------|
+| Build | `swift build` | 0 warnings |
+| Tests | `swift test` | Core 141 (3 opt-in skipped), Monitor 44, 0 failures |
+
+### Not verified
+- Headless sessions (ssh, cron, launchd): `NSWorkspace` may return no running apps or installed apps there. Checked only from an agent app's shell, where it worked (30 finds locked).
+- `CLI.report` and `AppModel.scan` now share the setup, the still-there filter (`AppModel.stillThere`, after `/simplify`) and `prePicks`, but each makes its own calls; tests compare with the scanner, not with `AppModel.scan`. The maintainer's Scan-button comparison covers it.
+- Rule ids in the JSON (`rule`) are not pinned; renaming one would change the output.
 

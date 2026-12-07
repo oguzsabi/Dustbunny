@@ -5,6 +5,7 @@ import Foundation
 public struct ScanReport: Codable, Equatable, Sendable {
     public static let currentSchema = 1
 
+    /// Each path once, even when two areas list it (Large Files and Downloads can).
     public struct Totals: Codable, Equatable, Sendable {
         public let count: Int
         public let bytes: Int64
@@ -53,7 +54,7 @@ public struct ScanReport: Codable, Equatable, Sendable {
     public let fullDiskAccess: Bool
     public let areas: [String]
     public let projectRoots: [String]
-    /// Finds you hid in the app ("never show"). They are left out of `findings`.
+    /// Paths you hid in the app ("never show") that this scan found. They are left out of `findings`.
     public let hiddenCount: Int
     public let totals: Totals
     /// Largest first.
@@ -78,9 +79,11 @@ public struct ScanReport: Codable, Equatable, Sendable {
         self.fullDiskAccess = fullDiskAccess
         self.areas = areas.map(\.commandLineName)
         self.projectRoots = projectRoots.map(\.path)
-        hiddenCount = found.count - shown.count
-        totals = Totals(count: items.count, bytes: items.reduce(0) { $0 + $1.bytes },
-                        preselectedBytes: items.filter(\.preselected).reduce(0) { $0 + $1.bytes })
+        hiddenCount = Set(found.map(\.id)).intersection(hidden).count
+        var seen = Set<String>()
+        let once = items.filter { seen.insert($0.path).inserted }
+        totals = Totals(count: once.count, bytes: once.reduce(0) { $0 + $1.bytes },
+                        preselectedBytes: once.filter(\.preselected).reduce(0) { $0 + $1.bytes })
         findings = items
     }
 
@@ -120,12 +123,17 @@ public struct ScanReport: Codable, Equatable, Sendable {
             lines.append("Largest:")
             for f in findings.prefix(limit) {
                 var line = Self.pad(Bytes.format(f.bytes), 11) + Self.pad(f.safety, 12)
-                    + URL(fileURLWithPath: f.path).tildePath(home: homeURL)
-                if let app = f.lockedBy { line += " (quit \(app) first)" }
+                    + Self.printable(URL(fileURLWithPath: f.path).tildePath(home: homeURL))
+                if let app = f.lockedBy { line += " (quit \(Self.printable(app)) first)" }
                 lines.append(line)
             }
         }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Any app can name a folder: control characters (terminal escape codes) are shown as "?".
+    private static func printable(_ s: String) -> String {
+        String(String.UnicodeScalarView(s.unicodeScalars.map { $0.properties.generalCategory == .control ? "?" : $0 }))
     }
 
     private static func pad(_ s: String, _ width: Int) -> String {

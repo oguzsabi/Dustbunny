@@ -91,6 +91,47 @@ final class ScanReportTests: XCTestCase {
         XCTAssertNil(Area(commandLineName: "aiClutter"))
     }
 
+    // `--area all`: an old big download is found by Large Files and by Downloads. It's listed in both areas, as in
+    // the app, but counted once in the totals; hidden once.
+    func testAFileInTwoAreasIsCountedOnce() {
+        let url = home.appendingPathComponent("Downloads/big.iso")
+        let large = Finding(ruleID: "large-files", area: .largeFiles, url: url, title: "big.iso", detail: "", bytes: 900, safety: .review)
+        let download = Finding(ruleID: "old-downloads", area: .downloads, url: url, title: "big.iso", detail: "", bytes: 900, safety: .review)
+        let other = finding("a", bytes: 100)
+        let r = report([large, download, other], preselected: [other.id])
+        XCTAssertEqual(r.findings.map(\.area).sorted(), ["downloads", "junk", "large-files"])
+        XCTAssertEqual(r.totals, ScanReport.Totals(count: 2, bytes: 1000, preselectedBytes: 100))
+        XCTAssertEqual(report([large, download, other], hidden: [url.path]).hiddenCount, 1)
+    }
+
+    // A Mac with nothing to clean: valid, empty output.
+    func testNothingFound() throws {
+        let r = report([])
+        let top = try object(r)
+        XCTAssertEqual((top["findings"] as? [Any])?.count, 0)
+        XCTAssertEqual(r.totals, ScanReport.Totals(count: 0, bytes: 0, preselectedBytes: 0))
+        XCTAssertTrue(r.text().contains("0 items"), r.text())
+        XCTAssertFalse(r.text().contains("Largest:"), r.text())
+    }
+
+    func testTextListsOnlyTheLargestTen() {
+        let r = report((1...11).map { finding("f\($0)", bytes: Int64($0) * 1000) })
+        let listed = r.text().split(separator: "\n").filter { $0.contains("~/Library/Caches/") }
+        XCTAssertEqual(listed.count, 10)
+        XCTAssertFalse(listed.contains { $0.hasSuffix("/f1") }, "the smallest is left out")
+    }
+
+    // Any app can name a cache folder. Control characters (terminal escape codes) aren't printed as they are;
+    // the JSON keeps the real name, escaped.
+    func testTextDoesntPrintControlCharacters() throws {
+        let odd = "evil\u{1b}]0;title\u{07}\nnext"
+        let r = report([finding(odd, bytes: 5)], lockedBy: { _ in "App\u{1b}[2J" })
+        let text = r.text()
+        XCTAssertFalse(text.unicodeScalars.contains { $0.properties.generalCategory == .control && $0 != "\n" }, text)
+        XCTAssertTrue(text.contains("evil?]0;title??next (quit App?[2J first)"), text)
+        XCTAssertEqual(try ScanReport.decoder().decode(ScanReport.self, from: r.json()).findings.first?.title, odd)
+    }
+
     func testTextSummaryNamesAreasAndLargestFinds() {
         let r = report([finding("big", bytes: 3_000_000_000), finding("small", bytes: 1000, area: .aiClutter)],
                        hidden: [], lockedBy: { $0.title == "big" ? "Xcode" : nil })

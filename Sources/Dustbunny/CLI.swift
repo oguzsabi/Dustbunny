@@ -51,8 +51,9 @@ enum CLI {
             case "--json": json = true
             case "--help", "-h": return .help
             case "--area":
-                guard let value = rest.popFirst() else { throw UsageError(message: "--area needs a name.") }
-                areas += try parseAreas(value)
+                let name = rest.first.flatMap { $0.hasPrefix("-") ? nil : $0 }
+                if name != nil { rest.removeFirst() }
+                areas += try parseAreas(name)
             case let a where a.hasPrefix("--area="):
                 areas += try parseAreas(String(a.dropFirst("--area=".count)))
             default: throw UsageError(message: "Unknown option \"\(arg)\".")
@@ -62,8 +63,10 @@ enum CLI {
         return .scan(json: json, areas: chosen)
     }
 
-    private static func parseAreas(_ value: String) throws -> [Area] {
-        try value.split(separator: ",", omittingEmptySubsequences: false).flatMap { part -> [Area] in
+    /// `value` is nil when `--area` has no name after it (the next word is an option, or nothing).
+    private static func parseAreas(_ value: String?) throws -> [Area] {
+        guard let value, !value.isEmpty else { throw UsageError(message: "--area needs a name.") }
+        return try value.split(separator: ",", omittingEmptySubsequences: false).flatMap { part -> [Area] in
             let name = part.trimmingCharacters(in: .whitespaces).lowercased()
             if name == "all" { return scannable }
             guard let area = Area(commandLineName: name), scannable.contains(area) else {
@@ -154,8 +157,7 @@ enum CLI {
                                        applicationFolders: applicationFolders ?? AppModel.applicationFolders(home: home),
                                        projectRoots: roots, fullDiskAccess: fullDiskAccess)
         let rules = Rules.all.filter { areas.contains($0.area) }
-        let found = wait { await Scanner(env: env).scan(rules) }
-            .filter { FileManager.default.fileExists(atPath: $0.url.path) || AppModel.isSymlink($0.url) }
+        let found = AppModel.stillThere(wait { await Scanner(env: env).scan(rules) })
         let lockedBy = { (f: Finding) in RunningAppMatcher.blockingApp(for: f.ownerHints, running: running) }
         return ScanReport(found: found, hidden: hidden,
                           preselected: AppModel.prePicks(found, blockedBy: lockedBy, ignored: hidden),

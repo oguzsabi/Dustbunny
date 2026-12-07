@@ -20,6 +20,17 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(try parse("scan", "--area", "downloads,junk", "--area=junk", "--json"),
                        .scan(json: true, areas: [.junk, .downloads]))
         XCTAssertEqual(try parse("scan", "--area", "all"), .scan(json: false, areas: CLI.scannable))
+        // Typed by people: any letter case, spaces after commas.
+        XCTAssertEqual(try parse("scan", "--area", "JUNK, Large-Files"), .scan(json: false, areas: [.junk, .largeFiles]))
+    }
+
+    // `--area` with its name forgotten: the next option isn't taken for an area name.
+    func testAreaWithoutANameSaysSo() {
+        for args in [["scan", "--area", "--json"], ["scan", "--area"], ["scan", "--area="]] {
+            XCTAssertThrowsError(try CLI.parse(args), "\(args)") { error in
+                XCTAssertEqual(error as? CLI.UsageError, CLI.UsageError(message: "--area needs a name."), "\(args)")
+            }
+        }
     }
 
     func testBadArgumentsExitWithUsage() {
@@ -64,6 +75,10 @@ final class CLITests: XCTestCase {
     func testEveryRuleAreaHasACommandLineName() throws {
         XCTAssertEqual(Set(CLI.scannable), Set(Rules.all.map(\.area)))
         XCTAssertEqual(CLI.defaultAreas, Area.smartScan, "the Scan button's areas")
+        // Part of the JSON contract (schema 1): renaming an area breaks scripts, so it needs schema 2.
+        XCTAssertEqual(CLI.scannable.map(\.commandLineName),
+                       ["junk", "developer", "ai-clutter", "projects", "mail", "apps", "leftovers", "large-files",
+                        "downloads", "privacy"])
         for a in CLI.scannable {
             XCTAssertEqual(try parse("scan", "--area", a.commandLineName), .scan(json: false, areas: [a]))
         }
@@ -126,6 +141,12 @@ final class CLITests: XCTestCase {
 
         // Pre-picked: Safe and its app closed, as the app picks.
         for f in r.findings { XCTAssertEqual(f.preselected, f.safety == "safe" && f.lockedBy == nil, f.path) }
+    }
+
+    // Every project folder removed in Settings: Old Projects looks nowhere, as in the app; the defaults don't come back.
+    func testAnEmptiedProjectFolderListStaysEmpty() {
+        let home = URL(fileURLWithPath: "/Users/nobody")
+        XCTAssertEqual(AppModel.savedProjectRoots({ $0 == AppModel.projectRootsKey ? [] : nil }, home: home), [])
     }
 
     func testSettingsDefaultsWhenNeverSaved() throws {

@@ -300,7 +300,7 @@ final class AppModel {
             }
         }.value
         scanFraction = 1
-        findings = results.filter { FileManager.default.fileExists(atPath: $0.url.path) || AppModel.isSymlink($0.url) }
+        findings = AppModel.stillThere(results)
         selected = AppModel.prePicks(results, blockedBy: blockedBy, ignored: ignored)
             .union(selected.filter { id in extra.contains { $0.id == id } })
         refreshDisk()
@@ -484,6 +484,12 @@ extension AppModel {
     nonisolated static func savedProjectRoots(_ read: SettingsReader, home: URL) -> [URL] {
         read(projectRootsKey)?.map { URL(fileURLWithPath: $0) }
             ?? ScanEnvironment.defaultProjectRoots(home: home)
+    }
+
+    /// Finds that still exist when the scan ends (or are links, which may point nowhere). The Scan button and
+    /// `dustbunny scan` both show only these.
+    nonisolated static func stillThere(_ found: [Finding]) -> [Finding] {
+        found.filter { FileManager.default.fileExists(atPath: $0.url.path) || isSymlink($0.url) }
     }
 
     nonisolated static func isSymlink(_ url: URL) -> Bool {
