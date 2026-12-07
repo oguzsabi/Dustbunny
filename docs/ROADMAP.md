@@ -86,9 +86,25 @@ These come from the "Seen at runtime" blocks in [CLEANMYMAC-REFERENCE.md](CLEANM
 
 Still unknown, so decide on our own: how Smartly chooses which duplicate to keep, Free Up RAM, purgeable space, and the exact paths behind most CleanMyMac categories.
 
+## Next: reach and trust (from the 2026-12-07 competitor review)
+
+Other free cleaners (a popular open-source command-line cleaner, two open-source GUI apps) cover much of the same ground, and one has far more users. Dustbunny's edge is safety (Trash only, Put back, `PathGuard`, a public audit) and developer and AI clutter. These phases make that easy to find, install and trust. Do 21–25 before 11.
+
+21. [ ] **Homebrew.** `brew install --cask dustbunny`. Homebrew also handles updates, so the app stays free of network code.
+    - Homebrew's own cask list wants a well-known repo (a star minimum, higher for self-submitted casks). Until then, our own tap: `brew install oguzsabi/tap/dustbunny`.
+    - Publishing the tap or a cask PR is an outward action: maintainer's yes first.
+22. [ ] **README leads with safety.** First lines: everything goes to the Trash, History puts it back, the audit is public. Then developer and AI clutter, which few other cleaners clean.
+23. [ ] **More tests where files move.** `Cleaner`, Put back, `PathGuard` and the rules that pick files. Today about 1,800 test lines cover about 8,500 source lines.
+24. [ ] **What the audit couldn't check** ("Not verified" in [SECURITY-AUDIT.md](SECURITY-AUDIT.md)): Return on the permanent-action alerts on macOS 14–26, volumes inside the home folder or without a Trash, iCloud Desktop and Documents placeholders during a clean and a Put back, and Finder's own Put Back for items Dustbunny moved.
+25. [ ] **Eye check** the DMG window and the menu bar popover (never checked by a person).
+26. [ ] **Scheduled scan (proposal).** A scan on a schedule that only tells the user what it found. It never cleans on its own: "nothing changes until the user presses Clean up" stays a hard rule. Decide before building.
+27. [ ] **Command-line tool (proposal).** `dustbunny scan --json` reads only and prints what a scan finds, for scripts and AI agents (see [FOR-AI-AGENTS.md](FOR-AI-AGENTS.md)). Cleaning from the command line, if ever, only with a preview, then Trash through `Cleaner` and `PathGuard`, and listed in History. Decide before building.
+
+Later, from the gap lists in [CLEANMYMAC-REFERENCE.md](CLEANMYMAC-REFERENCE.md): system (root) caches and logs, iOS backups, universal binaries, purgeable space, a visual map in the Space Map.
+
 ## Left out on purpose
 
-- App Updater, Cloud Cleanup, Email Cleanup, AI assistant: need the network.
+- App Updater, Cloud Cleanup, Email Cleanup, AI assistant: need the network. The same goes for updating Dustbunny itself: Homebrew (phase 21) or a new download does it, never the app.
 - Malware/Protection: not wanted.
 - Wi-Fi network name: needs Location permission; show throughput and interface instead.
 
@@ -106,3 +122,4 @@ Still unknown, so decide on our own: how Smartly chooses which duplicate to keep
 - 2026-12-07: Safety audit (docs/SECURITY-AUDIT.md): 3 high, 9 medium and 8 low findings fixed. Apps move before their files; confirm acts only on what it showed; kept duplicate re-checked on disk; PathGuard protects Apple personal data, folders holding a media library and bundle pieces; containers and shared-ID traces not pre-picked; History saved per move; Firefox editions lock profiles; simulators removed by listed ID; admin prompts name the task; Screen Cleaning ends on app switch. 9 lows open.
 - 2026-12-07: Every remaining audit finding fixed, each with a test (table in docs/SECURITY-AUDIT.md): database journals move with their database; a swapped folder during a move is put back; clones and hard links counted once; "Keep one of each" only for exact copies; Maintenance state kept in the app; Empty Trash doesn't wait on Finder; permissions reader escapes its path and reads the journal; `ps` names come from the system; Quit has no Return key. Rule added to AGENTS.md: every bug gets a test.
 - 2026-12-07: v2.0.3 released (tag v2.0.3, notarized DMG on GitHub): the safety-audit fixes, each with its test.
+- 2026-12-07: Competitor review. New phases 21–27 (Homebrew, README leads with safety, more tests, audit's unchecked cases, eye check, scheduled scan and command-line tool as proposals), done before 11. Added docs/FOR-AI-AGENTS.md: how an AI agent installs, checks and helps run the app.

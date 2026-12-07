@@ -36,6 +36,8 @@
 
 The app is signed with a Developer ID and notarized by Apple, so it opens like any other app. It runs on macOS 14 or later, on Apple silicon and Intel.
 
+Asking an AI agent to set it up? Point it at [docs/FOR-AI-AGENTS.md](docs/FOR-AI-AGENTS.md): how to install, check, update and use the app, and what to ask you first.
+
 ## Screenshots
 
 <table>
