@@ -150,6 +150,7 @@ final class ScreenCleaner {
     private var escDown: Date?
     private var escTimer: Timer?
     private var safetyTimer: Timer?
+    private var resignObserver: NSObjectProtocol?
 
     func start() {
         guard windows.isEmpty else { return }
@@ -166,6 +167,12 @@ final class ScreenCleaner {
         }
         NSApp.activate()
         NSCursor.hide()
+        // Cmd-Tab or Spotlight can hand the keyboard to another app under the black windows, and every wipe
+        // would then type into it. So cleaning ends the moment Dustbunny stops being the active app.
+        resignObserver = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
+                                                                object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stop() }
+        }
         // A way out even if Esc never arrives (another app took the keyboard).
         safetyTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.stop() }
@@ -194,6 +201,8 @@ final class ScreenCleaner {
         escDown = nil
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        resignObserver = nil
         windows.forEach { $0.orderOut(nil) }
         windows = []
         NSCursor.unhide()

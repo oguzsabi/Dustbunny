@@ -87,9 +87,16 @@ public struct Scanner: Sendable {
             if isSymlink(item) { return nil }
             let size = DiskSize.allocated(item)
             guard size >= rule.minBytes else { return nil }
-            return finding(rule, item, title: prettyName(name), bytes: size, ownerHints: rule.owners + [name])
+            let keeps = Scanner.cachesWithYourWork[name]
+            return finding(rule, item, title: prettyName(name), bytes: size, safety: keeps == nil ? nil : .review,
+                           ownerHints: rule.owners + [name], note: keeps)
         }
     }
+
+    /// Folders in Library/Caches that also hold something you made, so they're never picked for you.
+    static let cachesWithYourWork: [String: String] = [
+        "JetBrains": "JetBrains IDEs keep Local History (your past edits) here, next to their caches. Quit the IDE first.",
+    ]
 
     func paths(_ rule: Rule, _ urls: [URL]) -> [Finding] {
         urls.compactMap { url in
@@ -408,7 +415,7 @@ public struct Scanner: Sendable {
             guard isAgent || size >= max(rule.minBytes, 10_000) else { return nil }
             return finding(rule, url, title: url.lastPathComponent, bytes: size, ownerHints: [url.lastPathComponent],
                            note: isAgent ? "Starts at login, but its app is gone." : folder == "Containers" || folder == "Group Containers"
-                               ? "macOS may ask before Dustbunny can move this." : nil)
+                               ? "Can hold documents you made in that app. macOS may ask before Dustbunny can move this." : nil)
         }
     }
 
@@ -423,6 +430,9 @@ public struct Scanner: Sendable {
         ("Vivaldi", "Vivaldi", "com.vivaldi.Vivaldi"),
         ("Chromium", "Chromium", "org.chromium.Chromium"),
     ]
+    /// Every Firefox edition shares the one Profiles folder, so any of them being open locks its files.
+    static let firefoxOwners = ["org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly",
+                                "org.mozilla.firefoxbeta", "Firefox"]
     static let browserFiles: [String: [String]] = [
         "history": ["History", "History-journal", "Visited Links", "Top Sites", "Top Sites-journal"],
         "cookies": ["Cookies", "Cookies-journal", "Network/Cookies", "Network/Cookies-journal"],
@@ -432,9 +442,9 @@ public struct Scanner: Sendable {
     func browserData(_ rule: Rule, _ kind: String) -> [Finding] {
         let support = env.home.appendingPathComponent("Library/Application Support")
         var out: [Finding] = []
-        func add(_ url: URL, _ title: String, _ owner: String, note: String? = nil) {
+        func add(_ url: URL, _ title: String, _ owners: [String], note: String? = nil) {
             guard fm.fileExists(atPath: url.path), !isSymlink(url) else { return }
-            out.append(finding(rule, url, title: title, bytes: DiskSize.allocated(url), ownerHints: [owner], note: note))
+            out.append(finding(rule, url, title: title, bytes: DiskSize.allocated(url), ownerHints: owners, note: note))
         }
         for (folder, name, bid) in Scanner.chromiumBrowsers {
             let base = support.appendingPathComponent(folder)
@@ -443,7 +453,7 @@ public struct Scanner: Sendable {
             for profile in profiles {
                 for file in Scanner.browserFiles[kind] ?? [] {
                     let label = profiles.count > 1 ? "\(name) (\(profile))" : name
-                    add(base.appendingPathComponent(profile).appendingPathComponent(file), "\(label) · \(file)", bid,
+                    add(base.appendingPathComponent(profile).appendingPathComponent(file), "\(label) · \(file)", [bid],
                         note: kind == "forms" && !file.hasSuffix("journal")
                             ? "Also holds saved addresses and cards for autofill." : nil)
                 }
@@ -451,20 +461,23 @@ public struct Scanner: Sendable {
         }
         // Firefox keeps history and bookmarks in one file, so only cookies and form history are offered.
         let firefox = support.appendingPathComponent("Firefox/Profiles")
-        let ffFiles = ["cookies": ["cookies.sqlite", "cookies.sqlite-wal"], "forms": ["formhistory.sqlite"]][kind] ?? []
+        let ffFiles = ["cookies": ["cookies.sqlite", "cookies.sqlite-wal", "cookies.sqlite-shm"],
+                       "forms": ["formhistory.sqlite", "formhistory.sqlite-wal", "formhistory.sqlite-shm"]][kind] ?? []
         for profile in ((try? fm.contentsOfDirectory(atPath: firefox.path)) ?? []).sorted() {
-            for file in ffFiles { add(firefox.appendingPathComponent(profile).appendingPathComponent(file), "Firefox · \(file)", "org.mozilla.firefox") }
+            for file in ffFiles {
+                add(firefox.appendingPathComponent(profile).appendingPathComponent(file), "Firefox · \(file)", Scanner.firefoxOwners)
+            }
         }
         // Safari: only with Full Disk Access. Without it, peeking into Safari's container makes macOS ask.
         guard env.fullDiskAccess else { return out }
         if kind == "history" {
             for file in ["History.db", "History.db-wal", "History.db-shm"] {
-                add(env.home.appendingPathComponent("Library/Safari").appendingPathComponent(file), "Safari · \(file)", "com.apple.Safari")
+                add(env.home.appendingPathComponent("Library/Safari").appendingPathComponent(file), "Safari · \(file)", ["com.apple.Safari"])
             }
         }
         if kind == "cookies" {
             add(env.home.appendingPathComponent("Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies"),
-                "Safari · Cookies", "com.apple.Safari")
+                "Safari · Cookies", ["com.apple.Safari"])
         }
         return out
     }

@@ -148,6 +148,18 @@ final class RulesTests: XCTestCase {
         let found = await scan("mail-downloads")
         XCTAssertEqual(found.map(\.url.lastPathComponent), ["ABC"])
         XCTAssertNoThrow(try pathGuard.check(u.deletingLastPathComponent()))
+        // An attachment opened from Mail, edited and saved keeps the edits only here: never picked for you.
+        XCTAssertTrue(found.allSatisfy { $0.safety == .review })
+    }
+
+    func testCachesThatHoldYourWorkAreCheckFirst() async throws {
+        try file("Library/Caches/JetBrains/IntelliJIdea2026.1/LocalHistory/changes.storageData")
+        try file("Library/Caches/com.example.Plain/a")
+        let found = await scan("app-caches")
+        let jetbrains = try XCTUnwrap(found.first { $0.url.lastPathComponent == "JetBrains" })
+        XCTAssertEqual(jetbrains.safety, .review)
+        XCTAssertNotNil(jetbrains.note)
+        XCTAssertEqual(found.first { $0.url.lastPathComponent == "com.example.Plain" }?.safety, .safe)
     }
 
     func testXcodeBuildAndTestOutput() async throws {
@@ -298,6 +310,17 @@ final class RulesTests: XCTestCase {
         let all = history + cookies + (await scan("browser-forms"))
         XCTAssertFalse(all.contains { ["Bookmarks", "Login Data", "places.sqlite"].contains($0.url.lastPathComponent) })
         for f in all { XCTAssertNoThrow(try pathGuard.check(f.url)) }
+    }
+
+    func testAnyFirefoxEditionLocksTheSharedProfiles() async throws {
+        try file("Library/Application Support/Firefox/Profiles/abc.default/cookies.sqlite", bytes: 100)
+        try file("Library/Application Support/Firefox/Profiles/abc.default/cookies.sqlite-shm", bytes: 100)
+        let cookies = await scan("browser-cookies")
+        XCTAssertEqual(Set(cookies.map(\.url.lastPathComponent)), ["cookies.sqlite", "cookies.sqlite-shm"])
+        for app in [RunningApp(bundleID: "org.mozilla.firefoxdeveloperedition", name: "Firefox Developer Edition"),
+                    RunningApp(bundleID: "org.mozilla.nightly", name: "Firefox Nightly")] {
+            for f in cookies { XCTAssertNotNil(RunningAppMatcher.blockingApp(for: f.ownerHints, running: [app]), app.name) }
+        }
     }
 
     func testEveryRuleHasUniqueID() {

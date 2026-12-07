@@ -30,12 +30,22 @@ enum SystemTool {
         case reindexSpotlight = "/usr/bin/mdutil -E /"
         case deleteLocalSnapshots = "/usr/bin/tmutil deletelocalsnapshots /"
         case purge = "/usr/sbin/purge"
+
+        /// What macOS's password dialog says, so it's clear what will run. Fixed text, no quotes.
+        var prompt: String {
+            switch self {
+            case .flushDNS: return "Dustbunny wants to flush the DNS cache."
+            case .reindexSpotlight: return "Dustbunny wants to rebuild the Spotlight index of your startup disk."
+            case .deleteLocalSnapshots: return "Dustbunny wants to remove the Time Machine local snapshots on your startup disk. This can't be undone."
+            case .purge: return "Dustbunny wants to free up inactive memory."
+            }
+        }
     }
 
     /// Runs one of the fixed maintenance commands with admin rights. macOS shows its own password dialog;
     /// Dustbunny never sees the password.
     static func runAsAdmin(_ command: AdminCommand) async -> Result {
-        await run("/usr/bin/osascript", ["-e", "do shell script \"\(command.rawValue)\" with administrator privileges"])
+        await run("/usr/bin/osascript", ["-e", "do shell script \"\(command.rawValue)\" with prompt \"\(command.prompt)\" with administrator privileges"])
     }
 }
 
@@ -130,7 +140,7 @@ struct MaintenanceView: View {
     @State private var running: Task_?
     @State private var results: [Task_: SystemTool.Result] = [:]
     @State private var snapshots: [String]?
-    @State private var unavailableSims: Int?
+    @State private var unavailableSims: [Simulators.Device]?
     @State private var confirm: Task_?
 
     enum Task_: String, CaseIterable, Identifiable {
@@ -191,7 +201,7 @@ struct MaintenanceView: View {
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) { if let t = confirm { Task { await run(t) } } }
         } message: {
-            Text("This can't be undone. They don't go to the Trash.")
+            Text(confirmMessage(confirm))
         }
     }
 
@@ -211,7 +221,7 @@ struct MaintenanceView: View {
                             .font(.rounded(12, .semibold)).foregroundStyle(Theme.ink)
                     }
                     if t == .simulators, let unavailableSims {
-                        Text(unavailableSims == 0 ? "None right now." : "\(unavailableSims) found.")
+                        Text(unavailableSims.isEmpty ? "None right now." : "\(unavailableSims.count) found: \(unavailableSims.map(\.name).joined(separator: ", ")).")
                             .font(.rounded(12, .semibold)).foregroundStyle(Theme.ink)
                     }
                     if let r = results[t] {
@@ -226,19 +236,33 @@ struct MaintenanceView: View {
                 } else {
                     Button("Run") { if t.permanent { confirm = t } else { Task { await run(t) } } }
                         .buttonStyle(SoftButtonStyle())
-                        .disabled(running != nil || (t == .snapshots && snapshots?.isEmpty == true)
-                                  || (t == .simulators && unavailableSims == 0))
+                        .disabled(running != nil || (t == .snapshots && snapshots?.isEmpty != false)
+                                  || (t == .simulators && unavailableSims?.isEmpty != false))
                 }
             }
         }
     }
 
+    private func confirmMessage(_ t: Task_?) -> String {
+        switch t {
+        case .snapshots:
+            let n = snapshots?.count ?? 0
+            return "\(n) local snapshot\(n == 1 ? "" : "s") will be removed. This can't be undone; they don't go to the Trash. Your backups on other drives stay."
+        case .simulators:
+            let list = (unavailableSims ?? []).map(\.name)
+            let names = list.prefix(8).joined(separator: ", ") + (list.count > 8 ? " and \(list.count - 8) more" : "")
+            return "These will be removed with their apps and data: \(names). This can't be undone. If an iOS version is only missing for now (on a drive that isn't connected, or still downloading), they come back with it, so leave them."
+        default:
+            return "This can't be undone. It doesn't go to the Trash."
+        }
+    }
+
     private func refreshCounts() async {
         let snap = await SystemTool.run("/usr/bin/tmutil", ["listlocalsnapshots", "/"])
-        snapshots = snap.output.split(separator: "\n").map(String.init).filter { $0.contains("com.apple.TimeMachine") }
+        snapshots = snap.ok ? snap.output.split(separator: "\n").map(String.init).filter { $0.contains("com.apple.TimeMachine") } : nil
         if Self.hasDevTools {
-            let sims = await SystemTool.run("/usr/bin/xcrun", ["simctl", "list", "devices", "unavailable"])
-            unavailableSims = sims.ok ? sims.output.split(separator: "\n").filter { $0.contains("(unavailable") }.count : nil
+            let sims = await SystemTool.run("/usr/bin/xcrun", ["simctl", "list", "devices", "unavailable", "-j"])
+            unavailableSims = sims.ok ? Simulators.unavailable(fromJSON: Data(sims.output.utf8)) : nil
         }
     }
 
@@ -253,10 +277,15 @@ struct MaintenanceView: View {
         case .launchServices:
             r = await SystemTool.run("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
                                      ["-kill", "-r", "-domain", "local", "-domain", "system", "-domain", "user"])
-        case .simulators: r = await SystemTool.run("/usr/bin/xcrun", ["simctl", "delete", "unavailable"])
+        case .simulators:
+            // Only the devices shown in the confirm, by ID; never "unavailable", which acts on whatever is
+            // unavailable at that moment.
+            let ids = (unavailableSims ?? []).map(\.udid)
+            r = ids.isEmpty ? SystemTool.Result(ok: true, output: "")
+                            : await SystemTool.run("/usr/bin/xcrun", ["simctl", "delete"] + ids)
         }
         // osascript reports a cancelled password dialog as error -128.
-        results[t] = r.output.contains("-128") ? SystemTool.Result(ok: false, output: "Cancelled.") : r
+        results[t] = !r.ok && r.output.contains("-128") ? SystemTool.Result(ok: false, output: "Cancelled.") : r
         running = nil
         await refreshCounts()
         model.refreshDisk()
