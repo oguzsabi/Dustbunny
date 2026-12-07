@@ -1,0 +1,154 @@
+import XCTest
+@testable import DustbunnyCore
+
+/// Every History save made during a clean, in order.
+final class Saves: @unchecked Sendable {
+    private let lock = NSLock()
+    private var all: [CleanupSession] = []
+    func add(_ s: CleanupSession) { lock.lock(); all.append(s); lock.unlock() }
+    var sessions: [CleanupSession] { lock.lock(); defer { lock.unlock() }; return all }
+}
+
+/// Phase 23: cleaning, Put back and History in the cases that go wrong. Fake home and fake Trash only.
+final class CleanerFlowTests: XCTestCase {
+    var h: FakeHome!
+    let fm = FileManager.default
+
+    override func setUpWithError() throws { h = try FakeHome() }
+    override func tearDownWithError() throws { h.remove() }
+
+    func finding(_ url: URL) -> Finding {
+        Finding(ruleID: "x", area: .junk, url: url, title: url.lastPathComponent, detail: "", bytes: 1, safety: .safe)
+    }
+
+    func cache(_ name: String) throws -> URL {
+        try h.put("Library/Caches/\(name)/blob").deletingLastPathComponent()
+    }
+
+    var cleaner: Cleaner { Cleaner(pathGuard: h.pathGuard, trasher: FakeTrasher(trashDir: h.trash)) }
+
+    func restore(_ s: CleanupSession) -> (restored: Int, failures: [Failure]) {
+        Cleaner.restore(s, trashFolders: [h.trash], pathGuard: h.pathGuard)
+    }
+
+    // MARK: cleaning
+
+    // A link to your Documents, picked: the link goes, the Documents stay.
+    func testALinkPickMovesOnlyTheLink() async throws {
+        let report = try h.put("Documents/report.pdf")
+        let link = h.home.appendingPathComponent("Library/Caches/shortcut")
+        try h.link("Library/Caches/shortcut", to: report.deletingLastPathComponent())
+        XCTAssertEqual(try h.pathGuard.check(link).path, PathGuard.resolveParent(link).path)
+        let session = await cleaner.clean([finding(link)])
+        XCTAssertEqual(session.records.count, 1)
+        XCTAssertTrue(fm.fileExists(atPath: report.path))
+        let landed = try XCTUnwrap(session.records.first?.trashedPath)
+        XCTAssertEqual(try fm.attributesOfItem(atPath: landed)[.type] as? FileAttributeType, .typeSymbolicLink)
+    }
+
+    func testOneFailedMoveDoesntStopTheRest() async throws {
+        let a = try cache("A"), b = try cache("B"), c = try cache("C")
+        let saves = Saves()
+        let session = await Cleaner(pathGuard: h.pathGuard, trasher: RefusingTrasher(trashDir: h.trash, refuse: ["B"]))
+            .clean([finding(a), finding(b), finding(c)], recorded: { saves.add($0) })
+        XCTAssertEqual(Set(session.records.map { URL(fileURLWithPath: $0.originalPath).lastPathComponent }), ["A", "C"])
+        XCTAssertEqual(session.failures.map(\.title), ["B"])
+        XCTAssertEqual(session.failures.first?.reason, "macOS didn't allow it. Drag it to the Trash in Finder instead.")
+        XCTAssertTrue(fm.fileExists(atPath: b.path))
+        XCTAssertEqual(saves.sessions.map(\.records.count), [1, 2], "History saved after each move")
+    }
+
+    // Gone between the scan and Clean up: said so, and what was inside isn't called "stayed".
+    func testAPickAlreadyGoneIsReportedAsGone() async throws {
+        let a = try cache("A")
+        let inner = try h.put("Library/Caches/A/inner/blob").deletingLastPathComponent()
+        try fm.removeItem(at: a)
+        let session = await cleaner.clean([finding(a), finding(inner)])
+        XCTAssertTrue(session.records.isEmpty)
+        XCTAssertEqual(session.failures.map(\.reason), ["It's already gone."])
+    }
+
+    // The app wasn't picked (or was unpicked): its data stays with it.
+    func testDataOfAnAppThatWasntPickedStays() async throws {
+        let data = try h.put("Library/Application Support/com.example.foo/db").deletingLastPathComponent()
+        let app = h.apps.appendingPathComponent("Foo.app")
+        let dataF = finding(data)
+        let session = await cleaner.clean([dataF], dependsOn: [dataF.id: app.path])
+        XCTAssertTrue(session.records.isEmpty)
+        XCTAssertEqual(session.failures.first?.reason, "Its app stayed, so this stayed too.")
+        XCTAssertTrue(fm.fileExists(atPath: data.path))
+    }
+
+    // MARK: Put back
+
+    func testUnknownLandingPlaceIsRecordedAndPutBackSaysSo() async throws {
+        let a = try cache("A")
+        let session = await Cleaner(pathGuard: h.pathGuard, trasher: SilentTrasher(trashDir: h.trash)).clean([finding(a)])
+        let record = try XCTUnwrap(session.records.first)
+        XCTAssertNil(record.trashedPath)
+        XCTAssertNotNil(record.fileID, "read before the move")
+        let result = restore(session)
+        XCTAssertEqual(result.restored, 0)
+        XCTAssertEqual(result.failures.first?.reason, "Dustbunny doesn't know where it went. Look in the Trash.")
+        let left = Cleaner.remaining(session, failures: result.failures)
+        XCTAssertFalse(left.restored)
+        XCTAssertEqual(left.records.count, 1)
+    }
+
+    func testPutBackRecreatesTheFolderItCameFrom() async throws {
+        let sub = try h.put("Library/Caches/com.example.tool/sub/blob").deletingLastPathComponent()
+        let session = await cleaner.clean([finding(sub)])
+        try fm.removeItem(at: sub.deletingLastPathComponent())
+        let result = restore(session)
+        XCTAssertEqual(result.restored, 1, "\(result.failures)")
+        XCTAssertTrue(fm.fileExists(atPath: sub.appendingPathComponent("blob").path))
+    }
+
+    func testPutBackAfterTheTrashWasEmptied() async throws {
+        let a = try cache("A")
+        let session = await cleaner.clean([finding(a)])
+        try fm.removeItem(atPath: try XCTUnwrap(session.records.first?.trashedPath))
+        let result = restore(session)
+        XCTAssertEqual(result.restored, 0)
+        XCTAssertEqual(result.failures.first?.reason, "It's no longer in the Trash (the Trash was probably emptied).")
+        XCTAssertFalse(fm.fileExists(atPath: a.path))
+    }
+
+    // A broken link now sits where the item was. It isn't replaced, and the item stays in the Trash.
+    func testPutBackDoesntReplaceABrokenLink() async throws {
+        let a = try cache("A")
+        let session = await cleaner.clean([finding(a)])
+        try fm.createSymbolicLink(at: a, withDestinationURL: h.root.appendingPathComponent("nothing-here"))
+        let result = restore(session)
+        XCTAssertEqual(result.restored, 0)
+        XCTAssertEqual(result.failures.count, 1)
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: a.path), h.root.appendingPathComponent("nothing-here").path)
+        XCTAssertTrue(fm.fileExists(atPath: try XCTUnwrap(session.records.first?.trashedPath)))
+    }
+
+    // MARK: History
+
+    func testHistoryDropsOldSessionsWithNothingLeftToPutBack() throws {
+        let store = HistoryStore(directory: h.root.appendingPathComponent("history"))
+        let inTrash = try h.put("kept", in: h.trash)
+        func session(_ trashed: String?, restored: Bool = false) -> CleanupSession {
+            CleanupSession(id: UUID(), date: Date(), records: [TrashRecord(title: "x", originalPath: "/x", trashedPath: trashed, bytes: 1)],
+                           failures: [], restored: restored)
+        }
+        let recent = (0..<50).map { _ in session(nil) }
+        let emptied = session(h.trash.appendingPathComponent("gone").path)
+        let putBack = session(inTrash.path, restored: true)
+        let waiting = session(inTrash.path)
+        XCTAssertTrue(store.save(recent + [emptied, putBack, waiting]))
+        let ids = Set(store.load().map(\.id))
+        XCTAssertEqual(ids.count, 51)
+        XCTAssertTrue(ids.contains(waiting.id))
+        XCTAssertFalse(ids.contains(emptied.id))
+        XCTAssertFalse(ids.contains(putBack.id))
+    }
+
+    func testHistorySaysWhenItCantBeSaved() throws {
+        let notAFolder = try h.put("history-is-a-file", bytes: 10, in: h.root)
+        XCTAssertFalse(HistoryStore(directory: notAFolder).save([]))
+    }
+}
