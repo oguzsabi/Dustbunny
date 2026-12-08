@@ -134,6 +134,7 @@ public struct PathGuard: Sendable {
     /// Throws unless `url` is safe to move to the Trash. Returns the resolved URL to act on.
     @discardableResult
     public func check(_ url: URL) throws -> URL {
+        try checkTempSpelling(url)
         let r = PathGuard.resolveParent(url)
         var st = stat()
         guard lstat(r.path, &st) == 0 else { throw GuardError.missing }
@@ -144,7 +145,19 @@ public struct PathGuard: Sendable {
     /// Putting a piece back into a media library repairs it, so that's allowed.
     @discardableResult
     public func checkDestination(_ url: URL) throws -> URL {
-        try verdict(PathGuard.resolveParent(url), destination: true)
+        try checkTempSpelling(url)
+        return try verdict(PathGuard.resolveParent(url), destination: true)
+    }
+
+    /// A path written inside a temp folder needs that folder to be yours before its links are resolved: someone else
+    /// can put a link named `claude-<uid>` in `/private/tmp`, and resolving it would make the path look like a
+    /// path in home.
+    private func checkTempSpelling(_ url: URL) throws {
+        let p = PathGuard.withoutPrivate(url.standardizedFileURL.path)
+        if let temp = tempFolders.first(where: { PathGuard.isInside(p, PathGuard.withoutPrivate($0.path)) }),
+           !PathGuard.isOwnPrivateFolder(temp) {
+            throw GuardError.protectedFolder("its temporary folder is missing or isn't only yours")
+        }
     }
 
     private func verdict(_ r: URL, destination: Bool) throws -> URL {

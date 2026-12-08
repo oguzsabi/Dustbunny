@@ -150,13 +150,15 @@ enum CLI {
 
     /// The same scan, filters and picks as the app's Scan button (`AppModel.scan`). Reads only.
     static func report(areas: [Area], home: URL, settings: AppModel.SettingsReader, fullDiskAccess: Bool,
-                       running: [RunningApp], applicationFolders: [URL]? = nil,
+                       running: [RunningApp], applicationFolders: [URL]? = nil, tempRoot: URL = Rules.systemTemp,
                        protected: @escaping (URL) -> Bool = MoveCheck.needsPassword, now: Date = Date()) -> ScanReport {
         let roots = AppModel.savedProjectRoots(settings, home: home)
         let hidden = AppModel.savedIgnored(settings)
-        let env = ScanEnvironment.live(home: home,
-                                       applicationFolders: applicationFolders ?? AppModel.applicationFolders(home: home),
-                                       projectRoots: roots, fullDiskAccess: fullDiskAccess)
+        var live = ScanEnvironment.live(home: home,
+                                        applicationFolders: applicationFolders ?? AppModel.applicationFolders(home: home),
+                                        projectRoots: roots, fullDiskAccess: fullDiskAccess)
+        live.tempRoot = tempRoot
+        let env = live
         let rules = Rules.all.filter { areas.contains($0.area) }
         let found = AppModel.stillThere(wait { await Scanner(env: env).scan(rules) })
         let lockedBy = { (f: Finding) in RunningAppMatcher.blockingApp(for: f.ownerHints, running: running) }

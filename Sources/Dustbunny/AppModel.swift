@@ -155,7 +155,7 @@ final class AppModel {
 
     init(store: HistoryStore = .standard) {
         self.store = store
-        pathGuard = PathGuard(home: AppModel.home, applicationFolders: applicationFolders)
+        pathGuard = PathGuard(home: AppModel.home, applicationFolders: applicationFolders, tempFolders: Rules.tempFolders())
         ignored = AppModel.savedIgnored(UserDefaults.standard.stringArray(forKey:))
         projectRoots = AppModel.savedProjectRoots(UserDefaults.standard.stringArray(forKey:), home: AppModel.home)
         history = store.load()

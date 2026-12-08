@@ -113,5 +113,5 @@ folder's file number before and after, or take the landed item from Finder's rep
 
 ## Resume here
 
-Unit test pass done. Next: the maintainer's checks above,
-then commit on `v2` when the maintainer says so.
+Unit test pass done. Committed on `v2` (74806ca, 2026-12-08, not pushed) when the maintainer asked to move on to the
+next phase. Still open: the maintainer's checks above.

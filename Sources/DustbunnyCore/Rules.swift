@@ -25,6 +25,11 @@ public struct Rule: Sendable, Identifiable {
         case orphans
         /// Browser files of one kind ("history", "cookies", "forms").
         case browserData(String)
+        /// Every item inside your own folder `<prefix><uid>` in the system's temporary folder (`/private/tmp`).
+        /// The only place outside home a rule looks; `PathGuard` allows it through `Rules.tempFolders`.
+        case userTemp(String)
+        /// Chromium cache folders (Cache, GPUCache…) inside these app or browser-profile folders.
+        case chromiumCaches([String])
     }
 
     public struct ToolVersions: Sendable {
@@ -53,12 +58,14 @@ public struct Rule: Sendable, Identifiable {
     public let minBytes: Int64
     /// For `.children`: names to leave out (prefix match).
     public let skipPrefixes: [String]
+    /// For `.children`: names to leave out, exactly (another rule lists them).
+    public let skipNames: Set<String>
     /// For `.children`: if set, only names starting with one of these.
     public let onlyPrefixes: [String]
 
     public init(id: String, title: String, why: String, symbol: String, area: Area, safety: Safety,
                 kind: Kind, owners: [String] = [], minBytes: Int64 = 1_000_000, skipPrefixes: [String] = [],
-                onlyPrefixes: [String] = []) {
+                skipNames: Set<String> = [], onlyPrefixes: [String] = []) {
         self.id = id
         self.title = title
         self.why = why
@@ -69,6 +76,7 @@ public struct Rule: Sendable, Identifiable {
         self.owners = owners
         self.minBytes = minBytes
         self.skipPrefixes = skipPrefixes
+        self.skipNames = skipNames
         self.onlyPrefixes = onlyPrefixes
     }
 }
@@ -82,11 +90,12 @@ public enum Rules {
              why: "Files apps keep so they load faster. Each app makes them again when it needs them.",
              symbol: "shippingbox", area: .junk, safety: .safe, kind: .children("Library/Caches"),
              skipPrefixes: ["com.apple.", "CloudKit", "FamilyCircle", "GeoServices", "Dustbunny", "dev.dustbunny", "com.oguzsabitay.dustbunny"]
-                 + testBrowserFolders),
+                 + testBrowserFolders,
+             skipNames: ["claude-cli-nodejs"]),
         Rule(id: "logs", title: "Logs",
              why: "Records apps write about what they did. Nothing needs the old ones.",
              symbol: "doc.text", area: .junk, safety: .safe, kind: .children("Library/Logs"),
-             minBytes: 500_000),
+             minBytes: 500_000, skipNames: ["Claude"]),
 
         Rule(id: "app-data-caches", title: "Caches inside app data",
              why: "Browser-style caches that Chrome, Discord, Teams, Slack and other apps keep next to their data. They fill up again as you use the app.",
@@ -136,16 +145,54 @@ public enum Rules {
              why: "Node versions nvm installed. Keeps your default and the newest one; nvm install brings any back.",
              symbol: "n.circle", area: .developer, safety: .review,
              kind: .oldVersions(.init(folder: ".nvm/versions/node", aliasFile: ".nvm/alias/default")), minBytes: 20_000_000),
+
+        // AI tools, each split into temp files, caches and logs. Never their sessions, projects, history or settings
+        // (~/.claude/projects, ~/.codex/sessions, Claude's vm_bundles): those are your work.
+        Rule(id: "claude-code-temp", title: "Claude Code temp files",
+             why: "Scratch files and task output Claude Code keeps for each project while it works. Running sessions use theirs, so finish them first.",
+             symbol: "terminal", area: .aiClutter, safety: .review, kind: .userTemp("claude-"),
+             owners: ["com.anthropic.claudefordesktop", "Claude"]),
+        Rule(id: "claude-code-logs", title: "Claude Code logs",
+             why: "Logs Claude Code writes about its MCP servers. Nothing reads the old ones.",
+             symbol: "doc.text", area: .aiClutter, safety: .safe, kind: .paths(["Library/Caches/claude-cli-nodejs"])),
         Rule(id: "claude-cli-versions", title: "Old Claude Code versions",
              why: "Earlier versions the Claude Code CLI kept after updating. Keeps the one you're running.",
-             symbol: "terminal", area: .developer, safety: .safe,
+             symbol: "terminal", area: .aiClutter, safety: .safe,
              kind: .oldVersions(.init(folder: ".local/share/claude/versions", links: [".local/bin/claude"])),
              minBytes: 20_000_000),
+        Rule(id: "claude-desktop-caches", title: "Claude caches",
+             why: "Browser-style caches the Claude app keeps next to its data. They fill up again as you use it. Your chats, settings and its virtual machine stay.",
+             symbol: "bubble.left.and.text.bubble.right", area: .aiClutter, safety: .safe,
+             kind: .chromiumCaches(["Library/Application Support/Claude"]),
+             owners: ["com.anthropic.claudefordesktop", "Claude"]),
+        Rule(id: "claude-desktop-logs", title: "Claude logs",
+             why: "Records the Claude app writes about what it did. Nothing needs the old ones.",
+             symbol: "doc.text", area: .aiClutter, safety: .safe, kind: .paths(["Library/Logs/Claude"]),
+             owners: ["com.anthropic.claudefordesktop", "Claude"], minBytes: 500_000),
+        Rule(id: "codex-caches", title: "Codex caches",
+             why: "What Codex keeps about its app servers and tools. It fetches them again.",
+             symbol: "terminal", area: .aiClutter, safety: .safe,
+             kind: .paths([".codex/cache/codex_apps_server_info", ".codex/cache/codex_apps_tools"]),
+             owners: ["Codex", "com.openai.codex"]),
         Rule(id: "codex-runtime-leftovers", title: "Leftover Codex installs",
              why: "Half-finished install folders. Codex runs from codex-primary-runtime, which stays.",
-             symbol: "terminal", area: .developer, safety: .safe, kind: .children(".cache/codex-runtimes"),
+             symbol: "terminal", area: .aiClutter, safety: .safe, kind: .children(".cache/codex-runtimes"),
              owners: ["Codex", "com.openai.codex"], onlyPrefixes: ["codex-runtime-install-"]),
-
+        Rule(id: "cursor-agent-versions", title: "Old Cursor Agent versions",
+             why: "Earlier versions the Cursor command-line agent kept after updating. Keeps the one you're running.",
+             symbol: "terminal", area: .aiClutter, safety: .safe,
+             kind: .oldVersions(.init(folder: ".local/share/cursor-agent/versions",
+                                      links: [".local/bin/cursor-agent", ".local/bin/agent"])),
+             minBytes: 20_000_000),
+        Rule(id: "opencode-logs", title: "opencode logs",
+             why: "Records opencode writes about each run. Your sessions stay.",
+             symbol: "doc.text", area: .aiClutter, safety: .safe, kind: .paths([".local/share/opencode/log"])),
+        Rule(id: "ai-browser-caches", title: "Caches of browsers AI tools drive",
+             why: "Browser caches in the profiles Antigravity and the Chrome DevTools MCP server open. They fill up again on the next run. Quit Chrome first: these tools drive it.",
+             symbol: "globe", area: .aiClutter, safety: .safe,
+             kind: .chromiumCaches([".gemini/antigravity-browser-profile", ".cache/chrome-devtools-mcp/chrome-profile"]),
+             owners: ["com.google.antigravity", "Antigravity", "com.google.Chrome", "Google Chrome",
+                      "com.google.chrome.for.testing", "Google Chrome for Testing"]),
         Rule(id: "huggingface", title: "Hugging Face downloads",
              why: "Models and datasets Hugging Face tools downloaded. They download again when a script needs them. Your sign-in stays.",
              symbol: "face.smiling", area: .aiClutter, safety: .review,
@@ -207,4 +254,17 @@ public enum Rules {
     ]
 
     public static func rule(_ id: String) -> Rule? { all.first { $0.id == id } }
+
+    /// The system's temporary folder, where `.userTemp` rules look.
+    public static let systemTemp = URL(fileURLWithPath: "/private/tmp")
+
+    /// Your own folder in `tempRoot` that a `.userTemp` rule names.
+    public static func userTempFolder(_ prefix: String, in tempRoot: URL, uid: uid_t = getuid()) -> URL {
+        tempRoot.appendingPathComponent("\(prefix)\(uid)")
+    }
+
+    /// Every folder outside home the rules look in, for `PathGuard`.
+    public static func tempFolders(in tempRoot: URL = systemTemp) -> [URL] {
+        all.compactMap { if case .userTemp(let prefix) = $0.kind { return userTempFolder(prefix, in: tempRoot) } else { return nil } }
+    }
 }

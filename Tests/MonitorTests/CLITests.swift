@@ -121,7 +121,8 @@ final class CLITests: XCTestCase {
         let before = snapshot(home)
 
         let r = CLI.report(areas: CLI.defaultAreas, home: home, settings: settings, fullDiskAccess: false,
-                           running: [RunningApp(bundleID: "com.example.Open", name: "Open")], applicationFolders: [apps])
+                           running: [RunningApp(bundleID: "com.example.Open", name: "Open")], applicationFolders: [apps],
+                           tempRoot: home.appendingPathComponent("tmp"))
 
         XCTAssertEqual(snapshot(home), before, "a scan changes nothing")
         let byName = Dictionary(uniqueKeysWithValues: r.findings.map { (URL(fileURLWithPath: $0.path).lastPathComponent, $0) })

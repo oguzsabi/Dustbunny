@@ -52,16 +52,17 @@ final class TempFolderGuardTests: XCTestCase {
         XCTAssertNoThrow(try h.pathGuard.check(item), "others may read, as with a folder made under umask 022")
     }
 
-    // A link in place of the folder, even to a private folder of yours: refused, and so is what's behind it.
+    // A link in place of the folder (anyone can make one in /private/tmp), here to a folder in home: a path through
+    // it is refused, though the folder behind it is one the guard would otherwise allow.
     func testAFolderThatIsALinkIsRefused() throws {
-        let elsewhere = h.root.appendingPathComponent("elsewhere")
-        try fm.createDirectory(at: elsewhere, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let elsewhere = h.home.appendingPathComponent("Library/Caches/elsewhere")
         let item = try h.put("a/file", in: elsewhere)
         try fm.removeItem(at: h.claudeTemp)
         try fm.createSymbolicLink(at: h.claudeTemp, withDestinationURL: elsewhere)
         XCTAssertFalse(PathGuard.isOwnPrivateFolder(h.claudeTemp))
         assertGuardRefuses(h.claudeTemp.appendingPathComponent("a/file"))
-        assertGuardRefuses(item)
+        XCTAssertThrowsError(try h.pathGuard.checkDestination(h.claudeTemp.appendingPathComponent("a/other")))
+        XCTAssertNoThrow(try h.pathGuard.check(item), "the same file, asked for by its own path")
     }
 
     func testOnlyYourOwnFolderCounts() {

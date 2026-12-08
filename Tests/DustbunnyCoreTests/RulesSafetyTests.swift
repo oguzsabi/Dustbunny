@@ -14,6 +14,10 @@ final class RulesSafetyTests: XCTestCase {
     static let safeRules: Set<String> = [
         "app-caches", "logs", "app-data-caches", "derived-data", "simulator-caches", "npm-cache", "gradle-cache",
         "vscode-caches", "cursor-caches", "claude-cli-versions", "codex-runtime-leftovers",
+        // Phase 11, AI tools. Claude's caches, its logs and Claude Code's logs were Safe before under app-data-caches,
+        // logs and app-caches. Claude Code's temp files are not: running sessions use them.
+        "claude-code-logs", "claude-desktop-caches", "claude-desktop-logs", "codex-caches", "cursor-agent-versions",
+        "opencode-logs", "ai-browser-caches",
     ]
 
     func testOnlyRebuildableRulesAreSafe() {

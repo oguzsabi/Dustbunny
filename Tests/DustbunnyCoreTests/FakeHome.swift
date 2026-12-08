@@ -65,6 +65,7 @@ struct FakeHome {
     func env(fullDiskAccess: Bool = true) -> ScanEnvironment {
         var e = ScanEnvironment(home: home, applicationFolders: [apps], projectRoots: [home.appendingPathComponent("www")], now: now)
         e.fullDiskAccess = fullDiskAccess
+        e.tempRoot = tmp
         return e
     }
 
@@ -96,11 +97,22 @@ struct FakeHome {
         try put(".nvm/versions/node/v20.0.0/bin/node", big: true)
         try put(".nvm/alias/default", bytes: 0)
         try "v20".write(to: home.appendingPathComponent(".nvm/alias/default"), atomically: true, encoding: .utf8)
+        // AI Clutter
+        try put("-Users-me-www-site/tasks/out.txt", in: claudeTemp)
+        try put("Library/Caches/claude-cli-nodejs/-Users-me-www-site/mcp-logs-x/log.txt")
         try put(".local/share/claude/versions/1.0.0", big: true)
         try put(".local/share/claude/versions/2.0.0", big: true)
         try link(".local/bin/claude", to: home.appendingPathComponent(".local/share/claude/versions/2.0.0"))
+        try put("Library/Application Support/Claude/Cache/data_0")
+        try put("Library/Application Support/Claude/Code Cache/js/blob")
+        try put("Library/Logs/Claude/main.log")
+        try put(".codex/cache/codex_apps_tools/tools.json")
         try put(".cache/codex-runtimes/codex-runtime-install-abc/blob")
-        // AI Clutter
+        try put(".local/share/cursor-agent/versions/2026.01.01-aaa/cursor-agent", big: true)
+        try put(".local/share/cursor-agent/versions/2026.02.01-bbb/cursor-agent", big: true)
+        try link(".local/bin/cursor-agent", to: home.appendingPathComponent(".local/share/cursor-agent/versions/2026.02.01-bbb/cursor-agent"))
+        try put(".local/share/opencode/log/2026-01-01.log")
+        try put(".cache/chrome-devtools-mcp/chrome-profile/Default/GPUCache/data_0")
         try put(".cache/huggingface/hub/models--x/blob", big: true)
         try put(".cache/torch/hub/blob", big: true)
         try put(".cache/whisper/base.pt", big: true)
@@ -137,6 +149,17 @@ struct FakeHome {
         "Library/Application Support/Dustbunny/Cache/blob",
         "Library/Application Support/com.oguzsabitay.dustbunny/blob",
         "Pictures/Photos Library.photoslibrary/database/blob",
+        // AI tools: what you made with them, and what they need to run.
+        "Library/Application Support/Claude/vm_bundles/claudevm.bundle/rootfs.img",
+        "Library/Application Support/Claude/claude-code-sessions/abc/session.json",
+        "Library/Application Support/Claude/Local Storage/leveldb/000003.log",
+        "Library/Application Support/Claude/IndexedDB/https_claude.ai_0.indexeddb.leveldb/000003.log",
+        "Library/Application Support/Claude/claude_desktop_config.json",
+        ".claude/projects/-Users-me-www-site/session.jsonl", ".claude/settings.json", ".claude/history.jsonl",
+        ".claude/file-history/abc/1", ".claude/shell-snapshots/snapshot-zsh.sh",
+        ".codex/sessions/2026/01/01/rollout.jsonl", ".codex/auth.json", ".gemini/antigravity/brain/x.md",
+        ".gemini/oauth_creds.json", ".local/share/opencode/storage/session/x.json",
+        ".local/share/cursor-agent/versions/2026.02.01-bbb/index.js",
     ]
 
     func plantPrivate() throws {

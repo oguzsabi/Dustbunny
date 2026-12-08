@@ -111,6 +111,7 @@ Rules for agents:
 - **Never pick a Check first item on your own.** Name it and its size, and let the person choose.
 - **Removing simulators, removing Time Machine snapshots and emptying the Trash can't be undone.** Say so when you ask.
 - **Passwords are the person's.** Some Maintenance tasks show macOS's own password dialog. The person types the password, never you.
+- **Claude Code temp files** (AI Clutter, Check first, under `/private/tmp/claude-<uid>`) include the folders of sessions that are running now, perhaps your own. Never suggest moving the folder of a session that is still running.
 - **Locked items** ("Quit Xcode first") unlock when the person quits that app. Don't quit their apps without asking.
 - **Protected items** (App Store apps like iMovie, files made with `sudo`) can't be picked. **Remove with password** asks Finder to move one, and Finder asks for the person's password. Ask first, and let the person type it. To bring one back, the person uses Put Back in Finder's Trash.
 

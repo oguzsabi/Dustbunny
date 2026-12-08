@@ -13,6 +13,8 @@ public struct ScanEnvironment: Sendable {
     public var appExists: @Sendable (String) -> Bool = { _ in false }
     /// Without Full Disk Access, looking inside other apps' containers makes macOS ask each time, so those are left out.
     public var fullDiskAccess = true
+    /// Where `.userTemp` rules look: `/private/tmp`, or a fake one in tests.
+    public var tempRoot = Rules.systemTemp
 
     public init(home: URL, applicationFolders: [URL], projectRoots: [URL], now: Date = Date(),
                 appLastUsed: @escaping @Sendable (URL) -> Date? = { _ in nil },
@@ -73,6 +75,8 @@ public struct Scanner: Sendable {
         case .mailAttachments: return mailAttachments(rule)
         case .orphans: return orphans(rule)
         case .browserData(let kind): return browserData(rule, kind)
+        case .userTemp(let prefix): return userTemp(rule, Rules.userTempFolder(prefix, in: env.tempRoot))
+        case .chromiumCaches(let rels): return rels.flatMap { chromiumCaches(rule, env.home.appendingPathComponent($0)) }
         }
     }
 
@@ -82,7 +86,7 @@ public struct Scanner: Sendable {
         guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: []) else { return [] }
         return items.compactMap { item in
             let name = item.lastPathComponent
-            if name == ".DS_Store" || rule.skipPrefixes.contains(where: { name.hasPrefix($0) }) { return nil }
+            if name == ".DS_Store" || rule.skipNames.contains(name) || rule.skipPrefixes.contains(where: { name.hasPrefix($0) }) { return nil }
             if !rule.onlyPrefixes.isEmpty && !rule.onlyPrefixes.contains(where: { name.hasPrefix($0) }) { return nil }
             if isSymlink(item) { return nil }
             let size = DiskSize.allocated(item)
@@ -90,6 +94,25 @@ public struct Scanner: Sendable {
             let keeps = Scanner.cachesWithYourWork[name]
             return finding(rule, item, title: prettyName(name), bytes: size, safety: keeps == nil ? nil : .review,
                            ownerHints: rule.owners + [name], note: keeps)
+        }
+    }
+
+    /// Each item in your own temp folder, which must be a private folder you own (`PathGuard` checks it again).
+    /// Owners are the rule's only: item names are project paths, not app names.
+    func userTemp(_ rule: Rule, _ dir: URL) -> [Finding] {
+        guard PathGuard.isOwnPrivateFolder(dir),
+              let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [])
+        else { return [] }
+        // Claude Code names a project's folder after its path: /Users/me/www/site is -Users-me-www-site.
+        let homeName = env.home.path.replacingOccurrences(of: "/", with: "-")
+        return items.compactMap { item in
+            let name = item.lastPathComponent
+            if name == ".DS_Store" || isSymlink(item) { return nil }
+            let size = DiskSize.allocated(item)
+            guard size >= rule.minBytes else { return nil }
+            let title = name == homeName ? "Home folder"
+                : name.hasPrefix(homeName + "-") ? String(name.dropFirst(homeName.count + 1)) : name
+            return finding(rule, item, title: title, bytes: size, ownerHints: rule.owners)
         }
     }
 
@@ -257,15 +280,27 @@ public struct Scanner: Sendable {
     /// Folder names that only ever hold caches, in Chromium/Electron apps and a few others.
     static let appDataCacheNames: Set<String> = [
         "Cache", "Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache",
-        "GraphiteDawnCache", "GrShaderCache", "ShaderCache", "crx_cache", "component_crx_cache", "stremio-cache",
+        "GraphiteDawnCache", "GrShaderCache", "ShaderCache", "crx_cache", "component_crx_cache", "extensions_crx_cache",
+        "stremio-cache",
     ]
     static let chromiumMarkers: Set<String> = ["Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache", "Local Storage", "Session Storage"]
     /// App data folders handled by their own rules, or never looked into.
-    static let appDataSkip: Set<String> = ["Code", "Cursor", "Dustbunny", "MobileSync", "AddressBook", "CallHistoryDB",
+    static let appDataSkip: Set<String> = ["Code", "Cursor", "Claude", "Dustbunny", "MobileSync", "AddressBook", "CallHistoryDB",
                                            "Knowledge", "FileProvider", "CloudDocs"]
 
     func appSupportCaches(_ rule: Rule) -> [Finding] {
-        let base = env.home.appendingPathComponent("Library/Application Support")
+        cacheFolders(rule, in: env.home.appendingPathComponent("Library/Application Support"), owners: [], isAppData: true)
+    }
+
+    /// The cache folders inside one app's or browser profile's folder. A link in its place isn't followed
+    /// (Foundation doesn't list through one; `AIClutterTests.testAProfileFolderThatIsALinkIsNotLookedIn`).
+    func chromiumCaches(_ rule: Rule, _ base: URL) -> [Finding] {
+        cacheFolders(rule, in: base, owners: [base.lastPathComponent], isAppData: false)
+    }
+
+    /// Cache folders up to four levels down. In Application Support (`isAppData`) the first level is apps, some
+    /// skipped; elsewhere `base` is one app's folder and its own cache folders count.
+    private func cacheFolders(_ rule: Rule, in base: URL, owners top: [String], isAppData: Bool) -> [Finding] {
         let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey]
         var out: [Finding] = []
 
@@ -278,23 +313,24 @@ public struct Scanner: Sendable {
                 if name.hasPrefix(".") { continue }
                 guard let v = try? item.resourceValues(forKeys: Set(keys)),
                       v.isDirectory == true, v.isSymbolicLink != true, v.isPackage != true else { continue }
-                if depth == 1 && (name.hasPrefix("com.apple.") || Scanner.appDataSkip.contains(name)
-                                  || name.lowercased().contains("dustbunny")) { continue }
+                if isAppData && depth == 1 && (name.hasPrefix("com.apple.") || Scanner.appDataSkip.contains(name)
+                                               || name.lowercased().contains("dustbunny")) { continue }
                 if Scanner.appDataCacheNames.contains(name) {
-                    guard depth > 1 else { continue }  // a top-level "Cache" belongs to no app we can name
+                    guard depth > 1 || !isAppData else { continue }  // a top-level "Cache" belongs to no app we can name
                     let size = DiskSize.allocated(item)
                     guard size >= rule.minBytes else { continue }
                     // Chromium's cache folders are certain. A plain "Cache" is only certain next to them.
                     let siblings = Set((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
                     let sure = name != "Cache" || !siblings.isDisjoint(with: Scanner.chromiumMarkers)
                     out.append(finding(rule, item, title: "\(owners.joined(separator: " › ")) · \(name)", bytes: size,
-                                       safety: sure ? .safe : .review, ownerHints: Array(owners.prefix(2))))
+                                       safety: sure ? .safe : .review,
+                                       ownerHints: isAppData ? Array(owners.prefix(2)) : rule.owners))
                     continue
                 }
                 visit(item, depth: depth + 1, owners: owners + [name])
             }
         }
-        visit(base, depth: 1, owners: [])
+        visit(base, depth: 1, owners: top)
         return out
     }
 

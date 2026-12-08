@@ -1,0 +1,109 @@
+# Phase 11: AI Clutter, Claude folders and other AI tools
+
+Work doc for phase 11 (branch `v2`). Scope is in [ROADMAP.md](ROADMAP.md), phase 11; the paths come from
+[CLEANMYMAC-REFERENCE.md](CLEANMYMAC-REFERENCE.md) section 3.2.
+
+## Why this phase now
+
+Phases 21 to 23 and 27 are done. 24 and 25 are checks by hand, and 26 and 29 are proposals waiting for a decision, so
+phase 11 was the next one to build.
+
+## Decisions
+
+The maintainer asked for the recommended answer to every open question, without being asked (2026-12-08). Each
+choice below is that recommendation.
+
+| # | Question | Decision |
+|---|---|---|
+| D1 | Loosen `PathGuard` for `/private/tmp/claude-<uid>`? | Yes, for that root only. Only what's inside it moves, never the folder itself. Allowed only while the folder is a real folder (not a link), owned by you, and not writable by group or others. This is checked on every move and Put back, not once at launch, because anyone can create folders in `/private/tmp`. Commit d92aebe. |
+| D2 | Pre-pick Claude Code temp files? | No, they are "Check first". Running sessions keep their task output and scratch files there, and the open-app check sees only apps (the Claude app is listed as an owner), not a `claude` process in a terminal. |
+| D3 | One finding for the temp folder, or one per item? | One per item, because the folder itself can't move (D1). A project's folder is named after its path, so the title drops your home's part: `-Users-me-www-site` shows as `www-site`. Items under 1 MB are left out. |
+| D4 | Put back into the temp folder after macOS has emptied it (on restart)? | Refused. Making the folder again would leave it readable by others. The item stays in the Trash, where you can drag it out. |
+| D5 | Where do the Claude app's caches and logs go? | AI Clutter, as "Claude caches" and "Claude logs". They were already found as Safe under System Junk (`app-data-caches`, `logs`), so `Claude` is now skipped there and each path is listed once. They stay Safe. |
+| D6 | Which Claude app folders? | Only its Chromium cache folders (`Cache`, `Code Cache`, `GPUCache`, the Dawn caches…), also inside `Partitions/<name>`. `vm_bundles`, sessions, Local Storage, IndexedDB and config files are never offered (tests). A plain `Cache` with no Chromium folders next to it is "Check first", as in System Junk. |
+| D7 | `~/Library/Caches/claude-cli-nodejs`? | AI Clutter, "Claude Code logs" (its MCP server logs). It was Safe under App caches and stays Safe. |
+| D8 | Small `~/.claude` files the reference lists (shell snapshots, telemetry, stats cache)? | Left out. Running sessions read their shell snapshots, and together they are a few MB. `~/.claude/projects`, history, file history and settings are never offered (tests). |
+| D9 | Old Claude Code versions and leftover Codex installs? | Moved from Developer Junk to AI Clutter, so each AI tool sits in one place. The rule IDs stay the same. In the command line they now show under `--area ai-clutter`. |
+| D10 | Codex? | Only the two cache folders the reference names: `~/.codex/cache/codex_apps_server_info` and `codex_apps_tools` (Safe). Never `~/.codex/sessions` or `auth.json`. `~/.codex/log` was empty here and is left out. The Codex app's `~/Library/Caches/com.openai.codex` stays under App caches. |
+| D11 | Cursor's agent? | `~/.local/share/cursor-agent` is the agent's installed versions, not a cache. Old versions only, keeping the one `~/.local/bin/cursor-agent` (or `agent`) points to and the newest, the same as old Claude Code versions. Safe. |
+| D12 | opencode? | Only `~/.local/share/opencode/log` (Safe). Its `storage` holds your sessions. |
+| D13 | Gemini/Antigravity and the Chrome DevTools MCP profile? | One rule, "Caches of browsers AI tools drive": the Chromium cache folders in `~/.gemini/antigravity-browser-profile` and `~/.cache/chrome-devtools-mcp/chrome-profile`, Safe as in System Junk. Owners are Antigravity and Chrome (and Chrome for Testing), because these tools drive Chrome with that profile: an open Chrome blocks them, which can be more than needed but never too little. The profile's folder name is never used as an owner. `~/.gemini/antigravity` (its brain and history) is never offered. |
+| D14 | The Claude app's `~/Library/Caches/com.anthropic.claudefordesktop`? | Stays under App caches (System Junk). Moving it would need a second rule with the same title for 2 MB. |
+| D15 | Show a tool's Temp Files, Caches and Logs separately, as the reference app does? | Yes, as separate rules with their own titles ("Claude Code temp files", "Claude caches", "Claude logs"…). No new screen. |
+| D17 | Block Claude Code temp files while a terminal runs (a `claude` session there isn't an app macOS lists)? | No. Every terminal would then block them, even with no session running. They stay "Check first" (D2), and the rule's text says to finish running sessions first. |
+| D16 | Per-model listing for Ollama and LM Studio with "can this Mac run it"? | Not in this phase. It stays on the reference's gap list. |
+
+## What changed
+
+- `PathGuard(home:applicationFolders:tempFolders:)`, `PathGuard.isOwnPrivateFolder`, `PathGuard.withoutPrivate`.
+  `/tmp` and `/private/tmp` match either way, because Foundation drops `/private` from paths that exist and keeps it
+  for paths that don't (the folder can appear after Dustbunny starts).
+- `Rule.Kind.userTemp(prefix)` and `Rule.Kind.chromiumCaches(roots)`; `Rules.tempFolders(in:)` gives the guard the
+  same folder the rule reads; `ScanEnvironment.tempRoot` (a fake one in tests; `CLI.report` takes it too).
+- The Application Support cache walk is shared: `Scanner.cacheFolders`. `extensions_crx_cache` added to the cache names.
+- New rules: `claude-code-temp`, `claude-code-logs`, `claude-desktop-caches`, `claude-desktop-logs`, `codex-caches`,
+  `cursor-agent-versions`, `opencode-logs`, `ai-browser-caches`. Changed: `logs` skips `Claude`, `app-caches` skips
+  `claude-cli-nodejs`, `app-data-caches` skips `Claude`, `claude-cli-versions` and `codex-runtime-leftovers` are in
+  AI Clutter.
+
+## Tests
+
+- `TempFolderGuardTests` (11): what's inside may move; the folder itself never; other folders in the temp folder
+  and no temp folder at all are refused; group- or other-writable, a link, someone else's (pure check) are refused;
+  both spellings; a folder made after the guard; Put back while it's there and after it's gone; clean and Put back
+  through `Cleaner`.
+- `AIClutterTests` (11): temp items Check first with titles, owners and the guard's yes; a temp folder that isn't only
+  yours isn't read, and another account's isn't either; guard and rule use one folder; the Claude app's caches only
+  under the new rule, Safe or Check first as above, `vm_bundles` never; Claude's logs and Claude Code's logs listed
+  once; no path twice in Smart Scan areas; AI browser profiles give only caches, with owners Chrome doesn't match; a
+  profile folder that is a link isn't read; Cursor Agent keeps linked and newest; Codex sessions and opencode storage
+  stay.
+- `FakeHome`: a fake temp folder, an example for every new rule (so `testEveryRuleFindsItsExample` and
+  `testEveryFindIsSomethingTheGuardAllows` cover them), and AI tools' private files in `privateFiles`.
+- `RulesSafetyTests.safeRules`: the seven new Safe rules.
+- `CLITests.testScanReadsOnlyAndMatchesTheApp` caught `CLI.report` reading the real `/private/tmp` in a test; it now
+  takes the temp root.
+
+Proven by breaking the code: the ownership check (4 failures), `withoutPrivate` (the late folder and spelling tests),
+`Claude` not skipped in app data, `Library/Logs/Claude` and `claude-cli-nodejs` not skipped, the temp folder read
+without its ownership check, folder names as owner hints. Two can't fail in a test: a link in place of a profile
+folder (Foundation doesn't list through one, so the extra check was removed and the test pins that) and a link
+inside the temp folder (a link is under the 1 MB floor; the skip stays, as in every other rule).
+
+## On this Mac (read-only scan, 2026-12-08)
+
+Claude Code temp 1.1 GB (mostly the Claude app's scratch folder `s`), Claude caches 2.7 GB, Claude logs 67 MB,
+Claude Code logs 29 MB, opencode logs 42 MB. All Claude items show as locked while the Claude app is open. No path is
+listed twice.
+
+## Checks only the maintainer can do
+
+- In the app, AI Clutter shows the new groups, and Developer Junk no longer has old Claude Code versions.
+- With the Claude app closed and no Claude Code session running: clean one old Claude Code temp item, then Put back
+  from History.
+
+## Review (2026-12-08)
+
+An independent reviewer read the guard commit and the rules diff for correctness and safety. It found nothing high and
+five medium items, all fixed, each with a test that fails without the fix:
+
+1. **A link named `claude-<uid>` in `/private/tmp`, made by someone else before your folder exists** (after a
+   restart). The guard resolved the link first, so a path through it looked like a path in home and skipped the
+   temp-folder check. The scanner never offered such paths (it reads only your own private folder), but the guard now
+   checks the folder from the path as written, before resolving links (`check` and `checkDestination`). Test:
+   `TempFolderGuardTests.testAFolderThatIsALinkIsRefused`, now with the link pointing into home.
+2. **That test passed without the check** (its target was outside home). Fixed as above.
+3. **`logs` skipped every `Library/Logs/Claude…` folder** (prefix match), so a `ClaudeHelper` folder was found by no
+   rule. Now an exact name (`Rule.skipNames`). Test: `AIClutterTests.testClaudeLogsAreListedOnce`.
+4. **`app-caches` skipped `claude-cli-nodejs…` the same way.** Same fix and test.
+5. **The browser profiles AI tools drive weren't blocked by an open Chrome.** Chrome is now an owner (D13). Test:
+   `AIClutterTests.testBrowserProfilesOfAIToolsGiveOnlyTheirCaches`.
+
+Its question about terminals is D17.
+
+Not run in this session: the `/code-review`, `/simplify` and `/security-review` commands. The independent review
+above covered the same diff for bugs and safety.
+
+## Resume here
+
+Built, tested and reviewed. Committed on `v2`, not pushed and not released. Next: the maintainer's checks above.
