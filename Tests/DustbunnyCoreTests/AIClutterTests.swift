@@ -17,8 +17,8 @@ final class AIClutterTests: XCTestCase {
     // MARK: Claude Code temp files
 
     func testClaudeCodeTempListsEachItemToCheckFirst() async throws {
-        // As Claude Code writes it: every character but letters and digits as "-" (the fake home's path has "_").
-        let homeName = String(h.home.path.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
+        // As Claude Code writes it (the fake home's path has "_"; `testProjectNamesMatchHomesWithDotsAndUnderscores` pins the spelling).
+        let homeName = Scanner.claudeProjectName(h.home.path)
         try h.put("\(homeName)-www-site/tasks/out.txt", in: h.claudeTemp)
         try h.put("\(homeName)/tasks/out.txt", in: h.claudeTemp)
         try h.put("s/scratch/notes.md", in: h.claudeTemp)

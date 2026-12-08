@@ -26,6 +26,8 @@ public struct PathGuard: Sendable {
     /// Your own temporary folders outside home (`/private/tmp/claude-<uid>`). Only what's inside may move, and only
     /// while the folder is a real folder that you own and no one else can write to.
     public let tempFolders: [URL]
+    /// `tempFolders` as `tempKey` spells them.
+    private let tempKeys: [String]
     /// Lowercased: on a case-insensitive disk "~/documents" is Documents.
     private let exactlyProtected: Set<String>
     private let protectedTrees: [(String, String)]
@@ -42,12 +44,13 @@ public struct PathGuard: Sendable {
         // Only folders named for this account (`…-<uid>`) outside home and the Applications folders, judged by the
         // path as written: resolving it would let a link in its place drop it from the list, and a path through that
         // link would then look like a path in home.
-        let inside = self.allowedRoots.map { PathGuard.withoutPrivate($0.path).lowercased() }
+        let inside = self.allowedRoots.map { PathGuard.tempKey($0.path) }
         self.tempFolders = tempFolders.map(\.standardizedFileURL).filter { t in
-            let written = PathGuard.withoutPrivate(t.path).lowercased()
+            let written = PathGuard.tempKey(t.path)
             return t.lastPathComponent.hasSuffix("-\(getuid())")
                 && !inside.contains { written == $0 || PathGuard.isInside(written, $0) || PathGuard.isInside($0, written) }
         }
+        self.tempKeys = self.tempFolders.map { PathGuard.tempKey($0.path) }
 
         let topLevel = ["Library", "Library/Application Support", "Library/Caches", "Library/Logs",
                         "Library/Developer", "Library/Developer/Xcode", "Library/Preferences",
@@ -113,6 +116,16 @@ public struct PathGuard: Sendable {
         return path
     }
 
+    /// How temp folders and the paths in them are compared: without `/private`, and lowercased, as everywhere in the
+    /// guard (on a case-insensitive disk CLAUDE-501 is claude-501).
+    static func tempKey(_ path: String) -> String { withoutPrivate(path).lowercased() }
+
+    /// The temp folder `path` lies inside, if any.
+    private func tempFolder(containing path: String) -> URL? {
+        let key = PathGuard.tempKey(path)
+        return tempKeys.firstIndex { PathGuard.isInside(key, $0) }.map { tempFolders[$0] }
+    }
+
     /// True for a real folder (not a link) owned by `uid` that only its owner can write to. In a folder everyone
     /// can write to, like `/private/tmp`, anyone could make a `claude-<uid>` first; a folder like that is never used.
     public static func isOwnPrivateFolder(_ url: URL, uid: uid_t = getuid()) -> Bool {
@@ -154,13 +167,9 @@ public struct PathGuard: Sendable {
     @discardableResult
     public func check(_ url: URL) throws -> URL {
         // Gone is gone, whatever folder it was in (the temp folder may be gone with it): "already gone", not refused.
-        var here = stat()
-        guard lstat(url.standardizedFileURL.path, &here) == 0 else { throw GuardError.missing }
+        guard Cleaner.fileID(url.standardizedFileURL.path) != nil else { throw GuardError.missing }
         try checkTempSpelling(url)
-        let r = PathGuard.resolveParent(url)
-        var st = stat()
-        guard lstat(r.path, &st) == 0 else { throw GuardError.missing }
-        return try verdict(r, destination: false)
+        return try verdict(PathGuard.resolveParent(url), destination: false)
     }
 
     /// Throws unless something may be put back at `url`, which doesn't need to exist yet.
@@ -175,19 +184,14 @@ public struct PathGuard: Sendable {
     /// can put a link named `claude-<uid>` in `/private/tmp`, and resolving it would make the path look like a
     /// path in home.
     private func checkTempSpelling(_ url: URL) throws {
-        let p = PathGuard.withoutPrivate(url.standardizedFileURL.path).lowercased()
-        if let temp = tempFolders.first(where: { PathGuard.isInside(p, PathGuard.withoutPrivate($0.path).lowercased()) }),
-           !PathGuard.isOwnPrivateFolder(temp) {
+        if let temp = tempFolder(containing: url.standardizedFileURL.path), !PathGuard.isOwnPrivateFolder(temp) {
             throw GuardError.tempFolderNotYours
         }
     }
 
     private func verdict(_ r: URL, destination: Bool) throws -> URL {
         let p = r.path
-        // Lowercased, as everywhere in the guard: on a case-insensitive disk CLAUDE-501 is claude-501.
-        let temp = tempFolders.first {
-            PathGuard.isInside(PathGuard.withoutPrivate(p).lowercased(), PathGuard.withoutPrivate($0.path).lowercased())
-        }
+        let temp = tempFolder(containing: p)
         guard temp != nil || allowedRoots.contains(where: { PathGuard.isInside(p, $0.path) }) else {
             throw GuardError.outsideAllowedFolders
         }
@@ -195,9 +199,8 @@ public struct PathGuard: Sendable {
         if let temp {
             // The name matches in any letter case, so the folder the path goes through must be the temp folder
             // itself: on a case-sensitive disk, CLAUDE-501 next to claude-501 is someone else's.
-            let depth = URL(fileURLWithPath: PathGuard.withoutPrivate(temp.path)).pathComponents.count
             // Both without "/private": Foundation keeps it on a path whose folders are gone (Put back).
-            let through = NSString.path(withComponents: Array(URL(fileURLWithPath: PathGuard.withoutPrivate(p)).pathComponents.prefix(depth)))
+            let through = String(PathGuard.withoutPrivate(p).prefix(PathGuard.withoutPrivate(temp.path).count))
             guard PathGuard.isOwnPrivateFolder(temp), PathGuard.isSameFolder(through, temp.path) else {
                 throw GuardError.tempFolderNotYours
             }

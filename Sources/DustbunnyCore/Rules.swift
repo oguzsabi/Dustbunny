@@ -70,7 +70,7 @@ public struct Rule: Sendable, Identifiable {
     public let minBytes: Int64
     /// For `.children`: names to leave out (prefix match).
     public let skipPrefixes: [String]
-    /// For `.children`: names to leave out, exactly (another rule lists them).
+    /// For `.children`: names to leave out, in any letter case (another rule lists them). Stored lowercased.
     public let skipNames: Set<String>
     /// For `.children`: if set, only names starting with one of these.
     public let onlyPrefixes: [String]
@@ -88,7 +88,7 @@ public struct Rule: Sendable, Identifiable {
         self.owners = owners
         self.minBytes = minBytes
         self.skipPrefixes = skipPrefixes
-        self.skipNames = skipNames
+        self.skipNames = Set(skipNames.map { $0.lowercased() })
         self.onlyPrefixes = onlyPrefixes
     }
 }
@@ -274,8 +274,8 @@ public enum Rules {
     public static let systemTemp = URL(fileURLWithPath: "/private/tmp")
 
     /// Your own folder in `tempRoot` that a `.userTemp` rule names.
-    public static func userTempFolder(_ prefix: String, in tempRoot: URL, uid: uid_t = getuid()) -> URL {
-        tempRoot.appendingPathComponent("\(prefix)\(uid)")
+    public static func userTempFolder(_ prefix: String, in tempRoot: URL) -> URL {
+        tempRoot.appendingPathComponent("\(prefix)\(getuid())")
     }
 
     /// Every folder outside home the rules look in, for `PathGuard`.

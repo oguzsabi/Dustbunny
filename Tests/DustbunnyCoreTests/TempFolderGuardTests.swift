@@ -21,8 +21,8 @@ final class TempFolderGuardTests: XCTestCase {
         if sensitive == true { throw XCTSkip("these cases need a case-insensitive disk") }
     }
 
-    func assertGuardRefuses(_ url: URL, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertThrowsError(try h.pathGuard.check(url), url.path, file: file, line: line)
+    func assertGuardRefuses(_ url: URL, by g: PathGuard? = nil, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try (g ?? h.pathGuard).check(url), url.path, file: file, line: line)
     }
 
     func testWhatsInsideMayMove() throws {
@@ -77,11 +77,7 @@ final class TempFolderGuardTests: XCTestCase {
         let asked: [URL] = [h.home, h.home.appendingPathComponent("Library/Caches/x-\(getuid())"), h.apps, h.root, mine]
         let g = PathGuard(home: h.home, applicationFolders: [h.apps], tempFolders: asked + [h.claudeTemp])
         XCTAssertEqual(g.tempFolders.map(\.lastPathComponent), [h.claudeTemp.lastPathComponent])
-        assertRefused(g, mine.appendingPathComponent("a/file"))
-    }
-
-    func assertRefused(_ g: PathGuard, _ url: URL, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertThrowsError(try g.check(url), url.path, file: file, line: line)
+        assertGuardRefuses(mine.appendingPathComponent("a/file"), by: g)
     }
 
     // Spelled differently, the folder a path goes through must still be the temp folder on disk.
@@ -160,10 +156,6 @@ final class TempFolderGuardTests: XCTestCase {
             let deep = URL(fileURLWithPath: spelled).appendingPathComponent("gone/deeper/out.txt")
             XCTAssertNoThrow(try h.pathGuard.checkDestination(deep), deep.path)
         }
-    }
-
-    func testPutBackWhileTheFolderIsThere() throws {
-        XCTAssertNoThrow(try h.pathGuard.checkDestination(h.claudeTemp.appendingPathComponent("gone/out.txt")))
     }
 
     // macOS empties /private/tmp on restart. Put back doesn't make the folder again (it would be readable by others).

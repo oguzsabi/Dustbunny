@@ -88,7 +88,7 @@ public struct Scanner: Sendable {
         return items.compactMap { item in
             let name = item.lastPathComponent
             // Names another rule lists, in any letter case: on most Macs "claude" and "Claude" are one folder.
-            if name == ".DS_Store" || rule.skipNames.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame })
+            if name == ".DS_Store" || rule.skipNames.contains(name.lowercased())
                 || rule.skipPrefixes.contains(where: { name.hasPrefix($0) }) { return nil }
             if !rule.onlyPrefixes.isEmpty && !rule.onlyPrefixes.contains(where: { name.hasPrefix($0) }) { return nil }
             if isSymlink(item) { return nil }
@@ -323,6 +323,7 @@ public struct Scanner: Sendable {
             guard depth <= 4,
                   let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys, options: [])
             else { return }
+            let here = Set(items.map(\.lastPathComponent))
             for item in items {
                 let name = item.lastPathComponent
                 if name.hasPrefix(".") { continue }
@@ -335,8 +336,7 @@ public struct Scanner: Sendable {
                     let size = DiskSize.allocated(item)
                     guard size >= rule.minBytes else { continue }
                     // Chromium's cache folders are certain. A plain "Cache" is only certain next to them.
-                    let siblings = Set((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
-                    let sure = name != "Cache" || !siblings.isDisjoint(with: Scanner.chromiumMarkers)
+                    let sure = name != "Cache" || !here.isDisjoint(with: Scanner.chromiumMarkers)
                     out.append(finding(rule, item, title: "\(owners.joined(separator: " › ")) · \(name)", bytes: size,
                                        safety: sure ? .safe : .review,
                                        ownerHints: isAppData ? Array(owners.prefix(2)) : rule.owners))

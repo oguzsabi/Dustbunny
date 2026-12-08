@@ -222,6 +222,40 @@ Two minor findings, both fixed:
 Traced clean: every caller of `check` and `checkDestination` (Clean up, journal companions, Put back, the Space
 Map's pick check); the owner hints that moved with each rule; the removed skips and the area move.
 
+## Simplify (2026-12-08, `/simplify`)
+
+Four angles (reuse, simplification, efficiency, altitude). No behaviour change; applied:
+
+- `PathGuard`: one comparison key for temp paths (`tempKey`: no `/private`, lowercased), worked out once per temp
+  folder in `init`, and one lookup (`tempFolder(containing:)`) shared by the check on the path as written and the
+  check on the resolved path. `check` asks whether the item exists once (`Cleaner.fileID`), not twice. The folder a
+  path goes through is a string prefix, not a round trip through path components.
+- `Rule.skipNames` is stored lowercased and looked up in the set; the cache walk reuses the folder listing it already
+  has for the Chromium-marker test instead of listing the folder again for each cache.
+- `ScanEnvironment.live` takes `tempRoot`, so the CLI builds its scan environment in one expression.
+- `Rules.userTempFolder` lost a `uid` parameter nobody passed.
+- Tests: one refusal helper instead of two; the Claude Code temp test uses `Scanner.claudeProjectName` (pinned by its
+  own test); `testPutBackWhileTheFolderIsThere` removed (the spelled-with-`/private` Put back test covers it).
+
+Mutation check after the refactor, each restored: the check on the path as written off (3 failures), the
+through-folder keeping `/private` (1), the key not lowercased (1), the same-folder check off (caught by the opt-in
+`CaseSensitiveTempTests`, 2 failures; a case-insensitive disk can't hold the twin folder).
+
+Skipped, with reason:
+
+- Building `userTemp` on `children` (titles, owner hints and the cache-with-your-work notes all differ; the closure
+  flags would cost more than the short loop).
+- A shared dev+inode helper with Duplicates and SimilarImages, and `FakeHome.link(in:)`: outside this change.
+- Replacing `skipNames` and `appDataSkip` with a general "another rule lists it" pass in `Scanner.scan`: a bigger
+  change to every rule's results; worth its own phase if more rules overlap.
+- Splitting the `isAppData` flag of the cache walk, and gathering the temp-folder ideas into one type: two call
+  sites, acceptable as is.
+- One `lstat` of the temp folder for owner, mode and identity (three now): named helpers read better, and the cost is
+  tiny next to a move.
+
+Checks: `swift build` no warnings; `swift test` 183 core (4 skipped) and 59 monitor, 0 failures; opt-in
+`CaseSensitiveTempTests` passes.
+
 ## Resume here
 
-Built, tested and reviewed. Committed on `v2`, not pushed and not released. Next: the maintainer's checks above.
+Built, tested, reviewed and simplified. Committed on `v2`, not pushed and not released. Next: the maintainer's checks above.

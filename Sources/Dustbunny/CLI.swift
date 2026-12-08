@@ -154,11 +154,9 @@ enum CLI {
                        protected: @escaping (URL) -> Bool = MoveCheck.needsPassword, now: Date = Date()) -> ScanReport {
         let roots = AppModel.savedProjectRoots(settings, home: home)
         let hidden = AppModel.savedIgnored(settings)
-        var live = ScanEnvironment.live(home: home,
-                                        applicationFolders: applicationFolders ?? AppModel.applicationFolders(home: home),
-                                        projectRoots: roots, fullDiskAccess: fullDiskAccess)
-        live.tempRoot = tempRoot
-        let env = live
+        let env = ScanEnvironment.live(home: home,
+                                       applicationFolders: applicationFolders ?? AppModel.applicationFolders(home: home),
+                                       projectRoots: roots, fullDiskAccess: fullDiskAccess, tempRoot: tempRoot)
         let rules = Rules.all.filter { areas.contains($0.area) }
         let found = AppModel.stillThere(wait { await Scanner(env: env).scan(rules) })
         let lockedBy = { (f: Finding) in RunningAppMatcher.blockingApp(for: f.ownerHints, running: running) }
