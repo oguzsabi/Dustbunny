@@ -256,6 +256,23 @@ Skipped, with reason:
 Checks: `swift build` no warnings; `swift test` 183 core (4 skipped) and 59 monitor, 0 failures; opt-in
 `CaseSensitiveTempTests` passes.
 
+## Security review (2026-12-08, `/security-review`)
+
+No findings. Checked against another account on the same Mac, which can make anything in `/private/tmp`:
+
+- A link named `claude-<uid>` (or `CLAUDE-<uid>`) into home: the scan finds nothing (`lstat` sees a link), and Clean
+  up and Put back refuse it on the path as written, before links are resolved.
+- A folder of theirs, or one others can write to, made before yours: refused on owner and mode, at scan and at move.
+- A twin folder in other letters on a case-sensitive disk: the folder a path goes through must be the temp folder
+  itself (device and file number); lowercasing can't shift where that folder ends, and a mismatch refuses.
+- `..` and `/private` spellings: removed or matched before any check.
+- A swap between the check and the move: once the folder is yours and only you can write to it, no one else can
+  change what's inside, or rename or replace it (`/private/tmp` is sticky).
+- Put back after a restart into a folder someone else made: refused before any folder is made or anything moves.
+- Every protected-folder check still runs on the resolved path; the temp folder only stands in for "inside home".
+- The new pre-picked rules point only at caches and logs in home, and the Claude walk never enters its sessions,
+  agent sessions, VM or shadow-git folders. Claude Code temp files stay Check first.
+
 ## Resume here
 
-Built, tested, reviewed and simplified. Committed on `v2`, not pushed and not released. Next: the maintainer's checks above.
+Built, tested, reviewed, simplified and security-reviewed. Committed on `v2`, not pushed and not released. Next: the maintainer's checks above.
