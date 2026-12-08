@@ -12,9 +12,22 @@ struct DustBunny: View {
     private let furShade = Color.dynamic(light: 0xD3C8EE, dark: 0xB7A9DD)
     private let earInner = Color(hex: 0xFFB3CB)
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    private var moving: Bool { animated && !reduceMotion }
+
     var body: some View {
+        if moving {
+            Moving(motion: .float(amplitude: size * 0.03, period: mood == .busy ? 0.6 : 3.2)) {
+                art.animation(.spring, value: size)
+            }
+        } else {
+            art
+        }
+    }
+
+    private var art: some View {
         let s = size
-        ZStack {
+        return ZStack {
             ear.rotationEffect(.degrees(mood == .sleepy ? -35 : -16), anchor: .bottom)
                 .offset(x: -s * 0.2, y: -s * 0.43)
             ear.rotationEffect(.degrees(mood == .sleepy ? 35 : 16), anchor: .bottom)
@@ -42,7 +55,7 @@ struct DustBunny: View {
             face(s)
                 .offset(y: s * 0.03)
 
-            if mood == .happy { Sparkles(size: s) }
+            if mood == .happy { Sparkles(size: s, moving: moving) }
             if mood == .sleepy {
                 Text("z z")
                     .font(.rounded(s * 0.12, .bold))
@@ -51,7 +64,6 @@ struct DustBunny: View {
             }
         }
         .frame(width: s * 1.15, height: s * 1.25)
-        .modifier(Bob(amplitude: s * 0.03, period: mood == .busy ? 0.6 : 3.2, on: animated))
         .accessibilityLabel("Dusty the dust bunny")
     }
 
@@ -66,8 +78,8 @@ struct DustBunny: View {
     private func face(_ s: CGFloat) -> some View {
         // Only tick the clock when the eyes can blink: happy and sleepy eyes don't.
         if animated && mood != .happy && mood != .sleepy {
-            TimelineView(.periodic(from: .now, by: 0.15)) { ctx in
-                faceParts(s, blinking: ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 4.2) < 0.18)
+            TimelineView(BlinkSchedule()) { ctx in
+                faceParts(s, blinking: BlinkSchedule.isBlinking(at: ctx.date))
             }
         } else {
             faceParts(s, blinking: false)
@@ -143,45 +155,34 @@ struct Arc: Shape {
     }
 }
 
+/// Four sparkles around a happy Dusty. They twinkle when Dusty moves, and hold still at full size otherwise
+/// (the app icon and the small mascots are drawn this way).
 struct Sparkles: View {
     let size: CGFloat
+    var moving = true
+
     var body: some View {
-        TimelineView(.animation) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
-            ZStack {
-                spark(0.13, x: -0.52, y: -0.32, color: Theme.butter, phase: 0, t: t)
-                spark(0.09, x: 0.5, y: -0.45, color: Theme.pink, phase: 0.3, t: t)
-                spark(0.11, x: 0.55, y: 0.2, color: Theme.mint, phase: 0.6, t: t)
-                spark(0.07, x: -0.5, y: 0.3, color: Theme.lavender, phase: 0.9, t: t)
-            }
+        ZStack {
+            spark(0.13, x: -0.52, y: -0.32, color: Theme.butter, lead: 0)
+            spark(0.09, x: 0.5, y: -0.45, color: Theme.pink, lead: 0.3)
+            spark(0.11, x: 0.55, y: 0.2, color: Theme.mint, lead: 0.6)
+            spark(0.07, x: -0.5, y: 0.3, color: Theme.lavender, lead: 0.9)
         }
     }
 
-    private func spark(_ k: CGFloat, x: CGFloat, y: CGFloat, color: Color, phase: Double, t: Double) -> some View {
-        let v = (sin((t + phase) * 2 * .pi / 1.8) + 1) / 2
-        return Image(systemName: "sparkle")
+    @ViewBuilder
+    private func spark(_ k: CGFloat, x: CGFloat, y: CGFloat, color: Color, lead: Double) -> some View {
+        let image = Image(systemName: "sparkle")
             .font(.system(size: size * k, weight: .bold))
             .foregroundStyle(color)
-            .scaleEffect(0.5 + 0.5 * v)
-            .opacity(0.4 + 0.6 * v)
-            .offset(x: size * x, y: size * y)
-    }
-}
-
-/// Gentle up-and-down float, driven by the clock so it never drifts with layout changes.
-struct Bob: ViewModifier {
-    let amplitude: CGFloat
-    let period: Double
-    let on: Bool
-    func body(content: Content) -> some View {
-        if on {
-            TimelineView(.animation) { ctx in
-                let t = ctx.date.timeIntervalSinceReferenceDate
-                content.offset(y: amplitude * sin(t * 2 * .pi / period))
+        Group {
+            if moving {
+                Moving(motion: .twinkle(period: 1.8, lead: lead)) { image }
+            } else {
+                image
             }
-        } else {
-            content
         }
+        .offset(x: size * x, y: size * y)
     }
 }
 
@@ -196,5 +197,38 @@ struct AppIconArt: View {
             DustBunny(mood: .happy, size: 560, animated: false).offset(y: 50)
         }
         .frame(width: 1024, height: 1024)
+    }
+}
+
+/// When Dusty's eyes close: for 0.18 s every 4.2 s. The timeline only wakes at the start and end of each blink,
+/// so the open-eyed face isn't redrawn between blinks.
+struct BlinkSchedule: TimelineSchedule {
+    static let every: TimeInterval = 4.2
+    static let length: TimeInterval = 0.18
+    /// Wake just after each change, so rounding at the exact moment can't show the old face for a whole cycle.
+    static let settle: TimeInterval = 0.001
+
+    static func isBlinking(at date: Date) -> Bool {
+        let t = date.timeIntervalSinceReferenceDate
+        return t - (t / every).rounded(.down) * every < length
+    }
+
+    /// The moments the face changes, from `start` on: each blink's start and end.
+    func entries(from start: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        let t = start.timeIntervalSinceReferenceDate
+        var cycle = (t / Self.every).rounded(.down)
+        var closing = true
+        var first = true
+        return AnyIterator {
+            if first {
+                first = false
+                return start
+            }
+            while true {
+                let next = cycle * Self.every + (closing ? 0 : Self.length) + Self.settle
+                if closing { closing = false } else { closing = true; cycle += 1 }
+                if next > t { return Date(timeIntervalSinceReferenceDate: next) }
+            }
+        }
     }
 }

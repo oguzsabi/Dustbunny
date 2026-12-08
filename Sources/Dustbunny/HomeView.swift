@@ -190,18 +190,20 @@ struct IconBlob: View {
     }
 }
 
+/// Two rings that grow out of the scan button and fade, one each second. Hidden with Reduce Motion.
 struct PulseRings: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        TimelineView(.animation) { ctx in
-            let t = ctx.date.timeIntervalSinceReferenceDate
+        if !reduceMotion {
             ZStack {
                 ForEach(0..<2, id: \.self) { i in
-                    let p = ((t + Double(i)) / 2).truncatingRemainder(dividingBy: 1)
-                    Circle()
-                        .stroke(Theme.lavender.opacity(0.35), lineWidth: 2)
-                        .frame(width: 132, height: 132)
-                        .scaleEffect(1 + 0.4 * p)
-                        .opacity(1 - p)
+                    Moving(motion: .ripple(period: 2, lead: Double(i))) {
+                        Circle()
+                            .stroke(Theme.lavender.opacity(0.35), lineWidth: 2)
+                            .frame(width: 132, height: 132)
+                            .padding(2)
+                    }
                 }
             }
         }
