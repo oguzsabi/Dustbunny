@@ -42,12 +42,12 @@ enum ProcessOrigin: Equatable {
         var bundleName: (String) -> String
     }
 
-    /// An app helper is named by the outermost app around it; then the first open app among the process's
+    /// One of your processes inside an app is named by the outermost app around it; then the first open app among the process's
     /// parents; then macOS's own folders; then the account it runs as.
     static func of(_ p: ProcessSample, in c: Context) -> ProcessOrigin {
         if p.uid == c.me, c.appName(p.pid) != nil { return .app }
         let starter = openAppAmongParents(of: p, in: c)
-        if let path = p.path, !ProcessPaths.isSystem(path), let bundle = ProcessPaths.outermostApp(path),
+        if p.uid == c.me, let path = p.path, !ProcessPaths.isSystem(path), let bundle = ProcessPaths.outermostApp(path),
            !ProcessPaths.isMainExecutable(path, of: bundle) {
             // Started by its own app (a browser's tab): said once. By another (Xcode's compiler run from
             // Terminal): both, compared by bundle, since an app's name and its bundle's can differ.
@@ -180,7 +180,8 @@ struct ProcessGroup: Identifiable, Equatable {
             let key: String
             switch o {
             case .app: key = p.path.flatMap(ProcessPaths.outermostApp) ?? "pid:\(p.pid)"
-            case .partOf(_, let bundle, _): key = bundle
+            // Work another app started stays on its own row: quitting the bundle's app wouldn't stop it.
+            case .partOf(_, let bundle, nil): key = bundle
             default: key = "pid:\(p.pid)"
             }
             if var g = groups[key] {

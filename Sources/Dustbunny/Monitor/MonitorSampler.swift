@@ -230,6 +230,9 @@ final class SamplingEngine: @unchecked Sendable {
         let cpu = CPUSnapshot(load: load, loadAverage: CPUReader.loadAverage(), logicalCores: CPUReader.logicalCores,
                               performanceCores: CPUReader.performanceCores, efficiencyCores: CPUReader.efficiencyCores,
                               bootDate: CPUReader.bootDate())
+        // Energy is a difference between two readings; one taken before a gap would turn "right now" into an
+        // average over the gap, so readings are kept only while processes are sampled.
+        if !features.contains(.processes) { energyMarks = [:] }
         return Result(
             memory: MemoryReader.read(),
             cpu: cpu,

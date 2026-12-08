@@ -551,7 +551,7 @@ struct TopProcessList: View {
         init(processes: [ProcessSample]) {
             var apps: [Int32: NSRunningApplication] = [:]
             for a in NSWorkspace.shared.runningApplications
-            where Self.isVisibleApp(policy: a.activationPolicy, bundlePath: a.bundleURL?.path) {
+            where Self.isVisibleApp(policy: a.activationPolicy, bundlePath: Self.bundlePath(a.bundleURL)) {
                 apps[a.processIdentifier] = a
             }
             self.apps = apps
@@ -560,20 +560,28 @@ struct TopProcessList: View {
             context = ProcessOrigin.Context(
                 me: getuid(), parents: parents,
                 appName: { pid in apps[pid].map { $0.localizedName ?? $0.bundleURL?.deletingPathExtension().lastPathComponent ?? "an app" } },
-                appBundle: { apps[$0]?.bundleURL?.path },
+                appBundle: { Self.bundlePath(apps[$0]?.bundleURL) },
                 bundleName: Self.bundleName)
         }
 
         func appPID(_ bundle: String) -> Int32? {
-            apps.values.first { $0.bundleURL?.path == bundle }?.processIdentifier
+            apps.values.first { Self.bundlePath($0.bundleURL) == bundle }?.processIdentifier
         }
 
         /// Dock apps, and menu bar apps that aren't part of macOS (Control Center and the like have no Quit).
+        /// The app's bundle with links resolved, as the kernel reports its processes' paths, so an app opened
+        /// through a linked folder still matches its helpers.
+        nonisolated static func bundlePath(_ url: URL?) -> String? {
+            url?.resolvingSymlinksInPath().path
+        }
+
         nonisolated static func isVisibleApp(policy: NSApplication.ActivationPolicy, bundlePath: String?) -> Bool {
             switch policy {
             case .regular: return true
             case .accessory:
-                guard let bundlePath else { return false }
+                // A menu bar helper inside another app (a browser's or chat app's helper) is part of that app.
+                guard let bundlePath, ProcessPaths.outermostApp(bundlePath + "/Contents/MacOS/x") == bundlePath
+                else { return false }
                 return !ProcessPaths.isSystem(bundlePath)
             default: return false
             }

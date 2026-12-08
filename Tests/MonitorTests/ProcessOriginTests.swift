@@ -219,6 +219,35 @@ final class ProcessOriginTests: XCTestCase {
         XCTAssertFalse(L.isVisibleApp(policy: .prohibited, bundlePath: "/Applications/Background.app"))
     }
 
+    // Code review: Chrome's and Claude's helpers register as menu bar apps, so they showed as apps of their own and
+    // Quit asked only the helper. A Dock app inside another (Xcode's Simulator) is still an app of its own.
+    func testAMenuBarHelperInsideAnAppIsPartOfIt() {
+        typealias L = TopProcessList.Lookup
+        XCTAssertFalse(L.isVisibleApp(policy: .accessory,
+                                      bundlePath: chrome + "/Contents/Frameworks/F.framework/Helpers/Google Chrome Helper (Aperitif).app"))
+        XCTAssertTrue(L.isVisibleApp(policy: .regular,
+                                     bundlePath: "/Applications/Xcode.app/Contents/Developer/Applications/Simulator.app"))
+    }
+
+    // Code review: bundles were compared as written, so an app opened through a linked folder didn't match the
+    // real paths the kernel gives for its helpers.
+    func testAnAppsBundleIsMatchedWithLinksResolved() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("db-link-\(UUID().uuidString)")
+        let real = dir.appendingPathComponent("real/Foo.app"), link = dir.appendingPathComponent("Linked")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real.deletingLastPathComponent())
+        let viaLink = link.appendingPathComponent("Foo.app")
+        XCTAssertEqual(TopProcessList.Lookup.bundlePath(viaLink), real.resolvingSymlinksInPath().path)
+        XCTAssertNotEqual(viaLink.path, real.resolvingSymlinksInPath().path, "the link really is another path")
+    }
+
+    // Security review hardening: another account's process inside an app isn't labelled as part of that app.
+    func testAnotherAccountsProcessInAnAppIsntPartOfIt() {
+        let rootHelper = sample(806, uid: 0, path: "/Applications/Foo.app/Contents/Library/LaunchServices/com.foo.helper")
+        XCTAssertEqual(ProcessOrigin.of(rootHelper, in: context()), .otherAccount(root: true))
+    }
+
     // MARK: Energy
 
     func testWatts() {
@@ -254,5 +283,28 @@ final class ProcessOriginTests: XCTestCase {
         XCTAssertEqual(groups[0].energyWatts, 3)
         XCTAssertEqual(groups[0].cpu, 15)
         XCTAssertEqual(groups[1].members.map(\.pid), [700], "a command stays on its own, not in Terminal's group")
+    }
+
+    // Code review: a compiler Terminal started was added to Xcode's energy row, whose Quit wouldn't stop it.
+    func testWorkAnotherAppStartedIsntInTheBundlesGroup() {
+        let xcode = "/Applications/Xcode.app", xcodePID: Int32 = 450
+        let c = context(extraApps: [xcodePID: ("Xcode", xcode)])
+        let app = sample(xcodePID, path: xcode + "/Contents/MacOS/Xcode", watts: 1)
+        let indexer = sample(703, ppid: xcodePID, path: xcode + "/Contents/SharedFrameworks/x.framework/sourcekitd", watts: 1)
+        let compiler = sample(702, ppid: 600, path: xcode + "/Contents/Developer/usr/bin/swift-frontend", watts: 9)
+        let groups = ProcessGroup.byApp([app, indexer, compiler]) { ProcessOrigin.of($0, in: c) }
+        XCTAssertEqual(groups.map { $0.members.map(\.pid) }, [[xcodePID, 703], [702]])
+    }
+
+    // Code review: energy readings kept while no window sampled processes made the next figure an average
+    // over the gap.
+    func testEnergyStartsAfreshAfterAGap() async {
+        let engine = SamplingEngine()
+        _ = await engine.sample([.processes], resetBaselines: true)
+        _ = await engine.sample([], resetBaselines: false)
+        let after = await engine.sample([.processes], resetBaselines: false)
+        XCTAssertEqual(after.processes?.compactMap(\.energyWatts), [], "no figure from a reading before the gap")
+        let next = await engine.sample([.processes], resetBaselines: false)
+        XCTAssertFalse(next.processes?.compactMap(\.energyWatts).isEmpty ?? true, "figures again on the next reading")
     }
 }
