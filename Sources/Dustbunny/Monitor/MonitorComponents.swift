@@ -224,6 +224,8 @@ struct HistoryChart: View {
     /// Times under the chart, for the longer history.
     var showTime = false
     var emptyText = "Gathering a few samples…"
+    /// Points further apart than this aren't joined (the Mac slept, or Dustbunny wasn't running).
+    var breakAfter: TimeInterval?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -244,13 +246,15 @@ struct HistoryChart: View {
     private var chart: some View {
         Chart {
             ForEach(series) { s in
+                let parts = Self.segments(s.points, breakAfter: breakAfter)
                 ForEach(s.points) { p in
+                    let part = "\(s.id)#\(parts[p.date] ?? 0)"
                     AreaMark(x: .value("Time", p.date), y: .value("Value", p.value),
-                             series: .value("Series", s.id), stacking: .unstacked)
+                             series: .value("Series", part), stacking: .unstacked)
                         .foregroundStyle(LinearGradient(colors: [s.color.opacity(0.3), s.color.opacity(0.02)],
                                                         startPoint: .top, endPoint: .bottom))
                         .interpolationMethod(.catmullRom)
-                    LineMark(x: .value("Time", p.date), y: .value("Value", p.value), series: .value("Series", s.id))
+                    LineMark(x: .value("Time", p.date), y: .value("Value", p.value), series: .value("Series", part))
                         .foregroundStyle(s.color)
                         .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round))
                         .interpolationMethod(.catmullRom)
@@ -284,6 +288,19 @@ struct HistoryChart: View {
                 Text(emptyText).font(.rounded(12)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
             }
         }
+    }
+
+    /// Which stretch each point belongs to: a new one starts after a gap longer than `breakAfter`.
+    static func segments(_ points: [HistoryPoint], breakAfter: TimeInterval?) -> [Date: Int] {
+        var out: [Date: Int] = [:]
+        var part = 0
+        var last: Date?
+        for p in points.sorted(by: { $0.date < $1.date }) {
+            if let breakAfter, let last, p.date.timeIntervalSince(last) > breakAfter { part += 1 }
+            out[p.date] = part
+            last = p.date
+        }
+        return out
     }
 
     private var maxValue: Double {
@@ -366,8 +383,9 @@ struct TopProcessList: View {
         let quit: QuitTarget?
         var ended = false
 
-        /// The same process (or app) across updates: a process ID reused by another program is another row.
-        var key: String { "\(id)|\(path ?? name)" }
+        /// The same process (or app) across updates: a process ID reused by another program is another row. An
+        /// app's group is its bundle, whichever of its processes leads it.
+        var key: String { id.hasPrefix("/") ? id : "\(id)|\(path ?? name)" }
 
         /// A frozen row whose process is gone: kept in its place, with no figure and no Quit.
         var endedCopy: Row {

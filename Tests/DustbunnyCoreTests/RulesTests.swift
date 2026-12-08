@@ -36,8 +36,9 @@ final class RulesTests: XCTestCase {
     var pathGuard: PathGuard { PathGuard(home: home, applicationFolders: []) }
 
     func testUsageHistoryListsOnlyItsReadingFilesAsCheckFirst() async throws {
-        try file("Library/Application Support/Dustbunny/Usage History/usage-1765000000.json", bytes: 300)
+        try file("Library/Application Support/Dustbunny/Usage History/usage-1765000000.json", bytes: 20_000)
         try file("Library/Application Support/Dustbunny/Usage History/notes.txt", bytes: 300)   // not ours
+        try file("Library/Application Support/Dustbunny/Usage History/usage-1.json", bytes: 2)  // cleared: "[]"
         try file("Library/Application Support/Dustbunny/history.json", bytes: 300)              // Put back list
         let found = await scan("dustbunny-usage-history")
         XCTAssertEqual(found.map { $0.url.lastPathComponent }, ["usage-1765000000.json"])

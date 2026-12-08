@@ -213,8 +213,9 @@ enum UsageMath {
         case .cpu: return average(\.cpu).map { $0 * Double(cores) * 100 }
         case .memory: return average(\.memory)
         case .energy:
-            let known = periods.compactMap { p in p.watts.map { max(0, -$0) * p.seconds } }
-            return known.isEmpty ? nil : known.reduce(0, +)
+            // Apps are measured plugged in too, so the Mac's total only compares when it ran on battery throughout.
+            guard !periods.isEmpty, periods.allSatisfy({ ($0.watts ?? 0) < 0 }) else { return nil }
+            return periods.reduce(0) { $0 - $1.watts! * $1.seconds }
         case .network: return periods.isEmpty ? nil : periods.reduce(0) { $0 + $1.netIn + $1.netOut }
         }
     }
@@ -243,7 +244,8 @@ enum UsageMath {
                 switch metric {
                 case .cpu: value = p.cpu.map { $0 * Double(cores) * 100 }
                 case .memory: value = p.memory
-                case .energy: value = p.watts.map { max(0, -$0) }
+                // Only while on battery: a plugged-in period has no draw to show, not a draw of zero.
+                case .energy: value = p.watts.flatMap { $0 < 0 ? -$0 : nil }
                 case .network: value = (p.netIn + p.netOut) / p.seconds
                 }
             }

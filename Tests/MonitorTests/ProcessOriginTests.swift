@@ -310,6 +310,17 @@ final class ProcessOriginTests: XCTestCase {
 
     // MARK: Freeze
 
+    func testAFrozenAppRowStaysWhenItsLeadProcessChanges() {
+        // Chrome's helpers led the group; then Chrome itself opened and leads it.
+        let frozen = [row("/Applications/Google Chrome.app", "Google Chrome",
+                          path: "/Applications/Google Chrome.app/Contents/Frameworks/Helper", value: "1 KB/s")]
+        let live = [row("/Applications/Google Chrome.app", "Google Chrome",
+                        path: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", value: "5 KB/s")]
+        let shown = TopProcessList.frozenRows(frozen, live: live)
+        XCTAssertEqual(shown.map(\.value), ["5 KB/s"])
+        XCTAssertFalse(shown[0].ended)
+    }
+
     private func row(_ id: String, _ name: String, path: String?, value: String) -> TopProcessList.Row {
         TopProcessList.Row(id: id, name: name, value: value, note: nil, path: path, icon: nil, systemIcon: false, quit: nil)
     }

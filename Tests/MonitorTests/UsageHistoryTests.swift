@@ -191,8 +191,9 @@ final class UsageHistoryTests: XCTestCase {
         // CPU: the average of the periods that have it, in % of one core over 8 cores.
         XCTAssertEqual(try XCTUnwrap(UsageMath.total(ps, .cpu, cores: 8)), (0.25 + 0.5) / 2 * 800, accuracy: 1e-9)
         XCTAssertEqual(UsageMath.total(ps, .memory, cores: 8), 1000)
-        // 10 W for two minutes on battery, nothing while charging.
-        XCTAssertEqual(UsageMath.total(ps, .energy, cores: 8), 1200)
+        // Plugged in for part of the range: the Mac's energy isn't comparable with the apps', so none.
+        XCTAssertNil(UsageMath.total(ps, .energy, cores: 8))
+        XCTAssertEqual(UsageMath.total([period(1), period(2)], .energy, cores: 8), 1200)   // 10 W, two minutes
         XCTAssertEqual(UsageMath.total(ps, .network, cores: 8), 1800)
         var desktop = period(1)
         desktop.watts = nil
@@ -217,5 +218,20 @@ final class UsageHistoryTests: XCTestCase {
         XCTAssertTrue(UsageHistoryCard.value(36, .energy).hasPrefix("0"))          // 0.01 Wh
         XCTAssertTrue(UsageHistoryCard.value(36_000, .energy).hasPrefix("10 "))
         XCTAssertTrue(UsageHistoryCard.value(3.6, .energy).hasPrefix("< 0"))      // 0.001 Wh isn't shown as nothing
+    }
+
+    func testPluggedInPeriodsHaveNoDrawPoint() {
+        var charging = period(1)
+        charging.watts = 15
+        let points = UsageMath.series([period(2), charging], .energy, cores: 8)
+        XCTAssertEqual(points.map(\.value), [10])
+    }
+
+    func testAGapSplitsTheLine() {
+        let t = now
+        let points = [0, 60, 120, 4000, 4060].map { HistoryPoint(date: t.addingTimeInterval($0), value: 1) }
+        let parts = HistoryChart.segments(points, breakAfter: 750)
+        XCTAssertEqual(points.map { parts[$0.date] }, [0, 0, 0, 1, 1])
+        XCTAssertEqual(Set(HistoryChart.segments(points, breakAfter: nil).values), [0])
     }
 }

@@ -112,7 +112,7 @@ public enum Rules {
              why: "The last day of what Dustbunny's menu bar monitor recorded about each app's processor, memory, energy and network use. Recording starts a new file; turn it off in Settings.",
              symbol: "chart.xyaxis.line", area: .junk, safety: .review,
              kind: .children("Library/Application Support/Dustbunny/Usage History"),
-             minBytes: 1, onlyPrefixes: ["usage-"]),
+             minBytes: 8192, onlyPrefixes: ["usage-"]),   // not a cleared file ("[]")
 
         Rule(id: "app-data-caches", title: "Caches inside app data",
              why: "Browser-style caches that Chrome, Discord, Teams, Slack and other apps keep next to their data. They fill up again as you use the app.",

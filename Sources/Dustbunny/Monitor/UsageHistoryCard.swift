@@ -63,7 +63,8 @@ struct UsageHistoryCard: View {
         let app = shown.first { $0.key == picked }
         HistoryChart(series: chartSeries(periods, app: app), percent: false, height: 120, label: axisLabel, showTime: true,
                      emptyText: periods.isEmpty ? "The first reading comes a minute after Dustbunny starts."
-                                                : emptyChartText)
+                                                : emptyChartText,
+                     breakAfter: 2.5 * UsageMath.bucket)
         if !shown.isEmpty {
             HStack {
                 Text("Used the most").font(.rounded(12, .semibold)).foregroundStyle(Theme.muted)
