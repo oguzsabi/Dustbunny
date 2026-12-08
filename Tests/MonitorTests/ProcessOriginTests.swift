@@ -307,4 +307,23 @@ final class ProcessOriginTests: XCTestCase {
         let next = await engine.sample([.processes], resetBaselines: false)
         XCTAssertFalse(next.processes?.compactMap(\.energyWatts).isEmpty ?? true, "figures again on the next reading")
     }
+
+    // MARK: Freeze
+
+    private func row(_ id: String, _ name: String, path: String?, value: String) -> TopProcessList.Row {
+        TopProcessList.Row(id: id, name: name, value: value, note: nil, path: path, icon: nil, systemIcon: false, quit: nil)
+    }
+
+    func testAFrozenListKeepsItsOrderAndEndsWhatsGone() {
+        let frozen = [row("10", "Safari", path: "/A/Safari", value: "1 GB"), row("20", "node", path: "/B/node", value: "2 GB"),
+                      row("30", "zsh", path: "/bin/zsh", value: "1 MB")]
+        let live = [row("30", "zsh", path: "/bin/zsh", value: "3 MB"), row("10", "Safari", path: "/A/Safari", value: "5 GB"),
+                    row("20", "sleep", path: "/bin/sleep", value: "1 MB")]
+        let shown = TopProcessList.frozenRows(frozen, live: live)
+        XCTAssertEqual(shown.map(\.id), ["10", "20", "30"], "the order stays")
+        XCTAssertEqual(shown.map(\.value), ["5 GB", "Ended", "3 MB"], "live figures; a reused process ID is another program")
+        XCTAssertTrue(shown[1].ended)
+        XCTAssertNil(shown[1].quit, "an ended row has no Quit")
+        XCTAssertEqual(TopProcessList.frozenRows(frozen, live: []).filter(\.ended).count, 3)
+    }
 }

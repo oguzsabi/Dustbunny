@@ -329,6 +329,8 @@ struct TopProcessList: View {
     var limit = 10
 
     @State private var pendingQuit: QuitTarget?
+    /// The rows as they were when Freeze was pressed: their order and set stay while figures keep updating.
+    @State private var frozen: [Row]?
 
     struct QuitTarget: Identifiable {
         var id: String { title }
@@ -351,6 +353,23 @@ struct TopProcessList: View {
         let icon: NSImage?
         let systemIcon: Bool
         let quit: QuitTarget?
+        var ended = false
+
+        /// The same process (or app) across updates: a process ID reused by another program is another row.
+        var key: String { "\(id)|\(path ?? name)" }
+
+        /// A frozen row whose process is gone: kept in its place, with no figure and no Quit.
+        var endedCopy: Row {
+            Row(id: id, name: name, value: "Ended", note: "No longer running", path: path, icon: icon,
+                systemIcon: systemIcon, quit: nil, ended: true)
+        }
+    }
+
+    /// While frozen, each frozen row shows its live figures, or ends; the order never changes.
+    static func frozenRows(_ frozen: [Row], live: [Row]) -> [Row] {
+        var byKey: [String: Row] = [:]
+        for r in live where byKey[r.key] == nil { byKey[r.key] = r }
+        return frozen.map { byKey[$0.key] ?? $0.endedCopy }
     }
 
     /// Watts are measured for this account's processes on Macs that report them (Apple silicon). Where none
@@ -372,6 +391,16 @@ struct TopProcessList: View {
                     SectionTitle(text: title(reading))
                     if !shown.isEmpty {
                         Text(unit(reading)).font(.rounded(11)).foregroundStyle(Theme.muted)
+                    }
+                    if !shown.isEmpty || frozen != nil {
+                        Button {
+                            frozen = frozen == nil ? shown : nil
+                        } label: {
+                            Label(frozen == nil ? "Freeze" : "Unfreeze", systemImage: frozen == nil ? "snowflake" : "play.fill")
+                        }
+                        .buttonStyle(SoftButtonStyle(tint: frozen == nil ? Theme.sky : Theme.mint))
+                        .controlSize(.small)
+                        .help(frozen == nil ? "Keep these rows in place while their figures update" : "Sort by the figures again")
                     }
                 }
                 .padding(.bottom, 6)
@@ -422,33 +451,45 @@ struct TopProcessList: View {
     // MARK: Rows
 
     private func rows(_ lookup: Lookup, reading: EnergyReading) -> [Row] {
+        guard let frozen else { return liveRows(lookup, reading: reading, only: nil) }
+        return Self.frozenRows(frozen, live: liveRows(lookup, reading: reading, only: Set(frozen.map(\.id))))
+    }
+
+    /// The top rows, or with `only` the rows with those IDs, in any order (for a frozen list).
+    private func liveRows(_ lookup: Lookup, reading: EnergyReading, only: Set<String>?) -> [Row] {
+        func pick<T>(_ items: [T], id: (T) -> String, by greater: (T, T) -> Bool) -> [T] {
+            if let only { return items.filter { only.contains(id($0)) } }
+            return Array(items.sorted(by: greater).prefix(limit))
+        }
         switch metric {
         case .cpu:
-            return processes.sorted { $0.cpu > $1.cpu }.prefix(limit).map { processRow($0, lookup, value: String(format: "%.1f%%", $0.cpu)) }
+            return pick(processes, id: { "\($0.pid)" }, by: { $0.cpu > $1.cpu })
+                .map { processRow($0, lookup, value: String(format: "%.1f%%", $0.cpu)) }
         case .memory:
-            return processes.sorted { $0.rssBytes > $1.rssBytes }.prefix(limit).map { processRow($0, lookup, value: MonitorFormat.bytes($0.rssBytes)) }
+            return pick(processes, id: { "\($0.pid)" }, by: { $0.rssBytes > $1.rssBytes })
+                .map { processRow($0, lookup, value: MonitorFormat.bytes($0.rssBytes)) }
         case .energy:
             guard reading != .waiting else { return [] }
             let measured = processes.filter { $0.energyWatts != nil }
             let groups = ProcessGroup.byApp(measured) { ProcessOrigin.of($0, in: lookup.context) }
-            let sorted = reading == .watts ? groups.sorted { $0.energyWatts > $1.energyWatts } : groups.sorted { $0.cpu > $1.cpu }
-            return sorted.prefix(limit).map { g in
-                groupRow(g, lookup, value: reading == .watts ? Self.watts(g.energyWatts) : String(format: "%.1f%%", g.cpu))
+            let watts = reading == .watts
+            return pick(groups, id: \.id, by: { watts ? $0.energyWatts > $1.energyWatts : $0.cpu > $1.cpu }).map { g in
+                groupRow(g, lookup, value: watts ? Self.watts(g.energyWatts) : String(format: "%.1f%%", g.cpu))
             }
         }
     }
 
-    private func processRow(_ p: ProcessSample, _ lookup: Lookup, value: String) -> Row {
+    private func processRow(_ p: ProcessSample, _ lookup: Lookup, value: String, id: String? = nil) -> Row {
         let origin = ProcessOrigin.of(p, in: lookup.context)
         let app = origin == .app ? lookup.apps[p.pid] : nil
         let name = app?.localizedName ?? p.name
-        return Row(id: "\(p.pid)", name: name, value: value, note: origin.label, path: p.path,
+        return Row(id: id ?? "\(p.pid)", name: name, value: value, note: origin.label, path: p.path,
                    icon: icon(origin, app: app), systemIcon: p.uid == 0,
                    quit: quitTarget(p, origin: origin, name: name, lookup))
     }
 
     private func groupRow(_ g: ProcessGroup, _ lookup: Lookup, value: String) -> Row {
-        guard g.members.count > 1 else { return processRow(g.lead, lookup, value: value) }
+        guard g.members.count > 1 else { return processRow(g.lead, lookup, value: value, id: g.id) }
         let helpers = g.leadOrigin == .app ? g.members.count - 1 : g.members.count
         let app = g.leadOrigin == .app ? lookup.apps[g.lead.pid] : nil
         let name: String
@@ -531,7 +572,7 @@ struct TopProcessList: View {
             }
             .help(r.path ?? "")
             Spacer(minLength: 8)
-            Text(r.value).font(.rounded(13, .semibold)).foregroundStyle(Theme.ink).monospacedDigit()
+            Text(r.value).font(.rounded(13, .semibold)).foregroundStyle(r.ended ? Theme.muted : Theme.ink).monospacedDigit()
             if let q = r.quit {
                 Button("Quit") { pendingQuit = q }
                     .buttonStyle(SoftButtonStyle(tint: Theme.pink))
@@ -540,6 +581,7 @@ struct TopProcessList: View {
             }
         }
         .padding(.vertical, 4)
+        .opacity(r.ended ? 0.55 : 1)
     }
 
     /// The open apps and parent processes, read once per update.
