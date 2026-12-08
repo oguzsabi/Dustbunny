@@ -16,6 +16,11 @@ final class TempFolderGuardTests: XCTestCase {
 
     func put(_ rel: String) throws -> URL { try h.put(rel, in: h.claudeTemp) }
 
+    func skipOnCaseSensitiveDisk() throws {
+        let sensitive = try h.tmp.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]).volumeSupportsCaseSensitiveNames
+        if sensitive == true { throw XCTSkip("these cases need a case-insensitive disk") }
+    }
+
     func assertGuardRefuses(_ url: URL, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertThrowsError(try h.pathGuard.check(url), url.path, file: file, line: line)
     }
@@ -65,6 +70,29 @@ final class TempFolderGuardTests: XCTestCase {
         XCTAssertNoThrow(try h.pathGuard.check(item), "the same file, asked for by its own path")
     }
 
+    // A temp folder can't stand for home, a folder in it, an Applications folder, or a folder not named for you.
+    func testOnlyAFolderNamedForYouOutsideHomeIsATempFolder() throws {
+        let mine = try h.put("a/file", in: h.tmp.appendingPathComponent("other")).deletingLastPathComponent().deletingLastPathComponent()
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: mine.path)
+        let asked: [URL] = [h.home, h.home.appendingPathComponent("Library/Caches/x-\(getuid())"), h.apps, h.root, mine]
+        let g = PathGuard(home: h.home, applicationFolders: [h.apps], tempFolders: asked + [h.claudeTemp])
+        XCTAssertEqual(g.tempFolders.map(\.lastPathComponent), [h.claudeTemp.lastPathComponent])
+        assertRefused(g, mine.appendingPathComponent("a/file"))
+    }
+
+    func assertRefused(_ g: PathGuard, _ url: URL, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try g.check(url), url.path, file: file, line: line)
+    }
+
+    // Spelled differently, the folder a path goes through must still be the temp folder on disk.
+    func testTheSameFolderIsJudgedOnDiskNotByName() throws {
+        let other = h.tmp.appendingPathComponent("twin-\(getuid())")
+        try fm.createDirectory(at: other, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        XCTAssertTrue(PathGuard.isSameFolder(h.claudeTemp.path, "/private" + h.claudeTemp.resolvingSymlinksInPath().path))
+        XCTAssertFalse(PathGuard.isSameFolder(h.claudeTemp.path, other.path))
+        XCTAssertFalse(PathGuard.isSameFolder(h.claudeTemp.path, h.tmp.appendingPathComponent("missing").path))
+    }
+
     func testOnlyYourOwnFolderCounts() {
         let me = getuid()
         XCTAssertTrue(PathGuard.ownsPrivateFolder(mode: S_IFDIR | 0o700, owner: me, uid: me))
@@ -105,6 +133,7 @@ final class TempFolderGuardTests: XCTestCase {
 
     // On a case-insensitive disk CLAUDE-501 is the same folder: matched the same way, and refused the same way.
     func testLetterCaseDoesntGetAroundTheCheck() throws {
+        try skipOnCaseSensitiveDisk()
         _ = try put("a/file")
         let shouted = h.tmp.appendingPathComponent(h.claudeTemp.lastPathComponent.uppercased()).appendingPathComponent("a/file")
         XCTAssertNoThrow(try h.pathGuard.check(shouted))
@@ -114,6 +143,7 @@ final class TempFolderGuardTests: XCTestCase {
 
     // A link in its place spelled in other letters, into home: the path as written still names the temp folder.
     func testALinkSpelledInOtherLettersIsRefused() throws {
+        try skipOnCaseSensitiveDisk()
         let elsewhere = h.home.appendingPathComponent("Library/Caches/elsewhere")
         _ = try h.put("a/file", in: elsewhere)
         try fm.removeItem(at: h.claudeTemp)

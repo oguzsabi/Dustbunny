@@ -48,10 +48,13 @@ choice below is that recommendation.
 
 ## Tests
 
-- `TempFolderGuardTests` (13): what's inside may move; the folder itself never; other folders in the temp folder
+- `TempFolderGuardTests` (15): what's inside may move; the folder itself never; other folders in the temp folder
   and no temp folder at all are refused; group- or other-writable, a link, someone else's (pure check) are refused;
   both spellings; a folder made after the guard; Put back while it's there and after it's gone; clean and Put back
-  through `Cleaner`; letter case; a link in its place spelled in other letters.
+  through `Cleaner`; letter case; a link in its place spelled in other letters; only folders named `…-<uid>` outside
+  home and the Applications folders count as temp folders; folders compared on disk.
+- `CaseSensitiveTempTests` (1, opt-in with `DUSTBUNNY_VOLUME_TESTS=1`): on a case-sensitive disk image, a
+  `CLAUDE-<uid>` folder next to yours is refused.
 - `AIClutterTests` (10): temp items Check first with titles, owners and the guard's yes; a temp folder that isn't only
   yours isn't read, and another account's isn't either; guard and rule use one folder; the Claude app's caches only
   under the new rule, Safe or Check first as above, `vm_bundles` never; Claude's logs and Claude Code's logs listed
@@ -112,11 +115,24 @@ A second pass (an advisor reading the whole session) found three more, fixed wit
 8. **The temp-folder match was case-sensitive** while the rest of the guard isn't. Test:
    `TempFolderGuardTests.testALinkSpelledInOtherLettersIsRefused` (a link named `CLAUDE-<uid>` into home).
 
+A second independent reviewer read the final guard code. Nothing high; two medium items, fixed:
+
+9. **On a case-sensitive disk, `CLAUDE-<uid>` next to your `claude-<uid>` passed as your folder**, because the name
+   matches in any letter case and ownership was checked on your folder only. The guard now checks that the path goes
+   through the temp folder itself (device and file number). Test: `CaseSensitiveTempTests` (opt-in, a case-sensitive
+   disk image), which fails without the check. The letter-case tests skip themselves on a case-sensitive disk.
+10. **Any folder could be given as a temp folder.** Only folders named for this account (`…-<uid>`) outside home and
+    the Applications folders now count, judged by the path as written: resolving it would let a link in its place drop
+    it from the list (found while fixing this, by `testAFolderThatIsALinkIsRefused`). Test:
+    `TempFolderGuardTests.testOnlyAFolderNamedForYouOutsideHomeIsATempFolder`.
+
+Its question (does Clean up move the path the guard checked?) was answered: `Cleaner` moves the URL `check` returns.
+
 Also added: `AuditAppTests.testTheAppsGuardKnowsTheClaudeCodeTempFolder`, which fails if the app stops giving the guard
 the temp folder (temp finds would then be refused at Clean up).
 
 Not run in this session: the `/deep-test`, `/code-review`, `/simplify` and `/security-review` commands. The reviews
-above covered the same diff for bugs and safety, and a second independent reviewer read the final guard code.
+above covered the same diff for bugs and safety.
 
 ## Resume here
 

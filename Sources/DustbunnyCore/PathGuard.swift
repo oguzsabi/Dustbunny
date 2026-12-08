@@ -35,7 +35,15 @@ public struct PathGuard: Sendable {
         let h = PathGuard.resolve(home)
         self.home = h
         self.allowedRoots = [h] + applicationFolders.map(PathGuard.resolve)
-        self.tempFolders = tempFolders.map(\.standardizedFileURL)
+        // Only folders named for this account (`…-<uid>`) outside home and the Applications folders, judged by the
+        // path as written: resolving it would let a link in its place drop it from the list, and a path through that
+        // link would then look like a path in home.
+        let inside = self.allowedRoots.map { PathGuard.withoutPrivate($0.path).lowercased() }
+        self.tempFolders = tempFolders.map(\.standardizedFileURL).filter { t in
+            let written = PathGuard.withoutPrivate(t.path).lowercased()
+            return t.lastPathComponent.hasSuffix("-\(getuid())")
+                && !inside.contains { written == $0 || PathGuard.isInside(written, $0) || PathGuard.isInside($0, written) }
+        }
 
         let topLevel = ["Library", "Library/Application Support", "Library/Caches", "Library/Logs",
                         "Library/Developer", "Library/Developer/Xcode", "Library/Preferences",
@@ -113,6 +121,13 @@ public struct PathGuard: Sendable {
         (mode & S_IFMT) == S_IFDIR && owner == uid && (mode & (S_IWGRP | S_IWOTH)) == 0
     }
 
+    /// True when both paths are the same folder on disk (device and file number), whatever their spelling.
+    static func isSameFolder(_ a: String, _ b: String) -> Bool {
+        var sa = stat(), sb = stat()
+        guard lstat(a, &sa) == 0, lstat(b, &sb) == 0 else { return false }
+        return sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino
+    }
+
     public static let mediaLibraryExtensions: Set<String> = ["photoslibrary", "musiclibrary", "tvlibrary"]
     /// Bundles that only make sense whole: apps and creative projects.
     static let wholeOnlyExtensions: Set<String> = ["app", "fcpbundle", "logicx", "imovielibrary", "band", "aplibrary"]
@@ -170,8 +185,14 @@ public struct PathGuard: Sendable {
             throw GuardError.outsideAllowedFolders
         }
         // Checked on every call, not once: the folder can be gone (macOS empties /private/tmp on restart) or replaced.
-        if let temp, !PathGuard.isOwnPrivateFolder(temp) {
-            throw GuardError.protectedFolder("its temporary folder is missing or isn't only yours")
+        if let temp {
+            // The name matches in any letter case, so the folder the path goes through must be the temp folder
+            // itself: on a case-sensitive disk, CLAUDE-501 next to claude-501 is someone else's.
+            let depth = URL(fileURLWithPath: PathGuard.withoutPrivate(temp.path)).pathComponents.count
+            let through = NSString.path(withComponents: Array(r.pathComponents.prefix(depth)))
+            guard PathGuard.isOwnPrivateFolder(temp), PathGuard.isSameFolder(through, temp.path) else {
+                throw GuardError.protectedFolder("its temporary folder is missing or isn't only yours")
+            }
         }
         let lp = p.lowercased()
         if exactlyProtected.contains(lp) { throw GuardError.protectedFolder("it's one of your main folders") }
