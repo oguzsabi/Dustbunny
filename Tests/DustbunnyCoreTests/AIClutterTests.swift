@@ -142,11 +142,11 @@ final class AIClutterTests: XCTestCase {
         try h.put(".gemini/antigravity-browser-profile/GrShaderCache/a")                      // the profile's own
         try h.put(".gemini/antigravity-browser-profile/Default/Extensions/abc/1.0/Cache/a")   // an extension's files
         let found = await scan("ai-browser-caches")
-        XCTAssertEqual(Set(found.map(\.title)), ["chrome-profile › Default · GPUCache",
-                                                 "antigravity-browser-profile › Default · Code Cache",
-                                                 "antigravity-browser-profile › Profile 1 · Cache",
-                                                 "antigravity-browser-profile › Profile 1 · Code Cache",
-                                                 "antigravity-browser-profile · GrShaderCache"])
+        XCTAssertEqual(Set(found.map(\.title)), ["Chrome DevTools MCP › Default · GPUCache",
+                                                 "Antigravity › Default · Code Cache",
+                                                 "Antigravity › Profile 1 · Cache",
+                                                 "Antigravity › Profile 1 · Code Cache",
+                                                 "Antigravity · GrShaderCache"])
         XCTAssertTrue(found.allSatisfy { $0.safety == .safe })
         // These tools drive Chrome, so an open Chrome (or Chrome for Testing) blocks them; the profile's folder name
         // is no app's and isn't used.

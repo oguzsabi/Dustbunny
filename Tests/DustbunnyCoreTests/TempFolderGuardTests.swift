@@ -169,7 +169,11 @@ final class TempFolderGuardTests: XCTestCase {
     // macOS empties /private/tmp on restart. Put back doesn't make the folder again (it would be readable by others).
     func testPutBackAfterTheFolderIsGoneIsRefused() throws {
         try fm.removeItem(at: h.claudeTemp)
-        XCTAssertThrowsError(try h.pathGuard.checkDestination(h.claudeTemp.appendingPathComponent("a/out.txt")))
+        XCTAssertThrowsError(try h.pathGuard.checkDestination(h.claudeTemp.appendingPathComponent("a/out.txt"))) {
+            XCTAssertEqual($0 as? GuardError, .tempFolderNotYours)
+            // Says what happened and where the item is, not "never touches this".
+            XCTAssertEqual(Cleaner.explainRestore($0), "Its temporary folder is gone (macOS empties it when the Mac restarts) or isn't only yours. If it's in the Trash, drag it out in Finder.")
+        }
     }
 
     func testCleanAndPutBack() async throws {

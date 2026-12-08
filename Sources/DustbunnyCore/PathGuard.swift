@@ -4,9 +4,13 @@ public enum GuardError: Error, LocalizedError, Equatable {
     case missing
     case outsideAllowedFolders
     case protectedFolder(String)
+    /// Its temporary folder is gone (macOS empties `/private/tmp` on restart) or isn't a private folder of yours.
+    case tempFolderNotYours
 
     public var errorDescription: String? {
         switch self {
+        case .tempFolderNotYours:
+            return "Its temporary folder is gone (macOS empties it when the Mac restarts) or isn't only yours. If it's in the Trash, drag it out in Finder."
         case .missing: return "It's already gone."
         case .outsideAllowedFolders: return "It's outside the folders Dustbunny is allowed to touch."
         case .protectedFolder(let why): return "Dustbunny never touches this: \(why)."
@@ -174,7 +178,7 @@ public struct PathGuard: Sendable {
         let p = PathGuard.withoutPrivate(url.standardizedFileURL.path).lowercased()
         if let temp = tempFolders.first(where: { PathGuard.isInside(p, PathGuard.withoutPrivate($0.path).lowercased()) }),
            !PathGuard.isOwnPrivateFolder(temp) {
-            throw GuardError.protectedFolder("its temporary folder is missing or isn't only yours")
+            throw GuardError.tempFolderNotYours
         }
     }
 
@@ -195,7 +199,7 @@ public struct PathGuard: Sendable {
             // Both without "/private": Foundation keeps it on a path whose folders are gone (Put back).
             let through = NSString.path(withComponents: Array(URL(fileURLWithPath: PathGuard.withoutPrivate(p)).pathComponents.prefix(depth)))
             guard PathGuard.isOwnPrivateFolder(temp), PathGuard.isSameFolder(through, temp.path) else {
-                throw GuardError.protectedFolder("its temporary folder is missing or isn't only yours")
+                throw GuardError.tempFolderNotYours
             }
         }
         let lp = p.lowercased()

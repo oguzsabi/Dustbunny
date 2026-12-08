@@ -76,7 +76,8 @@ public struct Scanner: Sendable {
         case .orphans: return orphans(rule)
         case .browserData(let kind): return browserData(rule, kind)
         case .userTemp(let prefix): return userTemp(rule, Rules.userTempFolder(prefix, in: env.tempRoot))
-        case .chromiumCaches(let rels): return rels.flatMap { chromiumCaches(rule, env.home.appendingPathComponent($0)) }
+        case .chromiumCaches(let folders):
+            return folders.flatMap { chromiumCaches(rule, env.home.appendingPathComponent($0.path), name: $0.name) }
         }
     }
 
@@ -308,8 +309,8 @@ public struct Scanner: Sendable {
 
     /// The cache folders inside one app's or browser profile's folder. A link in its place isn't followed
     /// (Foundation doesn't list through one; `AIClutterTests.testAProfileFolderThatIsALinkIsNotLookedIn`).
-    func chromiumCaches(_ rule: Rule, _ base: URL) -> [Finding] {
-        cacheFolders(rule, in: base, owners: [base.lastPathComponent], isAppData: false)
+    func chromiumCaches(_ rule: Rule, _ base: URL, name: String) -> [Finding] {
+        cacheFolders(rule, in: base, owners: [name], isAppData: false)
     }
 
     /// Cache folders up to four levels down. In Application Support (`isAppData`) the first level is apps, some

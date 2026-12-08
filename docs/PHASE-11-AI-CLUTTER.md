@@ -207,6 +207,21 @@ versions.
 | RulesSafetyTests (safe set, examples, private files) | keep, extended | earlier phases |
 | AuditAppTests wiring test | keep | guard wiring |
 
+## Code review (2026-12-08, `/code-review high --fix`)
+
+Two minor findings, both fixed:
+
+- Put back after a restart said "Dustbunny never touches this: its temporary folder is missing…", though Dustbunny
+  moved the item itself. The guard now has its own error (`GuardError.tempFolderNotYours`), which says the folder is
+  gone or isn't only yours and to drag the item out of the Trash. Test:
+  `TempFolderGuardTests.testPutBackAfterTheFolderIsGoneIsRefused` checks the error and its text.
+- AI browser cache rows were titled by folder name ("chrome-profile › Default · GPUCache"). `.chromiumCaches` now
+  carries each folder's tool name: "Chrome DevTools MCP › …", "Antigravity › …". Test:
+  `AIClutterTests.testBrowserProfilesOfAIToolsGiveOnlyTheirCaches`.
+
+Traced clean: every caller of `check` and `checkDestination` (Clean up, journal companions, Put back, the Space
+Map's pick check); the owner hints that moved with each rule; the removed skips and the area move.
+
 ## Resume here
 
 Built, tested and reviewed. Committed on `v2`, not pushed and not released. Next: the maintainer's checks above.

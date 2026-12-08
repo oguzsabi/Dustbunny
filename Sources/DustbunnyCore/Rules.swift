@@ -28,8 +28,20 @@ public struct Rule: Sendable, Identifiable {
         /// Every item inside your own folder `<prefix><uid>` in the system's temporary folder (`/private/tmp`).
         /// The only place outside home a rule looks; `PathGuard` allows it through `Rules.tempFolders`.
         case userTemp(String)
-        /// Chromium cache folders (Cache, GPUCache…) inside these app or browser-profile folders.
-        case chromiumCaches([String])
+        /// Chromium cache folders (Cache, GPUCache…) inside these app or browser-profile folders, each with the name
+        /// its rows are titled by.
+        case chromiumCaches([ChromiumFolder])
+    }
+
+    public struct ChromiumFolder: Sendable {
+        /// Relative to home.
+        public let path: String
+        /// The tool it belongs to, for titles ("Chrome DevTools MCP › Default · GPUCache").
+        public let name: String
+        public init(_ path: String, name: String) {
+            self.path = path
+            self.name = name
+        }
     }
 
     public struct ToolVersions: Sendable {
@@ -164,7 +176,7 @@ public enum Rules {
         Rule(id: "claude-desktop-caches", title: "Claude caches",
              why: "Browser-style caches the Claude app keeps next to its data. They fill up again as you use it. Your chats, settings and its virtual machine stay.",
              symbol: "bubble.left.and.text.bubble.right", area: .aiClutter, safety: .safe,
-             kind: .chromiumCaches(["Library/Application Support/Claude"]),
+             kind: .chromiumCaches([.init("Library/Application Support/Claude", name: "Claude")]),
              owners: ["com.anthropic.claudefordesktop", "Claude"]),
         Rule(id: "claude-desktop-logs", title: "Claude logs",
              why: "Records the Claude app writes about what it did. Nothing needs the old ones.",
@@ -192,7 +204,8 @@ public enum Rules {
         Rule(id: "ai-browser-caches", title: "Caches of browsers AI tools drive",
              why: "Browser caches in the profiles Antigravity and the Chrome DevTools MCP server open. They fill up again on the next run. Quit Chrome first: these tools drive it.",
              symbol: "globe", area: .aiClutter, safety: .safe,
-             kind: .chromiumCaches([".gemini/antigravity-browser-profile", ".cache/chrome-devtools-mcp/chrome-profile"]),
+             kind: .chromiumCaches([.init(".gemini/antigravity-browser-profile", name: "Antigravity"),
+                                    .init(".cache/chrome-devtools-mcp/chrome-profile", name: "Chrome DevTools MCP")]),
              owners: ["com.google.antigravity", "Antigravity", "com.google.Chrome", "Google Chrome",
                       "com.google.chrome.for.testing", "Google Chrome for Testing"]),
         Rule(id: "huggingface", title: "Hugging Face downloads",
