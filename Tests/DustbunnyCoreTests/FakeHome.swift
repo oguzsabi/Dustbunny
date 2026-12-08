@@ -81,6 +81,7 @@ struct FakeHome {
         // System Junk
         try put("Library/Caches/com.example.Big/blob")
         try put("Library/Logs/com.example.app/log.txt")
+        try put("Library/Application Support/Dustbunny/Usage History/usage-1765000000.json", bytes: 300)
         try put("Library/Application Support/discord/Cache/data_0")
         try put("Library/Application Support/discord/Local Storage/leveldb", bytes: 10)
         // Developer Junk

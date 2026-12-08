@@ -108,6 +108,11 @@ public enum Rules {
              why: "Records apps write about what they did. Nothing needs the old ones.",
              symbol: "doc.text", area: .junk, safety: .safe, kind: .children("Library/Logs"),
              minBytes: 500_000, skipNames: ["Claude"]),
+        Rule(id: "dustbunny-usage-history", title: "Dustbunny usage history",
+             why: "The last day of what Dustbunny's menu bar monitor recorded about each app's processor, memory, energy and network use. Recording starts a new file; turn it off in Settings.",
+             symbol: "chart.xyaxis.line", area: .junk, safety: .review,
+             kind: .children("Library/Application Support/Dustbunny/Usage History"),
+             minBytes: 1, onlyPrefixes: ["usage-"]),
 
         Rule(id: "app-data-caches", title: "Caches inside app data",
              why: "Browser-style caches that Chrome, Discord, Teams, Slack and other apps keep next to their data. They fill up again as you use the app.",

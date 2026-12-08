@@ -188,6 +188,8 @@ struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("showMenuBarMonitor") private var showMenuBarMonitor = true
     @AppStorage(AppPresence.showInDockKey) private var showInDock = false
+    @AppStorage(UsageRecorder.enabledKey) private var recordsUsage = true
+    @State private var confirmClearUsage = false
     @State private var opensAtLogin = AppPresence.opensAtLogin || AppPresence.loginNeedsApproval
     @State private var loginNeedsApproval = AppPresence.loginNeedsApproval
     @State private var loginError: String?
@@ -221,6 +223,19 @@ struct SettingsView: View {
                 Text("A quick look at storage, memory, CPU, battery and network. It measures while you have it open. Figures in the menu bar are read every few seconds (free space once a minute, battery every 30 seconds), and nothing at all when none is shown.")
             }
             Section {
+                Toggle("Keep a day of usage history", isOn: $recordsUsage)
+                    .disabled(!showMenuBarMonitor)
+                HStack {
+                    Text("Saved on this Mac only").foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Clear history…") { confirmClearUsage = true }
+                }
+            } header: {
+                Text("Usage history")
+            } footer: {
+                Text("One quiet reading a minute, also while no window is open, so Memory, Processor, Battery and Network can show the last 24 hours and the apps that used the most. Kept in Library/Application Support/Dustbunny/Usage History; scans list it, so you can clean it up like anything else.")
+            }
+            Section {
                 Toggle("Open at login", isOn: $opensAtLogin)
                     .onChange(of: opensAtLogin) { _, on in setOpensAtLogin(on) }
                 if loginNeedsApproval {
@@ -248,6 +263,12 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .onChange(of: showInDock) { AppPresence.update() }
         .onChange(of: showMenuBarMonitor) { AppPresence.update() }
+        .confirmationDialog("Clear the usage history?", isPresented: $confirmClearUsage) {
+            Button("Clear History", role: .destructive) { UsageHistoryModel.shared.clear() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The last day's readings are removed and can't be put back. Recording goes on if it's turned on.")
+        }
         .frame(width: 480, height: 420)
     }
 

@@ -50,8 +50,10 @@ final class RulesSafetyTests: XCTestCase {
             XCTAssertNil(hit, "\(rel) is offered by \(hit?.ruleID ?? "")")
         }
         // The fake home's own path says "dustbunny", so only what's below it counts.
+        // The one exception: the monitor's usage history readings, offered as Check first so they can be removed.
         let mine = found.filter { $0.url.path.dropFirst(h.root.path.count).lowercased().contains("dustbunny") }
-        XCTAssertEqual(mine.map(\.url.path), [], "Dustbunny's own data")
+        let other = mine.filter { !($0.ruleID == "dustbunny-usage-history" && $0.url.lastPathComponent.hasPrefix("usage-")) }
+        XCTAssertEqual(other.map(\.url.path), [], "Dustbunny's own data")
     }
 
     // Scanner can lower a find to Check first, never raise it: Safe finds come only from Safe rules.

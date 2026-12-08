@@ -144,7 +144,7 @@ final class ProcessOriginTests: XCTestCase {
     }
 
     /// Records whether it was asked to quit, without quitting anything.
-    private final class FakeApp: NSRunningApplication {
+    private final class FakeApp: NSRunningApplication, @unchecked Sendable {
         let fakePID: Int32
         let fakeBundle: URL?
         var asked = false

@@ -89,7 +89,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The launch event can be read at either point; asked at both.
         MainActor.assumeIsolated {
             AppPresence.finishLaunching(asLoginItem: asLoginItem || AppPresence.launchedAsLoginItem)
+            UsageHistoryModel.shared.update()
         }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated { UsageHistoryModel.shared.saveOnQuit() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

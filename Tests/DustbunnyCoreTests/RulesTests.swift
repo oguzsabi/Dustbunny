@@ -35,6 +35,17 @@ final class RulesTests: XCTestCase {
 
     var pathGuard: PathGuard { PathGuard(home: home, applicationFolders: []) }
 
+    func testUsageHistoryListsOnlyItsReadingFilesAsCheckFirst() async throws {
+        try file("Library/Application Support/Dustbunny/Usage History/usage-1765000000.json", bytes: 300)
+        try file("Library/Application Support/Dustbunny/Usage History/notes.txt", bytes: 300)   // not ours
+        try file("Library/Application Support/Dustbunny/history.json", bytes: 300)              // Put back list
+        let found = await scan("dustbunny-usage-history")
+        XCTAssertEqual(found.map { $0.url.lastPathComponent }, ["usage-1765000000.json"])
+        // Check first, so never pre-picked; no owner, so Dustbunny being open doesn't lock it.
+        XCTAssertEqual(found.first?.safety, .review)
+        XCTAssertFalse(found.first?.ownerHints.contains { $0.localizedCaseInsensitiveContains("dustbunny") } ?? true)
+    }
+
     func testAppDataCachesFindsOnlyCacheFoldersOfApps() async throws {
         try file("Library/Application Support/discord/Cache/a")
         try file("Library/Application Support/Google/Chrome/Default/Code Cache/a")
