@@ -9,6 +9,9 @@ struct FakeHome {
     let home: URL
     let apps: URL
     let trash: URL
+    /// Stands in for `/private/tmp`. `claudeTemp` in it is yours, private, like the one Claude Code makes.
+    let tmp: URL
+    var claudeTemp: URL { tmp.appendingPathComponent("claude-\(getuid())") }
     /// A year ahead, so everything planted counts as old, idle or unused, without changing file dates.
     let now = Date().addingTimeInterval(400 * 86_400)
     private let big: URL
@@ -22,8 +25,10 @@ struct FakeHome {
         home = root.appendingPathComponent("home")
         apps = root.appendingPathComponent("Applications")
         trash = root.appendingPathComponent("FakeTrash")
+        tmp = root.appendingPathComponent("tmp")
         big = root.appendingPathComponent("big.bin")
-        for d in [home, apps, trash] { try fm.createDirectory(at: d, withIntermediateDirectories: true) }
+        for d in [home, apps, trash, tmp] { try fm.createDirectory(at: d, withIntermediateDirectories: true) }
+        try fm.createDirectory(at: claudeTemp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         try Data(count: FakeHome.bigBytes).write(to: big)
     }
 
@@ -63,7 +68,7 @@ struct FakeHome {
         return e
     }
 
-    var pathGuard: PathGuard { PathGuard(home: home, applicationFolders: [apps]) }
+    var pathGuard: PathGuard { PathGuard(home: home, applicationFolders: [apps], tempFolders: [claudeTemp]) }
 
     func scan(_ rules: [Rule] = Rules.all, fullDiskAccess: Bool = true) async -> [Finding] {
         await Scanner(env: env(fullDiskAccess: fullDiskAccess)).scan(rules)

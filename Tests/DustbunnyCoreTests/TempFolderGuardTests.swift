@@ -1,0 +1,125 @@
+import XCTest
+@testable import DustbunnyCore
+
+/// Phase 11: the one place outside home the guard allows, your own Claude Code temp folder (`/private/tmp/claude-<uid>`).
+/// Only what's inside it may move, and only while it's a real folder that you own and no one else can write to.
+/// A fake temp folder stands in for `/private/tmp`; the real one is never touched.
+final class TempFolderGuardTests: XCTestCase {
+    var h: FakeHome!
+    let fm = FileManager.default
+
+    override func setUpWithError() throws { h = try FakeHome() }
+    override func tearDownWithError() throws {
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: h.claudeTemp.path)
+        h.remove()
+    }
+
+    func put(_ rel: String) throws -> URL { try h.put(rel, in: h.claudeTemp) }
+
+    func assertGuardRefuses(_ url: URL, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertThrowsError(try h.pathGuard.check(url), url.path, file: file, line: line)
+    }
+
+    func testWhatsInsideMayMove() throws {
+        let session = try put("-Users-me-www-site/tasks/out.txt")
+        XCTAssertNoThrow(try h.pathGuard.check(session.deletingLastPathComponent().deletingLastPathComponent()))
+        XCTAssertNoThrow(try h.pathGuard.check(session))
+    }
+
+    func testTheFolderItselfNeverMoves() throws {
+        _ = try put("a/file")
+        XCTAssertThrowsError(try h.pathGuard.check(h.claudeTemp)) { XCTAssertEqual($0 as? GuardError, .outsideAllowedFolders) }
+    }
+
+    func testOtherTempFoldersAreRefused() throws {
+        for rel in ["claude-0/x", "claude-\(getuid())-other/x", "other/x", "x"] {
+            assertGuardRefuses(try h.put(rel, in: h.tmp))
+        }
+        // No temp folder given (as before phase 11): nothing outside home may move.
+        let inside = try put("a/file")
+        XCTAssertThrowsError(try PathGuard(home: h.home, applicationFolders: [h.apps]).check(inside)) {
+            XCTAssertEqual($0 as? GuardError, .outsideAllowedFolders)
+        }
+    }
+
+    func testAFolderOthersCanWriteToIsRefused() throws {
+        let item = try put("a/file")
+        for mode in [0o777, 0o770, 0o702] {
+            try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: h.claudeTemp.path)
+            assertGuardRefuses(item)
+        }
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: h.claudeTemp.path)
+        XCTAssertNoThrow(try h.pathGuard.check(item), "others may read, as with a folder made under umask 022")
+    }
+
+    // A link in place of the folder, even to a private folder of yours: refused, and so is what's behind it.
+    func testAFolderThatIsALinkIsRefused() throws {
+        let elsewhere = h.root.appendingPathComponent("elsewhere")
+        try fm.createDirectory(at: elsewhere, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        let item = try h.put("a/file", in: elsewhere)
+        try fm.removeItem(at: h.claudeTemp)
+        try fm.createSymbolicLink(at: h.claudeTemp, withDestinationURL: elsewhere)
+        XCTAssertFalse(PathGuard.isOwnPrivateFolder(h.claudeTemp))
+        assertGuardRefuses(h.claudeTemp.appendingPathComponent("a/file"))
+        assertGuardRefuses(item)
+    }
+
+    func testOnlyYourOwnFolderCounts() {
+        let me = getuid()
+        XCTAssertTrue(PathGuard.ownsPrivateFolder(mode: S_IFDIR | 0o700, owner: me, uid: me))
+        XCTAssertFalse(PathGuard.ownsPrivateFolder(mode: S_IFDIR | 0o700, owner: me + 1, uid: me), "someone else's")
+        XCTAssertFalse(PathGuard.ownsPrivateFolder(mode: S_IFREG | 0o600, owner: me, uid: me), "a file")
+        XCTAssertFalse(PathGuard.ownsPrivateFolder(mode: S_IFLNK | 0o700, owner: me, uid: me), "a link")
+        XCTAssertFalse(PathGuard.ownsPrivateFolder(mode: S_IFDIR | 0o720, owner: me, uid: me), "group can write")
+    }
+
+    // /tmp is /private/tmp, and Foundation drops "/private" from paths that exist: either spelling must match.
+    func testBothSpellingsOfThePathMatch() throws {
+        let item = try put("a/file")
+        let real = h.claudeTemp.resolvingSymlinksInPath().path                 // /var/folders/… here
+        XCTAssertTrue(real.hasPrefix("/var/"), real)
+        let spelled = ["/private" + real, real]
+        for given in spelled {
+            let g = PathGuard(home: h.home, applicationFolders: [h.apps], tempFolders: [URL(fileURLWithPath: given)])
+            for asked in spelled {
+                XCTAssertNoThrow(try g.check(URL(fileURLWithPath: asked).appendingPathComponent("a/file")), "\(given) / \(asked)")
+            }
+        }
+        XCTAssertTrue(fm.fileExists(atPath: item.path))
+        XCTAssertEqual(PathGuard.withoutPrivate("/private/tmp/claude-501/x"), "/tmp/claude-501/x")
+        XCTAssertEqual(PathGuard.withoutPrivate("/private/tmp"), "/tmp")
+        XCTAssertEqual(PathGuard.withoutPrivate("/private/tmpfoo/x"), "/private/tmpfoo/x")
+        XCTAssertEqual(PathGuard.withoutPrivate("/private/etc/x"), "/private/etc/x")
+    }
+
+    // Claude Code makes the folder after Dustbunny starts (after a restart, say): the guard was made with the path as
+    // given, "/private" and all, and the folder must still match once it's there.
+    func testAFolderMadeAfterTheGuardMatches() throws {
+        try fm.removeItem(at: h.claudeTemp)
+        let given = URL(fileURLWithPath: "/private" + h.claudeTemp.resolvingSymlinksInPath().path)
+        let g = PathGuard(home: h.home, applicationFolders: [h.apps], tempFolders: [given])
+        try fm.createDirectory(at: h.claudeTemp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        XCTAssertNoThrow(try g.check(try put("a/file")))
+    }
+
+    func testPutBackWhileTheFolderIsThere() throws {
+        XCTAssertNoThrow(try h.pathGuard.checkDestination(h.claudeTemp.appendingPathComponent("gone/out.txt")))
+    }
+
+    // macOS empties /private/tmp on restart. Put back doesn't make the folder again (it would be readable by others).
+    func testPutBackAfterTheFolderIsGoneIsRefused() throws {
+        try fm.removeItem(at: h.claudeTemp)
+        XCTAssertThrowsError(try h.pathGuard.checkDestination(h.claudeTemp.appendingPathComponent("a/out.txt")))
+    }
+
+    func testCleanAndPutBack() async throws {
+        let folder = try put("-Users-me-www-site/out.txt").deletingLastPathComponent()
+        let f = Finding(ruleID: "x", area: .aiClutter, url: folder, title: "site", detail: "", bytes: 1, safety: .review)
+        let session = await Cleaner(pathGuard: h.pathGuard, trasher: FakeTrasher(trashDir: h.trash)).clean([f])
+        XCTAssertEqual(session.records.count, 1, "\(session.failures)")
+        XCTAssertFalse(fm.fileExists(atPath: folder.path))
+        let back = Cleaner.restore(session, trashFolders: [h.trash], pathGuard: h.pathGuard)
+        XCTAssertEqual(back.restored, 1, "\(back.failures)")
+        XCTAssertTrue(fm.fileExists(atPath: folder.appendingPathComponent("out.txt").path))
+    }
+}

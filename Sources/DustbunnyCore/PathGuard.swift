@@ -19,6 +19,9 @@ public enum GuardError: Error, LocalizedError, Equatable {
 public struct PathGuard: Sendable {
     public let home: URL
     public let allowedRoots: [URL]
+    /// Your own temporary folders outside home (`/private/tmp/claude-<uid>`). Only what's inside may move, and only
+    /// while the folder is a real folder that you own and no one else can write to.
+    public let tempFolders: [URL]
     /// Lowercased: on a case-insensitive disk "~/documents" is Documents.
     private let exactlyProtected: Set<String>
     private let protectedTrees: [(String, String)]
@@ -28,10 +31,11 @@ public struct PathGuard: Sendable {
     /// The only places inside Apple's own app data that a rule may touch, exactly.
     private let appleContainerExceptions: [String]
 
-    public init(home: URL, applicationFolders: [URL]) {
+    public init(home: URL, applicationFolders: [URL], tempFolders: [URL] = []) {
         let h = PathGuard.resolve(home)
         self.home = h
         self.allowedRoots = [h] + applicationFolders.map(PathGuard.resolve)
+        self.tempFolders = tempFolders.map(\.standardizedFileURL)
 
         let topLevel = ["Library", "Library/Application Support", "Library/Caches", "Library/Logs",
                         "Library/Developer", "Library/Developer/Xcode", "Library/Preferences",
@@ -88,6 +92,27 @@ public struct PathGuard: Sendable {
         child.hasPrefix(parent.hasSuffix("/") ? parent : parent + "/")
     }
 
+    /// `/tmp` and `/var` are links to `/private/tmp` and `/private/var`, and Foundation drops the `/private` when
+    /// it resolves a path that exists. Both spellings name the same place, so temp folders compare without it.
+    static func withoutPrivate(_ path: String) -> String {
+        for top in ["/private/tmp", "/private/var"] where path == top || isInside(path, top) {
+            return String(path.dropFirst("/private".count))
+        }
+        return path
+    }
+
+    /// True for a real folder (not a link) owned by `uid` that only its owner can write to. In a folder everyone
+    /// can write to, like `/private/tmp`, anyone could make a `claude-<uid>` first; a folder like that is never used.
+    public static func isOwnPrivateFolder(_ url: URL, uid: uid_t = getuid()) -> Bool {
+        var st = stat()
+        guard lstat(url.path, &st) == 0 else { return false }
+        return ownsPrivateFolder(mode: st.st_mode, owner: st.st_uid, uid: uid)
+    }
+
+    static func ownsPrivateFolder(mode: mode_t, owner: uid_t, uid: uid_t) -> Bool {
+        (mode & S_IFMT) == S_IFDIR && owner == uid && (mode & (S_IWGRP | S_IWOTH)) == 0
+    }
+
     public static let mediaLibraryExtensions: Set<String> = ["photoslibrary", "musiclibrary", "tvlibrary"]
     /// Bundles that only make sense whole: apps and creative projects.
     static let wholeOnlyExtensions: Set<String> = ["app", "fcpbundle", "logicx", "imovielibrary", "band", "aplibrary"]
@@ -124,8 +149,13 @@ public struct PathGuard: Sendable {
 
     private func verdict(_ r: URL, destination: Bool) throws -> URL {
         let p = r.path
-        guard allowedRoots.contains(where: { PathGuard.isInside(p, $0.path) }) else {
+        let temp = tempFolders.first { PathGuard.isInside(PathGuard.withoutPrivate(p), PathGuard.withoutPrivate($0.path)) }
+        guard temp != nil || allowedRoots.contains(where: { PathGuard.isInside(p, $0.path) }) else {
             throw GuardError.outsideAllowedFolders
+        }
+        // Checked on every call, not once: the folder can be gone (macOS empties /private/tmp on restart) or replaced.
+        if let temp, !PathGuard.isOwnPrivateFolder(temp) {
+            throw GuardError.protectedFolder("its temporary folder is missing or isn't only yours")
         }
         let lp = p.lowercased()
         if exactlyProtected.contains(lp) { throw GuardError.protectedFolder("it's one of your main folders") }
