@@ -48,14 +48,14 @@ choice below is that recommendation.
 
 ## Tests
 
-- `TempFolderGuardTests` (15): what's inside may move; the folder itself never; other folders in the temp folder
+- `TempFolderGuardTests` (16 after the unit test pass): what's inside may move; the folder itself never; other folders in the temp folder
   and no temp folder at all are refused; group- or other-writable, a link, someone else's (pure check) are refused;
   both spellings; a folder made after the guard; Put back while it's there and after it's gone; clean and Put back
   through `Cleaner`; letter case; a link in its place spelled in other letters; only folders named `…-<uid>` outside
   home and the Applications folders count as temp folders; folders compared on disk.
 - `CaseSensitiveTempTests` (1, opt-in with `DUSTBUNNY_VOLUME_TESTS=1`): on a case-sensitive disk image, a
   `CLAUDE-<uid>` folder next to yours is refused.
-- `AIClutterTests` (10): temp items Check first with titles, owners and the guard's yes; a temp folder that isn't only
+- `AIClutterTests` (15 after the unit test pass): temp items Check first with titles, owners and the guard's yes; a temp folder that isn't only
   yours isn't read, and another account's isn't either; guard and rule use one folder; the Claude app's caches only
   under the new rule, Safe or Check first as above, `vm_bundles` never; Claude's logs and Claude Code's logs listed
   once; no path twice in Smart Scan areas; AI browser profiles give only caches, with owners Chrome doesn't match; a
@@ -133,6 +133,79 @@ the temp folder (temp finds would then be refused at Clean up).
 
 Not run in this session: the `/deep-test`, `/code-review`, `/simplify` and `/security-review` commands. The reviews
 above covered the same diff for bugs and safety.
+
+## Unit test pass (deep-test, 2026-12-08)
+
+**Verdict:** proven. Six bugs fixed, each with a test that fails without the fix; nothing open.
+
+### Scope
+- Target: 74806ca..79ae5c6 plus this pass's changes. Units: 9 (below). Reference: decisions D1–D17 above.
+- Baseline: full suite green before the pass (178 core, 4 skipped; 59 monitor).
+- Independent edge-case pass: an agent given only the scope and the edge-case list. 7 cases kept (E7–E12 and the test
+  setup), 4 already decided or by design, 1 wrong (below).
+
+### Change model
+| Unit | Purpose | Inputs and sources | Invariants | Callers / modes |
+|---|---|---|---|---|
+| `PathGuard.init` temp filter | D1 | `Rules.tempFolders()` (app), tests | only `…-<uid>` outside home and the Applications folders, judged as written | `AppModel`, every test guard |
+| `PathGuard.checkTempSpelling` | D1 | finding URLs, History paths | a path written inside a temp folder needs that folder to be yours | `check`, `checkDestination` |
+| `PathGuard.verdict` temp branch | D1, D4 | resolved path | inside, not the folder; own private folder; the same folder on disk | Clean up, Put back |
+| `Scanner.userTemp` | D2, D3 | `/private/tmp/claude-<uid>` listing | reads only your private folder; rule owners only; ≥ 1 MB | Smart Scan, AI Clutter, command line |
+| `Scanner.cacheFolders` | D5, D6, D13 | Application Support, Claude's folder, browser profiles | in app data: unchanged except `Claude` skipped; elsewhere only partitions and profiles walked | `app-data-caches`, `claude-desktop-caches`, `ai-browser-caches` |
+| `Scanner.isChromiumProfilePath` | D6 | folder names | `Partitions/<x>`, `Default`, `Profile N`, Guest and System profiles | `cacheFolders` |
+| `Scanner.children` skipNames | D5, D7 | Library/Logs, Library/Caches | exact names only | `logs`, `app-caches` |
+| `Rules.tempFolders`, `userTempFolder` | D1 | `getuid()`, temp root | guard and rule use one folder | `AppModel`, `Scanner` |
+| `CLI.report` `tempRoot` | — | tests | tests never read the real `/private/tmp` | `dustbunny scan`, CLITests |
+
+### Edge cases
+| # | Case | Real path that produces it | Test | Result |
+|---|---|---|---|---|
+| E1 | Put back into folders inside the temp folder that are gone, path spelled with `/private` | Foundation keeps `/private` on a path whose folders don't exist; a damaged or older History | `TempFolderGuardTests.testPutBackIntoFoldersThatAreGoneSpelledWithPrivate` | **bug fixed** |
+| E2 | No temp folder yet (after a restart, before Claude Code runs) | macOS empties `/private/tmp` on restart | `AIClutterTests.testNoTempFolderMeansNoFinds` | pass |
+| E3 | Caches in another Chromium profile (`Profile 1`) and at the profile's own top level (`GrShaderCache`) | a second Chrome profile; Chromium's shader cache | `testBrowserProfilesOfAIToolsGiveOnlyTheirCaches` | pass |
+| E4 | A `Cache` folder inside an extension's files in a profile | extensions ship their own folders | same test | pass (not offered) |
+| E5 | `extensions_crx_cache` in any Chromium app (new name in the shared walk) | Chrome keeps extension downloads there | `testExtensionDownloadCachesAreCaches` | pass |
+| E6 | Temp folder gone during Put back; temp folder replaced by a link; another account's folder; another letter case | see TempFolderGuardTests | earlier tests | pass |
+| E7 | An item gone with its temp folder by Clean up | macOS empties `/private/tmp` on restart between scan and clean | `AIClutterTests.testATempItemGoneWithItsFolderIsAlreadyGone` | **bug fixed**: was "isn't only yours", now "already gone" (the guard asks whether the item exists first) |
+| E8 | A home path with `.`, `_` or other characters | Claude Code writes every character but ASCII letters and digits as `-` | `testProjectNamesMatchHomesWithDotsAndUnderscores`, `testClaudeCodeTempListsEachItemToCheckFirst` | **bug fixed**: titles kept the whole encoded path |
+| E9 | The row for sessions started in home was titled "Home folder", which reads as your real home | — | same test | **fixed**: "Started in your home folder" |
+| E10 | A `claude` logs folder in another letter case | on a case-insensitive disk it's the folder the Claude logs rule reads | `testALowercaseClaudeLogsFolderIsListedOnce` | **bug fixed**: was listed twice; skips ignore letter case |
+| E11 | Codex caches under 1 MB | this Mac: 4 KB and 792 KB | `testCodexKeepsItsSessionsAndOpencodeItsStorage` | **bug fixed**: the rule could never show; its floor is 100 KB |
+| E12 | Tests reading the real `/private/tmp/claude-<uid>` | `CoreTests` and `RulesTests` built their scan setup without a temp root | (read-only, so nothing failed) | **fixed**: both use a fake temp root |
+
+By design or already decided: Claude Code in a terminal doesn't lock its temp files or logs (D17); `extensions_crx_cache`
+is Safe in every Chromium app (a download cache); the area move changes the Developer and AI Clutter totals (D9);
+CodexBar, a menu bar app, matches the "Codex" owner and locks the Codex rows (fails safe; the same owners as before).
+
+Wrong: "Claude Code's logs were pre-picked before and are now locked while Claude is open". Under App caches the
+folder's own name (`claude-cli-nodejs`) already matched an open Claude app.
+
+Left: the Claude app's scratch folder in the temp folder is titled `s` (its path shows under it); a scratch folder
+holding a Photos or Music library is listed but refused at Clean up, as anywhere.
+
+Ruled out: a temp item owned by another account (the folder is yours and private, so only you or root can create items
+in it; root-made items fall to `MoveCheck`, as anywhere); a uid that changes while the app runs (it can't).
+
+### Test audit
+| Test | Verdict | Mutation check |
+|---|---|---|
+| TempFolderGuardTests (16) | keep | ownership, spelling, filter, `/private` in the same-folder check, "already gone" first |
+| CaseSensitiveTempTests (1, opt-in) | keep | same-folder check |
+| AIClutterTests (15) | keep | skips (and their letter case), owners, ownership read, profile walk, crx cache name, project-name encoding, Codex floor |
+| CoreTests, RulesTests scan setup | update | fake temp root (E12) |
+
+### Checks
+| Check | Command | Result |
+|---|---|---|
+| Build | `swift build` | no warnings |
+| Tests | `swift test` | 184 core (4 skipped: opt-in disk images), 59 monitor, 0 failures |
+| Opt-in | `DUSTBUNNY_VOLUME_TESTS=1 swift test --filter CaseSensitiveTempTests` | pass |
+
+### For deep-ui-test
+N/A: no web UI. By eye in the app (maintainer): the AI Clutter groups and titles, Developer Junk without Claude
+versions.
+| RulesSafetyTests (safe set, examples, private files) | keep, extended | earlier phases |
+| AuditAppTests wiring test | keep | guard wiring |
 
 ## Resume here
 

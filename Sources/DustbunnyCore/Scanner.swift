@@ -86,7 +86,9 @@ public struct Scanner: Sendable {
         guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: []) else { return [] }
         return items.compactMap { item in
             let name = item.lastPathComponent
-            if name == ".DS_Store" || rule.skipNames.contains(name) || rule.skipPrefixes.contains(where: { name.hasPrefix($0) }) { return nil }
+            // Names another rule lists, in any letter case: on most Macs "claude" and "Claude" are one folder.
+            if name == ".DS_Store" || rule.skipNames.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame })
+                || rule.skipPrefixes.contains(where: { name.hasPrefix($0) }) { return nil }
             if !rule.onlyPrefixes.isEmpty && !rule.onlyPrefixes.contains(where: { name.hasPrefix($0) }) { return nil }
             if isSymlink(item) { return nil }
             let size = DiskSize.allocated(item)
@@ -103,17 +105,22 @@ public struct Scanner: Sendable {
         guard PathGuard.isOwnPrivateFolder(dir),
               let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: [])
         else { return [] }
-        // Claude Code names a project's folder after its path: /Users/me/www/site is -Users-me-www-site.
-        let homeName = env.home.path.replacingOccurrences(of: "/", with: "-")
+        // Claude Code names a project's folder after its path, every character but letters and digits as "-":
+        // /Users/me/www/site is -Users-me-www-site.
+        let homeName = Scanner.claudeProjectName(env.home.path)
         return items.compactMap { item in
             let name = item.lastPathComponent
             if name == ".DS_Store" || isSymlink(item) { return nil }
             let size = DiskSize.allocated(item)
             guard size >= rule.minBytes else { return nil }
-            let title = name == homeName ? "Home folder"
+            let title = name == homeName ? "Started in your home folder"
                 : name.hasPrefix(homeName + "-") ? String(name.dropFirst(homeName.count + 1)) : name
             return finding(rule, item, title: title, bytes: size, ownerHints: rule.owners)
         }
+    }
+
+    static func claudeProjectName(_ path: String) -> String {
+        String(path.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
     }
 
     /// Folders in Library/Caches that also hold something you made, so they're never picked for you.

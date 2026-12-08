@@ -17,14 +17,15 @@ final class AIClutterTests: XCTestCase {
     // MARK: Claude Code temp files
 
     func testClaudeCodeTempListsEachItemToCheckFirst() async throws {
-        let homeName = h.home.path.replacingOccurrences(of: "/", with: "-")
+        // As Claude Code writes it: every character but letters and digits as "-" (the fake home's path has "_").
+        let homeName = String(h.home.path.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
         try h.put("\(homeName)-www-site/tasks/out.txt", in: h.claudeTemp)
         try h.put("\(homeName)/tasks/out.txt", in: h.claudeTemp)
         try h.put("s/scratch/notes.md", in: h.claudeTemp)
         try h.put("tiny/out.txt", bytes: 10, in: h.claudeTemp)                 // under 1 MB: not worth a row
         try fm.createSymbolicLink(at: h.claudeTemp.appendingPathComponent("link"), withDestinationURL: h.home)
         let found = await scan("claude-code-temp")
-        XCTAssertEqual(Set(found.map(\.title)), ["www-site", "Home folder", "s"])
+        XCTAssertEqual(Set(found.map(\.title)), ["www-site", "Started in your home folder", "s"])
         XCTAssertTrue(found.allSatisfy { $0.safety == .review && $0.area == .aiClutter })
         XCTAssertTrue(found.allSatisfy { $0.ownerHints == ["com.anthropic.claudefordesktop", "Claude"] })
         for f in found { XCTAssertNoThrow(try h.pathGuard.check(f.url), f.url.path) }
@@ -40,6 +41,26 @@ final class AIClutterTests: XCTestCase {
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: h.claudeTemp.path)
         let mine = await scan("claude-code-temp")
         XCTAssertEqual(mine.map(\.title), ["a"])
+    }
+
+    // Claude Code writes every character but letters and digits as "-", so a home like /Users/o.s_x matches too.
+    func testProjectNamesMatchHomesWithDotsAndUnderscores() {
+        XCTAssertEqual(Scanner.claudeProjectName("/Users/o.s_x/www/my site"), "-Users-o-s-x-www-my-site")
+        XCTAssertEqual(Scanner.claudeProjectName("/Users/me"), "-Users-me")
+    }
+
+    // A temp item gone by the time of Clean up, with its folder (macOS emptied /private/tmp): "already gone".
+    func testATempItemGoneWithItsFolderIsAlreadyGone() async throws {
+        let item = try h.put("a/out.txt", in: h.claudeTemp).deletingLastPathComponent()
+        try fm.removeItem(at: h.claudeTemp)
+        XCTAssertThrowsError(try h.pathGuard.check(item)) { XCTAssertEqual($0 as? GuardError, .missing) }
+    }
+
+    // After a restart, until Claude Code runs again, there's no temp folder: nothing to list, nothing fails.
+    func testNoTempFolderMeansNoFinds() async throws {
+        try fm.removeItem(at: h.claudeTemp)
+        let found = await scan("claude-code-temp")
+        XCTAssertEqual(found.map(\.title), [])
     }
 
     func testTheGuardGetsTheSameTempFolderTheRuleLooksIn() {
@@ -94,6 +115,14 @@ final class AIClutterTests: XCTestCase {
     }
 
     // Smart Scan totals add up its areas. (Large Files and Downloads, opened on their own, may share an installer.)
+    // The skip is in any letter case: a lowercase "claude" logs folder (on a case-insensitive disk, the same folder
+    // the Claude logs rule reads) is listed once.
+    func testALowercaseClaudeLogsFolderIsListedOnce() async throws {
+        try h.put("Library/Logs/claude/main.log")
+        let found = await h.scan().filter { $0.url.path.lowercased().hasSuffix("/library/logs/claude") }
+        XCTAssertEqual(found.count, 1, "\(found.map(\.ruleID))")
+    }
+
     func testNoPathIsListedTwiceInSmartScan() async throws {
         try h.plantEveryRule()
         let found = await h.scan().filter(\.area.inSmartScan)
@@ -108,9 +137,17 @@ final class AIClutterTests: XCTestCase {
         try h.put(".cache/chrome-devtools-mcp/chrome-profile/Default/Cookies")
         try h.put(".gemini/antigravity-browser-profile/Default/Code Cache/js/a")
         try h.put(".gemini/antigravity-browser-profile/Default/History")
+        try h.put(".gemini/antigravity-browser-profile/Profile 1/Cache/data_0")              // another profile
+        try h.put(".gemini/antigravity-browser-profile/Profile 1/Code Cache/js/a")
+        try h.put(".gemini/antigravity-browser-profile/GrShaderCache/a")                      // the profile's own
+        try h.put(".gemini/antigravity-browser-profile/Default/Extensions/abc/1.0/Cache/a")   // an extension's files
         let found = await scan("ai-browser-caches")
         XCTAssertEqual(Set(found.map(\.title)), ["chrome-profile › Default · GPUCache",
-                                                 "antigravity-browser-profile › Default · Code Cache"])
+                                                 "antigravity-browser-profile › Default · Code Cache",
+                                                 "antigravity-browser-profile › Profile 1 · Cache",
+                                                 "antigravity-browser-profile › Profile 1 · Code Cache",
+                                                 "antigravity-browser-profile · GrShaderCache"])
+        XCTAssertTrue(found.allSatisfy { $0.safety == .safe })
         // These tools drive Chrome, so an open Chrome (or Chrome for Testing) blocks them; the profile's folder name
         // is no app's and isn't used.
         for f in found {
@@ -132,6 +169,14 @@ final class AIClutterTests: XCTestCase {
         XCTAssertEqual(found.map(\.url.path), [])
     }
 
+    // Phase 11 added this Chromium cache name to the shared walk, so App data caches finds it too.
+    func testExtensionDownloadCachesAreCaches() async throws {
+        try h.put("Library/Application Support/Google/Chrome/extensions_crx_cache/abc.crx")
+        let found = await scan("app-data-caches")
+        XCTAssertEqual(found.map(\.title), ["Google › Chrome · extensions_crx_cache"])
+        XCTAssertEqual(found.first?.safety, .safe)
+    }
+
     func testOldCursorAgentVersionsKeepTheLinkedAndNewest() async throws {
         let versions = ".local/share/cursor-agent/versions"
         for v in ["2026.01.01-aaa", "2026.02.01-bbb", "2026.03.01-ccc"] { try h.put("\(versions)/\(v)/cursor-agent", big: true) }
@@ -141,7 +186,7 @@ final class AIClutterTests: XCTestCase {
     }
 
     func testCodexKeepsItsSessionsAndOpencodeItsStorage() async throws {
-        try h.put(".codex/cache/codex_apps_tools/tools.json")
+        try h.put(".codex/cache/codex_apps_tools/tools.json", bytes: 800_000)    // as on a real Mac: under 1 MB
         try h.put(".codex/cache/remote_plugin_catalog/x.json")
         try h.put(".codex/sessions/2026/01/01/rollout.jsonl")
         try h.put(".local/share/opencode/log/run.log")

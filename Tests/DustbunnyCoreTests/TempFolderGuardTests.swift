@@ -152,6 +152,16 @@ final class TempFolderGuardTests: XCTestCase {
         assertGuardRefuses(shouted.appendingPathComponent("a/file"))
     }
 
+    // Put back into folders inside the temp folder that are gone too: the path keeps "/private" (Foundation drops it
+    // only from paths that exist), and must still be judged as inside the temp folder.
+    func testPutBackIntoFoldersThatAreGoneSpelledWithPrivate() throws {
+        let real = h.claudeTemp.resolvingSymlinksInPath().path                 // /var/folders/… here
+        for spelled in ["/private" + real, real] {
+            let deep = URL(fileURLWithPath: spelled).appendingPathComponent("gone/deeper/out.txt")
+            XCTAssertNoThrow(try h.pathGuard.checkDestination(deep), deep.path)
+        }
+    }
+
     func testPutBackWhileTheFolderIsThere() throws {
         XCTAssertNoThrow(try h.pathGuard.checkDestination(h.claudeTemp.appendingPathComponent("gone/out.txt")))
     }

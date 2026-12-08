@@ -174,7 +174,7 @@ public enum Rules {
              why: "What Codex keeps about its app servers and tools. It fetches them again.",
              symbol: "terminal", area: .aiClutter, safety: .safe,
              kind: .paths([".codex/cache/codex_apps_server_info", ".codex/cache/codex_apps_tools"]),
-             owners: ["Codex", "com.openai.codex"]),
+             owners: ["Codex", "com.openai.codex"], minBytes: 100_000),
         Rule(id: "codex-runtime-leftovers", title: "Leftover Codex installs",
              why: "Half-finished install folders. Codex runs from codex-primary-runtime, which stays.",
              symbol: "terminal", area: .aiClutter, safety: .safe, kind: .children(".cache/codex-runtimes"),

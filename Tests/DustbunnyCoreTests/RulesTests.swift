@@ -24,7 +24,9 @@ final class RulesTests: XCTestCase {
     }
 
     func env(now: Date = Date()) -> ScanEnvironment {
-        ScanEnvironment(home: home, applicationFolders: [], projectRoots: [home.appendingPathComponent("www")], now: now)
+        var e = ScanEnvironment(home: home, applicationFolders: [], projectRoots: [home.appendingPathComponent("www")], now: now)
+        e.tempRoot = root.appendingPathComponent("tmp")      // never the real /private/tmp
+        return e
     }
 
     func scan(_ id: String, now: Date = Date()) async -> [Finding] {
@@ -272,6 +274,7 @@ final class RulesTests: XCTestCase {
             .write(to: agents.appendingPathComponent("com.me.script.job.plist"))
         try file("Library/Caches/com.example.gone/a")                       // left to the cache rule
         var e = ScanEnvironment(home: home, applicationFolders: [apps], projectRoots: [])
+        e.tempRoot = root.appendingPathComponent("tmp")
         e.appExists = { $0 == "com.example.known" }
         let found = await Scanner(env: e).scan([Rules.rule("orphans")!])
         XCTAssertEqual(Set(found.map(\.title)), ["com.example.gone", "com.example.gone.agent.plist"])

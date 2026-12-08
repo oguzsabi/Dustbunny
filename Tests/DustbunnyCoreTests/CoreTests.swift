@@ -120,7 +120,9 @@ final class CoreTests: XCTestCase {
     // MARK: scanning
 
     func env() -> ScanEnvironment {
-        ScanEnvironment(home: home, applicationFolders: [apps], projectRoots: [home.appendingPathComponent("www")])
+        var e = ScanEnvironment(home: home, applicationFolders: [apps], projectRoots: [home.appendingPathComponent("www")])
+        e.tempRoot = home.appendingPathComponent("tmp")      // never the real /private/tmp
+        return e
     }
 
     func testScanFindsCachesAndSkipsAppleAndTiny() async throws {

@@ -149,6 +149,9 @@ public struct PathGuard: Sendable {
     /// Throws unless `url` is safe to move to the Trash. Returns the resolved URL to act on.
     @discardableResult
     public func check(_ url: URL) throws -> URL {
+        // Gone is gone, whatever folder it was in (the temp folder may be gone with it): "already gone", not refused.
+        var here = stat()
+        guard lstat(url.standardizedFileURL.path, &here) == 0 else { throw GuardError.missing }
         try checkTempSpelling(url)
         let r = PathGuard.resolveParent(url)
         var st = stat()
@@ -189,7 +192,8 @@ public struct PathGuard: Sendable {
             // The name matches in any letter case, so the folder the path goes through must be the temp folder
             // itself: on a case-sensitive disk, CLAUDE-501 next to claude-501 is someone else's.
             let depth = URL(fileURLWithPath: PathGuard.withoutPrivate(temp.path)).pathComponents.count
-            let through = NSString.path(withComponents: Array(r.pathComponents.prefix(depth)))
+            // Both without "/private": Foundation keeps it on a path whose folders are gone (Put back).
+            let through = NSString.path(withComponents: Array(URL(fileURLWithPath: PathGuard.withoutPrivate(p)).pathComponents.prefix(depth)))
             guard PathGuard.isOwnPrivateFolder(temp), PathGuard.isSameFolder(through, temp.path) else {
                 throw GuardError.protectedFolder("its temporary folder is missing or isn't only yours")
             }
