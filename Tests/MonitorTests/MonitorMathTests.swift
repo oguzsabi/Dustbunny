@@ -53,15 +53,17 @@ final class MonitorMathTests: XCTestCase {
 
     func testParseProcessList() {
         let text = """
-          123   12.5  20480   501
-            1    0.0   1024     0
+          123   456   12.5  20480   501
+            1     0    0.0   1024     0
         garbage line
-           77    abc    10    501
+           77     1    abc    10    501
+          123   12.5  20480   501
         """
         let names: [Int32: String] = [123: "Google Chrome Helper", 1: "launchd", 77: "bad"]
         let p = MonitorMath.parseProcessList(text, name: { names[$0] })
         XCTAssertEqual(p.count, 2)
         XCTAssertEqual(p[0].pid, 123)
+        XCTAssertEqual(p[0].ppid, 456)
         XCTAssertEqual(p[0].name, "Google Chrome Helper")
         XCTAssertEqual(p[0].rssBytes, 20480 * 1024)
         XCTAssertEqual(p[0].cpu, 12.5)
@@ -73,15 +75,15 @@ final class MonitorMathTests: XCTestCase {
     // dropped altogether.
     func testProcessNamesCantFakeRows() {
         let text = """
-          123   12.5  20480   501
-          123   99.0  99999   501
-          200    1.0    100   501 Safari
-          300    2.0    200   501
+          123   1   12.5  20480   501
+          123   1   99.0  99999   501
+          200   1    1.0    100   501 Safari
+          300   1    2.0    200   501
         """
         let p = MonitorMath.parseProcessList(text, name: { "proc\($0)" })
         XCTAssertEqual(p.map(\.pid), [300])
         XCTAssertEqual(p.first?.name, "proc300")
-        XCTAssertEqual(MonitorMath.parseProcessList("  5 1.0 10 501", name: { _ in nil }), [], "gone processes are left out")
+        XCTAssertEqual(MonitorMath.parseProcessList("  5 1 1.0 10 501", name: { _ in nil }), [], "gone processes are left out")
     }
 
     func testFormatting() {

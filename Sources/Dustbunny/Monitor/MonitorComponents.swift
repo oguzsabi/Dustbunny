@@ -318,10 +318,11 @@ struct DetailScaffold<Content: View>: View {
 
 // MARK: - Top processes
 
-/// Rows of the busiest processes. GUI apps of the current user get a Quit button (graceful
-/// `NSRunningApplication.terminate()`, after a confirmation).
+/// Rows of the busiest processes, each labelled with where it comes from (`ProcessOrigin`). A row that can be
+/// quit has a Quit button, after a confirmation; `QuitAction` says what it does. The energy list puts each app
+/// together with its helpers.
 struct TopProcessList: View {
-    enum Metric { case cpu, memory }
+    enum Metric { case cpu, memory, energy }
 
     let processes: [ProcessSample]
     let metric: Metric
@@ -330,59 +331,184 @@ struct TopProcessList: View {
     @State private var pendingQuit: QuitTarget?
 
     struct QuitTarget: Identifiable {
-        let id: Int32
-        let name: String
-        let app: NSRunningApplication
+        var id: String { title }
+        let title: String
+        let button: String
+        let message: String
+        let action: QuitAction
         /// Destructive: macOS gives such a button no Return key, so a stray Return can't quit an app.
         static let quitRole: ButtonRole = .destructive
     }
 
+    struct Row: Identifiable {
+        let id: String
+        let name: String
+        let value: String
+        let note: String?
+        let path: String?
+        let icon: NSImage?
+        let systemIcon: Bool
+        let quit: QuitTarget?
+    }
+
+    /// Watts are measured for this account's processes on Macs that report them (Apple silicon). Where none
+    /// is above zero the Mac doesn't measure, and the energy list shows processor use instead.
+    enum EnergyReading { case waiting, watts, processorOnly }
+
+    static func energyReading(_ processes: [ProcessSample]) -> EnergyReading {
+        if processes.contains(where: { ($0.energyWatts ?? 0) > 0 }) { return .watts }
+        return processes.contains(where: { $0.energyWatts != nil }) ? .processorOnly : .waiting
+    }
+
     var body: some View {
+        let lookup = Lookup(processes: processes)
+        let reading = Self.energyReading(processes)
+        let shown = rows(lookup, reading: reading)
         Card(padding: 14) {
             VStack(spacing: 4) {
                 HStack {
-                    SectionTitle(text: metric == .cpu ? "Busiest right now" : "Using the most memory")
-                    if !processes.isEmpty {
-                        Text(metric == .cpu ? "% of one core" : "Real memory")
-                            .font(.rounded(11)).foregroundStyle(Theme.muted)
+                    SectionTitle(text: title(reading))
+                    if !shown.isEmpty {
+                        Text(unit(reading)).font(.rounded(11)).foregroundStyle(Theme.muted)
                     }
                 }
                 .padding(.bottom, 6)
-                if rows.isEmpty {
-                    Text("Looking around…").font(.rounded(13)).foregroundStyle(Theme.muted)
+                if shown.isEmpty {
+                    Text(metric == .energy ? "Measuring…" : "Looking around…").font(.rounded(13)).foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
                 }
-                ForEach(rows) { p in
-                    row(p)
-                    if p.id != rows.last?.id { Divider().overlay(Theme.cardLine) }
+                ForEach(shown) { r in
+                    row(r)
+                    if r.id != shown.last?.id { Divider().overlay(Theme.cardLine) }
+                }
+                if metric == .energy, !shown.isEmpty {
+                    Text(reading == .processorOnly
+                         ? "This Mac doesn't measure energy for each app, so this shows processor use, the biggest drain."
+                         : "Your apps and what they started. macOS doesn't share what its own services use.")
+                        .font(.rounded(11)).foregroundStyle(Theme.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        .confirmationDialog("Quit \(pendingQuit?.name ?? "")?", isPresented: Binding(
+        .confirmationDialog(pendingQuit?.title ?? "", isPresented: Binding(
             get: { pendingQuit != nil }, set: { if !$0 { pendingQuit = nil } }), presenting: pendingQuit) { t in
-            // Destructive, so Return doesn't quit an app by accident.
-            Button("Quit \(t.name)", role: QuitTarget.quitRole) { _ = t.app.terminate() }
+            // Destructive, so Return doesn't quit anything by accident.
+            Button(t.button, role: QuitTarget.quitRole) { _ = ProcessQuitter.quit(t.action) }
             Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("The app is asked to quit normally, so it can ask you to save your work first.")
+        } message: { t in
+            Text(t.message)
         }
     }
 
-    private var rows: [ProcessSample] {
-        let sorted = metric == .cpu ? processes.sorted { $0.cpu > $1.cpu } : processes.sorted { $0.rssBytes > $1.rssBytes }
-        return Array(sorted.prefix(limit))
+    private func title(_ reading: EnergyReading) -> String {
+        switch metric {
+        case .cpu: "Busiest right now"
+        case .memory: "Using the most memory"
+        case .energy: reading == .processorOnly ? "Busiest apps" : "Using the most energy"
+        }
     }
 
-    private func row(_ p: ProcessSample) -> some View {
-        let app = NSRunningApplication(processIdentifier: p.pid)
-        let quittable = app.map { $0.activationPolicy == .regular && p.uid == getuid() && p.pid != getpid() } ?? false
+    private func unit(_ reading: EnergyReading) -> String {
+        switch metric {
+        case .cpu: "% of one core"
+        case .memory: "Real memory"
+        case .energy: reading == .processorOnly ? "% of one core" : "Watts right now"
+        }
+    }
+
+    // MARK: Rows
+
+    private func rows(_ lookup: Lookup, reading: EnergyReading) -> [Row] {
+        switch metric {
+        case .cpu:
+            return processes.sorted { $0.cpu > $1.cpu }.prefix(limit).map { processRow($0, lookup, value: String(format: "%.1f%%", $0.cpu)) }
+        case .memory:
+            return processes.sorted { $0.rssBytes > $1.rssBytes }.prefix(limit).map { processRow($0, lookup, value: MonitorFormat.bytes($0.rssBytes)) }
+        case .energy:
+            guard reading != .waiting else { return [] }
+            let measured = processes.filter { $0.energyWatts != nil }
+            let groups = ProcessGroup.byApp(measured) { ProcessOrigin.of($0, in: lookup.context) }
+            let sorted = reading == .watts ? groups.sorted { $0.energyWatts > $1.energyWatts } : groups.sorted { $0.cpu > $1.cpu }
+            return sorted.prefix(limit).map { g in
+                groupRow(g, lookup, value: reading == .watts ? Self.watts(g.energyWatts) : String(format: "%.1f%%", g.cpu))
+            }
+        }
+    }
+
+    private func processRow(_ p: ProcessSample, _ lookup: Lookup, value: String) -> Row {
+        let origin = ProcessOrigin.of(p, in: lookup.context)
+        let app = origin == .app ? lookup.apps[p.pid] : nil
         let name = app?.localizedName ?? p.name
-        return HStack(spacing: 10) {
+        return Row(id: "\(p.pid)", name: name, value: value, note: origin.label, path: p.path,
+                   icon: icon(origin, app: app), systemIcon: p.uid == 0,
+                   quit: quitTarget(p, origin: origin, name: name, lookup))
+    }
+
+    private func groupRow(_ g: ProcessGroup, _ lookup: Lookup, value: String) -> Row {
+        guard g.members.count > 1 else { return processRow(g.lead, lookup, value: value) }
+        let helpers = g.leadOrigin == .app ? g.members.count - 1 : g.members.count
+        let app = g.leadOrigin == .app ? lookup.apps[g.lead.pid] : nil
+        let name: String
+        if case .partOf(let owner, _, _) = g.leadOrigin { name = owner } else { name = app?.localizedName ?? g.lead.name }
+        var note = "With \(helpers) helper process\(helpers == 1 ? "" : "es")"
+        if case .partOf(_, _, let starter) = g.leadOrigin {
+            note = "\(helpers) processes, " + (starter.map { "started by \($0)" } ?? "the app isn't open")
+        }
+        // A group quits only through its open app; helpers of an app that isn't open have no single Quit.
+        let quit = g.leadOrigin == .app ? quitTarget(g.lead, origin: .app, name: name, lookup) : nil
+        return Row(id: g.id, name: name, value: value, note: note, path: g.lead.path,
+                   icon: icon(g.leadOrigin, app: app), systemIcon: false, quit: quit)
+    }
+
+    private func icon(_ origin: ProcessOrigin, app: NSRunningApplication?) -> NSImage? {
+        if let icon = app?.icon { return icon }
+        if case .partOf(_, let bundle, _) = origin { return NSWorkspace.shared.icon(forFile: bundle) }
+        return nil
+    }
+
+    private func quitTarget(_ p: ProcessSample, origin: ProcessOrigin, name: String, _ lookup: Lookup) -> QuitTarget? {
+        guard let action = QuitAction.of(p, origin: origin, me: lookup.context.me, selfPID: getpid(),
+                                         ownBundle: lookup.ownBundle, appPID: lookup.appPID) else { return nil }
+        return Self.target(action, name: name, origin: origin, ownerName: lookup.context.bundleName)
+    }
+
+    /// The confirmation for a Quit button: what is asked to quit and what that means for unsaved work.
+    static func target(_ action: QuitAction, name: String, origin: ProcessOrigin,
+                       ownerName: (String) -> String) -> QuitTarget {
+        switch action {
+        case .app:
+            return QuitTarget(title: "Quit \(name)?", button: "Quit \(name)",
+                              message: "The app is asked to quit normally, so it can ask you to save your work first.",
+                              action: action)
+        case .ownerApp(_, let bundle):
+            let owner = ownerName(bundle)
+            return QuitTarget(title: "Quit \(owner)?", button: "Quit \(owner)",
+                              message: "“\(name)” is part of \(owner), so the whole app is asked to quit normally. It can ask you to save your work first.",
+                              action: action)
+        case .signal:
+            var started = ""
+            if case .startedBy(let app, _) = origin { started = "It was started by \(app). " }
+            return QuitTarget(title: "Quit “\(name)”?", button: "Quit \(name)",
+                              message: started + "It's asked to stop, as closing it normally would. Anything it hasn't saved may be lost.",
+                              action: action)
+        }
+    }
+
+    /// "12 W", "1.4 W", "< 0.1 W", "0 W".
+    static func watts(_ w: Double) -> String {
+        if w <= 0 { return "0 W" }
+        if w < 0.05 { return "< 0.1 W" }
+        return w >= 10 ? String(format: "%.0f W", w) : String(format: "%.1f W", w)
+    }
+
+    private func row(_ r: Row) -> some View {
+        HStack(spacing: 10) {
             Group {
-                if let icon = app?.icon {
+                if let icon = r.icon {
                     Image(nsImage: icon).resizable().interpolation(.high)
                 } else {
-                    Image(systemName: p.uid == 0 ? "gearshape.2.fill" : "gearshape.fill")
+                    Image(systemName: r.systemIcon ? "gearshape.2.fill" : "gearshape.fill")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Theme.lavender)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -390,17 +516,64 @@ struct TopProcessList: View {
                 }
             }
             .frame(width: 24, height: 24)
-            Text(name).font(.rounded(13, .medium)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
-            if p.uid == 0 { Pill(text: "system", color: Theme.muted) }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(r.name).font(.rounded(13, .medium)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
+                if let note = r.note {
+                    Text(note).font(.rounded(11)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
+                }
+            }
+            .help(r.path ?? "")
             Spacer(minLength: 8)
-            Text(metric == .cpu ? String(format: "%.1f%%", p.cpu) : MonitorFormat.bytes(p.rssBytes))
-                .font(.rounded(13, .semibold)).foregroundStyle(Theme.ink).monospacedDigit()
-            if quittable, let app {
-                Button("Quit") { pendingQuit = QuitTarget(id: p.pid, name: name, app: app) }
+            Text(r.value).font(.rounded(13, .semibold)).foregroundStyle(Theme.ink).monospacedDigit()
+            if let q = r.quit {
+                Button("Quit") { pendingQuit = q }
                     .buttonStyle(SoftButtonStyle(tint: Theme.pink))
                     .controlSize(.small)
+                    .help(q.title)
             }
         }
         .padding(.vertical, 4)
+    }
+
+    /// The open apps and parent processes, read once per update.
+    @MainActor struct Lookup {
+        let apps: [Int32: NSRunningApplication]
+        let context: ProcessOrigin.Context
+        let ownBundle = Bundle.main.bundlePath
+
+        init(processes: [ProcessSample]) {
+            var apps: [Int32: NSRunningApplication] = [:]
+            for a in NSWorkspace.shared.runningApplications
+            where Self.isVisibleApp(policy: a.activationPolicy, bundlePath: a.bundleURL?.path) {
+                apps[a.processIdentifier] = a
+            }
+            self.apps = apps
+            var parents: [Int32: Int32] = [:]
+            for p in processes { parents[p.pid] = p.ppid }
+            context = ProcessOrigin.Context(
+                me: getuid(), parents: parents,
+                appName: { pid in apps[pid].map { $0.localizedName ?? $0.bundleURL?.deletingPathExtension().lastPathComponent ?? "an app" } },
+                bundleName: Self.bundleName)
+        }
+
+        func appPID(_ bundle: String) -> Int32? {
+            apps.values.first { $0.bundleURL?.path == bundle }?.processIdentifier
+        }
+
+        /// Dock apps, and menu bar apps that aren't part of macOS (Control Center and the like have no Quit).
+        nonisolated static func isVisibleApp(policy: NSApplication.ActivationPolicy, bundlePath: String?) -> Bool {
+            switch policy {
+            case .regular: return true
+            case .accessory:
+                guard let bundlePath else { return false }
+                return !ProcessPaths.isSystem(bundlePath)
+            default: return false
+            }
+        }
+
+        nonisolated static func bundleName(_ bundle: String) -> String {
+            let name = FileManager.default.displayName(atPath: bundle)
+            return name.lowercased().hasSuffix(".app") ? String(name.dropLast(4)) : name
+        }
     }
 }

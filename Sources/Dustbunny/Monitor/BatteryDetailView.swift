@@ -5,10 +5,11 @@ struct BatteryDetailView: View {
 
     var body: some View {
         DetailScaffold(title: "Battery", subtitle: subtitle, symbol: "battery.100percent", color: Theme.leaf,
-                       token: MonitorWindowID.battery) {
+                       token: MonitorWindowID.battery, features: [.processes]) {
             if let b = sampler.battery {
                 chargeCard(b)
                 detailsCard(b)
+                TopProcessList(processes: sampler.processes, metric: .energy)
             } else {
                 Card {
                     VStack(spacing: 8) {
@@ -20,7 +21,7 @@ struct BatteryDetailView: View {
                 }
             }
         }
-        .frame(minWidth: 440, minHeight: 420)
+        .frame(minWidth: 480, minHeight: 520)
     }
 
     private var subtitle: String {

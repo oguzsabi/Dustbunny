@@ -163,11 +163,28 @@ struct VolumeInfo: Sendable, Equatable, Identifiable {
 struct ProcessSample: Sendable, Equatable, Identifiable {
     var id: Int32 { pid }
     var pid: Int32
+    /// The process that started this one (1, launchd, for most services).
+    var ppid: Int32 = 0
     /// Percent of one core, can exceed 100 for busy multi-threaded processes.
     var cpu: Double
     var rssBytes: UInt64
     var uid: UInt32
     var name: String
+    /// The executable's path, from the kernel. Nil when the process is gone or the system won't say.
+    var path: String?
+    /// When the process started (mach time). Only for this account's processes; Quit checks it again so a
+    /// process ID reused by a new process is never stopped.
+    var startTime: UInt64?
+    /// Energy used since the last sample, in watts. Only for this account's processes on Macs that measure it
+    /// (Apple silicon); nil on the first sample.
+    var energyWatts: Double?
+}
+
+/// One process's energy counter at a moment (`time` is system uptime in seconds).
+struct EnergyMark: Sendable, Equatable {
+    var start: UInt64
+    var nanojoules: UInt64
+    var time: TimeInterval
 }
 
 struct HistoryPoint: Sendable, Identifiable, Equatable {
@@ -216,6 +233,14 @@ enum MonitorMath {
         return Double(current - previous) / seconds
     }
 
+    /// Watts between two energy readings of one process. Nil on the first reading, when the process ID now
+    /// belongs to a different process (another start time), after a counter reset or with no elapsed time.
+    static func watts(previous: EnergyMark?, current: EnergyMark) -> Double? {
+        guard let p = previous, p.start == current.start, current.nanojoules >= p.nanojoules,
+              current.time > p.time else { return nil }
+        return Double(current.nanojoules - p.nanojoules) / 1e9 / (current.time - p.time)
+    }
+
     /// CPU die (names containing "tdie") average and max, plus the battery gas gauge. Ignores implausible values.
     static func summarizeTemperatures(_ sensors: [String: Double]) -> TemperatureSummary {
         let plausible = sensors.filter { $0.value > 5 && $0.value < 130 }
@@ -237,7 +262,7 @@ enum MonitorMath {
         return m
     }
 
-    /// Parses `ps -Aeo pid=,pcpu=,rss=,uid=` output (C locale): four numbers a line, nothing else. A line
+    /// Parses `ps -Aeo pid=,ppid=,pcpu=,rss=,uid=` output (C locale): five numbers a line, nothing else. A line
     /// with anything more is dropped, and each name comes from `name` by process ID, never from the text.
     /// A process ID listed twice is dropped altogether.
     static func parseProcessList(_ text: String, name: (Int32) -> String?) -> [ProcessSample] {
@@ -245,11 +270,11 @@ enum MonitorMath {
         var seen: [Int32: Int] = [:]
         for line in text.split(whereSeparator: \.isNewline) {
             let fields = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
-            guard fields.count == 4, let pid = Int32(fields[0]), pid > 0, let cpu = Double(fields[1]),
-                  let rss = UInt64(fields[2]), let uid = UInt32(fields[3]) else { continue }
+            guard fields.count == 5, let pid = Int32(fields[0]), pid > 0, let ppid = Int32(fields[1]),
+                  let cpu = Double(fields[2]), let rss = UInt64(fields[3]), let uid = UInt32(fields[4]) else { continue }
             seen[pid, default: 0] += 1
             guard let n = name(pid), !n.isEmpty else { continue }
-            out.append(ProcessSample(pid: pid, cpu: cpu, rssBytes: rss * 1024, uid: uid, name: n))
+            out.append(ProcessSample(pid: pid, ppid: ppid, cpu: cpu, rssBytes: rss * 1024, uid: uid, name: n))
         }
         return out.filter { seen[$0.pid] == 1 }
     }

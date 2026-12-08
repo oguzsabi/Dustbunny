@@ -334,7 +334,7 @@ enum ProcessReader {
         p.executableURL = URL(fileURLWithPath: "/bin/ps")
         // Numbers only. A process name can contain a line break, which could fake a row; names come from
         // the system by process ID instead (`processName`).
-        p.arguments = ["-Aeo", "pid=,pcpu=,rss=,uid="]
+        p.arguments = ["-Aeo", "pid=,ppid=,pcpu=,rss=,uid="]
         p.environment = ["LC_ALL": "C", "PATH": "/usr/bin:/bin"]
         let pipe = Pipe()
         p.standardOutput = pipe
@@ -344,6 +344,44 @@ enum ProcessReader {
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         return MonitorMath.parseProcessList(String(decoding: data, as: UTF8.self), name: processName)
+    }
+
+    /// Adds each process's path and, for this account's processes, its start time and the energy it used
+    /// since `marks` (the previous sample's readings, replaced by this sample's).
+    static func addDetails(_ processes: [ProcessSample], marks: inout [Int32: EnergyMark]) -> [ProcessSample] {
+        let me = getuid()
+        let now = ProcessInfo.processInfo.systemUptime
+        var next: [Int32: EnergyMark] = [:]
+        let out = processes.map { sample -> ProcessSample in
+            var s = sample
+            s.path = path(s.pid)
+            if s.uid == me, let u = usage(s.pid) {
+                let mark = EnergyMark(start: u.start, nanojoules: u.nanojoules, time: now)
+                s.startTime = u.start
+                s.energyWatts = MonitorMath.watts(previous: marks[s.pid], current: mark)
+                next[s.pid] = mark
+            }
+            return s
+        }
+        marks = next
+        return out
+    }
+
+    /// The executable's full path, from the kernel. Nil if the process is gone.
+    static func path(_ pid: Int32) -> String? {
+        var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return nil }
+        return String(cString: buf)
+    }
+
+    /// Start time and energy used so far. Only works for this account's processes.
+    static func usage(_ pid: Int32) -> (start: UInt64, nanojoules: UInt64)? {
+        var info = rusage_info_v6()
+        let ok = withUnsafeMutablePointer(to: &info) { p in
+            p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V6, $0) }
+        }
+        guard ok == 0 else { return nil }
+        return (info.ri_proc_start_abstime, info.ri_energy_nj)
     }
 
     /// The executable name of `pid`, from the kernel. Nil if the process is gone.

@@ -207,6 +207,7 @@ final class SamplingEngine: @unchecked Sendable {
     private let queue = DispatchQueue(label: "dustbunny.monitor.sampler", qos: .utility)
     // Only touched on `queue`.
     private var previousTicks: [CoreTicks] = []
+    private var energyMarks: [Int32: EnergyMark] = [:]
     private let network = NetworkReader()
 
     func sample(_ features: MonitorSampler.Features, resetBaselines: Bool) async -> Result {
@@ -214,6 +215,7 @@ final class SamplingEngine: @unchecked Sendable {
             queue.async {
                 if resetBaselines {
                     self.previousTicks = []
+                    self.energyMarks = [:]
                     self.network.resetBaseline()
                 }
                 continuation.resume(returning: self.read(features))
@@ -236,7 +238,7 @@ final class SamplingEngine: @unchecked Sendable {
             network: network.read(includeAddresses: features.contains(.addresses)),
             startup: StorageReader.startup(),
             volumes: features.contains(.volumes) ? StorageReader.localVolumes() : nil,
-            processes: features.contains(.processes) ? ProcessReader.read() : nil)
+            processes: features.contains(.processes) ? ProcessReader.addDetails(ProcessReader.read(), marks: &energyMarks) : nil)
     }
 }
 
