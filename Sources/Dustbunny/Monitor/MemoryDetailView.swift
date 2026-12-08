@@ -16,6 +16,7 @@ struct MemoryDetailView: View {
                     }
                 }
                 TopProcessList(processes: sampler.processes, metric: .memory)
+                UsageHistoryCard(metric: .memory, color: Theme.lavender)
             } else {
                 Card { Text("Measuring…").font(.rounded(13)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity) }
             }

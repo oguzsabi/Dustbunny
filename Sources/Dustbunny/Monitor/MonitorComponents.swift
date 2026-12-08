@@ -219,6 +219,11 @@ struct HistoryChart: View {
     var percent = true
     var height: CGFloat = 130
     var showAxis = true
+    /// How the values are written on the axis, when neither a share nor a rate.
+    var label: ((Double) -> String)?
+    /// Times under the chart, for the longer history.
+    var showTime = false
+    var emptyText = "Gathering a few samples…"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -252,7 +257,13 @@ struct HistoryChart: View {
                 }
             }
         }
-        .chartXAxis(.hidden)
+        .chartXAxis {
+            if showTime {
+                AxisMarks(values: .automatic(desiredCount: 4)) { _ in
+                    AxisValueLabel(format: .dateTime.hour().minute()).font(.rounded(10)).foregroundStyle(Theme.muted)
+                }
+            }
+        }
         .chartYScale(domain: percent ? 0...1 : 0...max(1, maxValue))
         .chartYAxis {
             if showAxis {
@@ -260,7 +271,7 @@ struct HistoryChart: View {
                     AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [3, 3])).foregroundStyle(Theme.cardLine)
                     AxisValueLabel {
                         if let d = v.as(Double.self) {
-                            Text(percent ? MonitorFormat.percent(d) : MonitorFormat.rate(d))
+                            Text(label?(d) ?? (percent ? MonitorFormat.percent(d) : MonitorFormat.rate(d)))
                                 .font(.rounded(10)).foregroundStyle(Theme.muted)
                         }
                     }
@@ -270,7 +281,7 @@ struct HistoryChart: View {
         .frame(height: height)
         .overlay {
             if height > 40, series.allSatisfy({ $0.points.count < 2 }) {
-                Text("Gathering a few samples…").font(.rounded(12)).foregroundStyle(Theme.muted)
+                Text(emptyText).font(.rounded(12)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
             }
         }
     }

@@ -10,6 +10,7 @@ struct BatteryDetailView: View {
                 chargeCard(b)
                 detailsCard(b)
                 TopProcessList(processes: sampler.processes, metric: .energy)
+                UsageHistoryCard(metric: .energy, color: Theme.leaf)
             } else {
                 Card {
                     VStack(spacing: 8) {

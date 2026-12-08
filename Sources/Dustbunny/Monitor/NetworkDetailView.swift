@@ -17,6 +17,7 @@ struct NetworkDetailView: View {
                 }
             }
             TopProcessList(processes: sampler.processes, metric: .network)
+            UsageHistoryCard(metric: .network, color: Theme.teal)
             if let n = sampler.network {
                 connectionCard(n)
                 if !n.addresses.isEmpty { addressesCard(n.addresses) }

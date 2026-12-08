@@ -16,6 +16,7 @@ struct CPUDetailView: View {
             if let cores = sampler.cpu?.load?.perCore, !cores.isEmpty { coresCard(cores) }
             infoCard
             TopProcessList(processes: sampler.processes, metric: .cpu)
+            UsageHistoryCard(metric: .cpu, color: Theme.sky)
         }
         .frame(minWidth: 480, minHeight: 520)
     }

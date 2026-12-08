@@ -200,6 +200,32 @@ enum UsageMath {
         return out.values.filter { $0.value > 0 }.sorted { $0.value > $1.value }
     }
 
+    /// The whole Mac's figure over the periods, in the ranking's units: CPU (% of one core) and memory as
+    /// averages, energy in joules, network in bytes. Energy is known only while on battery; nil when nothing
+    /// was measured.
+    static func total(_ periods: [UsagePeriod], _ metric: UsageMetric, cores: Int) -> Double? {
+        func average(_ v: (UsagePeriod) -> Double?) -> Double? {
+            let known = periods.compactMap { p in v(p).map { ($0, p.seconds) } }
+            let secs = known.reduce(0) { $0 + $1.1 }
+            return secs > 0 ? known.reduce(0) { $0 + $1.0 * $1.1 } / secs : nil
+        }
+        switch metric {
+        case .cpu: return average(\.cpu).map { $0 * Double(cores) * 100 }
+        case .memory: return average(\.memory)
+        case .energy:
+            let known = periods.compactMap { p in p.watts.map { max(0, -$0) * p.seconds } }
+            return known.isEmpty ? nil : known.reduce(0, +)
+        case .network: return periods.isEmpty ? nil : periods.reduce(0) { $0 + $1.netIn + $1.netOut }
+        }
+    }
+
+    /// What the listed apps don't account for: macOS, apps too small to keep, other accounts. Never below
+    /// zero, so the rows never add up past the total (memory shared between apps is counted in each).
+    static func other(total: Double?, listed: [AppTotal]) -> Double? {
+        guard let total else { return nil }
+        return max(0, total - listed.reduce(0) { $0 + $1.value })
+    }
+
     /// The whole Mac's figure in each period, or one app's: CPU in % of one core, memory in bytes, energy in
     /// watts, network in bytes a second.
     static func series(_ periods: [UsagePeriod], _ metric: UsageMetric, app: String? = nil, cores: Int) -> [HistoryPoint] {

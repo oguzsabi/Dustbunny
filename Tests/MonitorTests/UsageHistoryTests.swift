@@ -179,4 +179,43 @@ final class UsageHistoryTests: XCTestCase {
         XCTAssertEqual(UsageRecorder.appKey(path: "/opt/homebrew/bin/node", name: "node").key, "p:node")
         XCTAssertEqual(UsageRecorder.appKey(path: "/System/Applications/Mail.app/Contents/MacOS/Mail", name: "Mail").key, "p:Mail")
     }
+
+    // MARK: The history card
+
+    func testTotalsOverTheRange() throws {
+        var charging = period(1)
+        charging.watts = 15                      // on the adapter: no draw counted
+        var unknown = period(2)
+        unknown.cpu = nil
+        let ps = [period(3, cpu: 0.25), charging, unknown]
+        // CPU: the average of the periods that have it, in % of one core over 8 cores.
+        XCTAssertEqual(try XCTUnwrap(UsageMath.total(ps, .cpu, cores: 8)), (0.25 + 0.5) / 2 * 800, accuracy: 1e-9)
+        XCTAssertEqual(UsageMath.total(ps, .memory, cores: 8), 1000)
+        // 10 W for two minutes on battery, nothing while charging.
+        XCTAssertEqual(UsageMath.total(ps, .energy, cores: 8), 1200)
+        XCTAssertEqual(UsageMath.total(ps, .network, cores: 8), 1800)
+        var desktop = period(1)
+        desktop.watts = nil
+        XCTAssertNil(UsageMath.total([desktop], .energy, cores: 8))
+        XCTAssertNil(UsageMath.total([], .network, cores: 8))
+    }
+
+    func testEverythingElseNeverMakesRowsAddUpPastTheTotal() {
+        let listed = [UsageMath.AppTotal(key: "a", name: "a", value: 300, peak: 0),
+                      UsageMath.AppTotal(key: "b", name: "b", value: 200, peak: 0)]
+        XCTAssertEqual(UsageMath.other(total: 800, listed: listed), 300)
+        // Shared memory counted in each app can add up past the total: nothing is left, never less.
+        XCTAssertEqual(UsageMath.other(total: 400, listed: listed), 0)
+        XCTAssertNil(UsageMath.other(total: nil, listed: listed))
+    }
+
+    func testHistoryValuesAreWritten() {
+        XCTAssertEqual(UsageHistoryCard.value(3.14, .cpu), "3.1%")
+        XCTAssertEqual(UsageHistoryCard.value(123.4, .cpu), "123%")
+        XCTAssertEqual(UsageHistoryCard.value(7200, .energy).hasSuffix(" Wh"), true)
+        XCTAssertTrue(UsageHistoryCard.value(7200, .energy).hasPrefix("2"))        // 2.0 Wh in any locale
+        XCTAssertTrue(UsageHistoryCard.value(36, .energy).hasPrefix("0"))          // 0.01 Wh
+        XCTAssertTrue(UsageHistoryCard.value(36_000, .energy).hasPrefix("10 "))
+        XCTAssertTrue(UsageHistoryCard.value(3.6, .energy).hasPrefix("< 0"))      // 0.001 Wh isn't shown as nothing
+    }
 }
