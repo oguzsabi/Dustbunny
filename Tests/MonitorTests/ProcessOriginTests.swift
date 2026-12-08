@@ -16,11 +16,14 @@ final class ProcessOriginTests: XCTestCase {
     }
 
     /// Terminal (400) and Chrome (500) are open. Shell 600 was started by Terminal, node 700 by the shell.
-    private func context(extraParents: [Int32: Int32] = [:]) -> ProcessOrigin.Context {
-        let apps: [Int32: String] = [terminalPID: "Terminal", chromePID: "Google Chrome"]
+    private func context(extraParents: [Int32: Int32] = [:],
+                         extraApps: [Int32: (String, String)] = [:]) -> ProcessOrigin.Context {
+        var apps: [Int32: (name: String, bundle: String)] = [
+            terminalPID: ("Terminal", "/System/Applications/Utilities/Terminal.app"), chromePID: ("Google Chrome", chrome)]
+        apps.merge(extraApps.mapValues { (name: $0.0, bundle: $0.1) }) { $1 }
         var parents: [Int32: Int32] = [600: terminalPID, 700: 600, terminalPID: 1, chromePID: 1]
         parents.merge(extraParents) { $1 }
-        return ProcessOrigin.Context(me: me, parents: parents, appName: { apps[$0] },
+        return ProcessOrigin.Context(me: me, parents: parents, appName: { apps[$0]?.name }, appBundle: { apps[$0]?.bundle },
                                      bundleName: { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent })
     }
 
@@ -94,8 +97,8 @@ final class ProcessOriginTests: XCTestCase {
 
     // MARK: Quit
 
-    private func quit(_ p: ProcessSample, appPID: Int32? = nil) -> QuitAction? {
-        QuitAction.of(p, origin: ProcessOrigin.of(p, in: context()), me: me, selfPID: 42,
+    private func quit(_ p: ProcessSample, appPID: Int32? = nil, in c: ProcessOrigin.Context? = nil) -> QuitAction? {
+        QuitAction.of(p, origin: ProcessOrigin.of(p, in: c ?? context()), me: me, selfPID: 42,
                       ownBundle: "/Applications/Dustbunny.app", appPID: { _ in appPID })
     }
 
@@ -116,6 +119,66 @@ final class ProcessOriginTests: XCTestCase {
         XCTAssertNil(quit(sample(42, path: "/Users/me/x")), "not itself")
         XCTAssertNil(quit(sample(43, path: "/Applications/Dustbunny.app/Contents/MacOS/Dustbunny")), "nor its menu bar helper")
         XCTAssertNil(quit(sample(804, path: "/Users/me/.local/bin/agent", start: nil)), "no start time, no signal")
+        XCTAssertNil(quit(sample(600, ppid: terminalPID, path: "/bin/zsh")), "a program in macOS's folders, even one you started")
+        XCTAssertNil(quit(sample(805, ppid: 600, path: nil)), "an unknown path")
+    }
+
+    // Found in review: Xcode's compiler run from Terminal while Xcode is open would have quit Xcode, and the
+    // compiler would have kept running.
+    func testAHelperAnotherAppStartedStopsAlone() {
+        let xcode = "/Applications/Xcode.app", xcodePID: Int32 = 450
+        let c = context(extraApps: [xcodePID: ("Xcode", xcode)])
+        let compiler = sample(702, ppid: 600, path: xcode + "/Contents/Developer/usr/bin/swift-frontend", start: 3)
+        XCTAssertEqual(quit(compiler, appPID: xcodePID, in: c), .signal(pid: 702, start: 3))
+        let indexer = sample(703, ppid: xcodePID, path: xcode + "/Contents/SharedFrameworks/x.framework/sourcekitd", start: 4)
+        XCTAssertEqual(quit(indexer, appPID: xcodePID, in: c), .ownerApp(pid: xcodePID, bundle: xcode),
+                       "one Xcode started quits with Xcode")
+    }
+
+    // Found in review: "started by" compared the open app's name with the bundle's, which differ for some apps.
+    func testAnAppWhoseNameDiffersFromItsBundleIsntItsOwnStarter() {
+        let vsc = "/Applications/Visual Studio Code.app", vscPID: Int32 = 460
+        let c = context(extraApps: [vscPID: ("Code", vsc)])
+        let helper = sample(704, ppid: vscPID, path: vsc + "/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper")
+        XCTAssertEqual(ProcessOrigin.of(helper, in: c), .partOf(app: "Visual Studio Code", bundle: vsc))
+    }
+
+    /// Records whether it was asked to quit, without quitting anything.
+    private final class FakeApp: NSRunningApplication {
+        let fakePID: Int32
+        let fakeBundle: URL?
+        var asked = false
+        init(pid: Int32, bundle: String? = nil) { fakePID = pid; fakeBundle = bundle.map { URL(fileURLWithPath: $0) }; super.init() }
+        override var processIdentifier: pid_t { fakePID }
+        override var bundleURL: URL? { fakeBundle }
+        override func terminate() -> Bool { asked = true; return true }
+    }
+
+    @MainActor func testAppQuitAsksOnlyTheAppItShowed() {
+        // A row's app object whose process ID doesn't match (the ID was reused) is never asked.
+        let app = FakeApp(pid: 500, bundle: chrome)
+        XCTAssertFalse(ProcessQuitter.quit(.app(pid: 501), app: app))
+        XCTAssertFalse(ProcessQuitter.quit(.ownerApp(pid: 500, bundle: "/Applications/Elsewhere.app"), app: app))
+        XCTAssertFalse(ProcessQuitter.quit(.app(pid: 5), app: nil))
+        XCTAssertFalse(app.asked)
+        XCTAssertTrue(ProcessQuitter.quit(.ownerApp(pid: 500, bundle: chrome), app: app))
+        XCTAssertTrue(app.asked)
+    }
+
+    /// The real path: a `sleep` this test starts is stopped with SIGTERM; with a wrong start time it is left alone.
+    @MainActor func testSignalStopsARealProcess() throws {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        p.arguments = ["30"]
+        try p.run()
+        defer { if p.isRunning { p.terminate() } }
+        let start = try XCTUnwrap(ProcessReader.usage(p.processIdentifier)?.start)
+        XCTAssertFalse(ProcessQuitter.quit(.signal(pid: p.processIdentifier, start: start + 1), app: nil))
+        XCTAssertTrue(p.isRunning)
+        XCTAssertTrue(ProcessQuitter.quit(.signal(pid: p.processIdentifier, start: start), app: nil))
+        p.waitUntilExit()
+        XCTAssertEqual(p.terminationReason, .uncaughtSignal)
+        XCTAssertEqual(p.terminationStatus, SIGTERM)
     }
 
     func testSignalOnlyTheSameProcess() {

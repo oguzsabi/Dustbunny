@@ -36,6 +36,8 @@ enum ProcessOrigin: Equatable {
         var parents: [Int32: Int32]
         /// The name of the visible app running as this process ID (Dock or menu bar), else nil.
         var appName: (Int32) -> String?
+        /// That app's bundle folder.
+        var appBundle: (Int32) -> String?
         /// The display name of an app bundle.
         var bundleName: (String) -> String
     }
@@ -47,8 +49,10 @@ enum ProcessOrigin: Equatable {
         let starter = openAppAmongParents(of: p, in: c)
         if let path = p.path, !ProcessPaths.isSystem(path), let bundle = ProcessPaths.outermostApp(path),
            !ProcessPaths.isMainExecutable(path, of: bundle) {
-            let app = c.bundleName(bundle)
-            return .partOf(app: app, bundle: bundle, startedBy: starter?.name == app ? nil : starter?.name)
+            // Started by its own app (a browser's tab): said once. By another (Xcode's compiler run from
+            // Terminal): both, compared by bundle, since an app's name and its bundle's can differ.
+            let other = starter.flatMap { c.appBundle($0.pid) == bundle ? nil : $0.name }
+            return .partOf(app: c.bundleName(bundle), bundle: bundle, startedBy: other)
         }
         if let starter { return .startedBy(app: starter.name, pid: starter.pid) }
         if let path = p.path, ProcessPaths.isSystem(path) { return .macOS }
@@ -99,8 +103,9 @@ enum ProcessPaths {
 // MARK: - Quitting
 
 /// What a Quit button in the monitor's lists does. Apps are asked to quit normally (they can ask to save
-/// first); a helper quits its app; your own background processes get SIGTERM, the normal request to stop.
-/// macOS's own programs and other accounts' processes have no Quit at all, and nothing is ever force quit.
+/// first); a helper quits its app; your own other processes get SIGTERM, the normal request to stop. A helper
+/// another app started (Xcode's compiler run from Terminal) is stopped alone: quitting its app wouldn't stop it.
+/// Programs in macOS's folders and other accounts' processes have no Quit at all, and nothing is force quit.
 enum QuitAction: Equatable {
     case app(pid: Int32)
     case ownerApp(pid: Int32, bundle: String)
@@ -115,26 +120,30 @@ enum QuitAction: Equatable {
         switch origin {
         case .app:
             return .app(pid: p.pid)
-        case .partOf(_, let bundle, _):
+        case .partOf(_, let bundle, let starter):
             if bundle == ownBundle { return nil }
-            if let pid = appPID(bundle), pid != selfPID { return .ownerApp(pid: pid, bundle: bundle) }
+            if starter == nil, let pid = appPID(bundle), pid != selfPID { return .ownerApp(pid: pid, bundle: bundle) }
         case .startedBy, .background:
             break
         case .macOS, .otherAccount:
             return nil
         }
-        return p.startTime.map { .signal(pid: p.pid, start: $0) }
+        // Never a program in macOS's folders (a shell, a system tool), nor one whose path is unknown.
+        guard let path = p.path, !ProcessPaths.isSystem(path), let start = p.startTime else { return nil }
+        return .signal(pid: p.pid, start: start)
     }
 }
 
 enum ProcessQuitter {
-    /// Asks an app to quit normally, or a helper's app, checking it is still the same app.
-    @MainActor static func quit(_ action: QuitAction) -> Bool {
+    /// Asks an app to quit normally, or a helper's app. `app` is the app object read when the row was shown, so
+    /// a process ID reused since then can't make another app quit.
+    @MainActor static func quit(_ action: QuitAction, app: NSRunningApplication?) -> Bool {
         switch action {
         case .app(let pid):
-            return NSRunningApplication(processIdentifier: pid)?.terminate() ?? false
+            guard let app, app.processIdentifier == pid else { return false }
+            return app.terminate()
         case .ownerApp(let pid, let bundle):
-            guard let app = NSRunningApplication(processIdentifier: pid), app.bundleURL?.path == bundle else { return false }
+            guard let app, app.processIdentifier == pid, app.bundleURL?.path == bundle else { return false }
             return app.terminate()
         case .signal(let pid, let start):
             return signal(pid: pid, start: start, currentStart: { ProcessReader.usage($0)?.start },

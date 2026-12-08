@@ -336,6 +336,8 @@ struct TopProcessList: View {
         let button: String
         let message: String
         let action: QuitAction
+        /// The app to ask, for `.app` and `.ownerApp`, as it was when the row was shown.
+        var app: NSRunningApplication?
         /// Destructive: macOS gives such a button no Return key, so a stray Return can't quit an app.
         static let quitRole: ButtonRole = .destructive
     }
@@ -394,7 +396,7 @@ struct TopProcessList: View {
         .confirmationDialog(pendingQuit?.title ?? "", isPresented: Binding(
             get: { pendingQuit != nil }, set: { if !$0 { pendingQuit = nil } }), presenting: pendingQuit) { t in
             // Destructive, so Return doesn't quit anything by accident.
-            Button(t.button, role: QuitTarget.quitRole) { _ = ProcessQuitter.quit(t.action) }
+            Button(t.button, role: QuitTarget.quitRole) { _ = ProcessQuitter.quit(t.action, app: t.app) }
             Button("Cancel", role: .cancel) {}
         } message: { t in
             Text(t.message)
@@ -470,7 +472,12 @@ struct TopProcessList: View {
     private func quitTarget(_ p: ProcessSample, origin: ProcessOrigin, name: String, _ lookup: Lookup) -> QuitTarget? {
         guard let action = QuitAction.of(p, origin: origin, me: lookup.context.me, selfPID: getpid(),
                                          ownBundle: lookup.ownBundle, appPID: lookup.appPID) else { return nil }
-        return Self.target(action, name: name, origin: origin, ownerName: lookup.context.bundleName)
+        var target = Self.target(action, name: name, origin: origin, ownerName: lookup.context.bundleName)
+        switch action {
+        case .app(let pid), .ownerApp(let pid, _): target.app = lookup.apps[pid]
+        case .signal: break
+        }
+        return target
     }
 
     /// The confirmation for a Quit button: what is asked to quit and what that means for unsaved work.
@@ -553,6 +560,7 @@ struct TopProcessList: View {
             context = ProcessOrigin.Context(
                 me: getuid(), parents: parents,
                 appName: { pid in apps[pid].map { $0.localizedName ?? $0.bundleURL?.deletingPathExtension().lastPathComponent ?? "an app" } },
+                appBundle: { apps[$0]?.bundleURL?.path },
                 bundleName: Self.bundleName)
         }
 
@@ -571,9 +579,15 @@ struct TopProcessList: View {
             }
         }
 
+        /// Read from disk once per bundle: an app can have dozens of helpers, listed every two seconds.
         nonisolated static func bundleName(_ bundle: String) -> String {
-            let name = FileManager.default.displayName(atPath: bundle)
-            return name.lowercased().hasSuffix(".app") ? String(name.dropLast(4)) : name
+            if let cached = names.object(forKey: bundle as NSString) { return cached as String }
+            var name = FileManager.default.displayName(atPath: bundle)
+            if name.lowercased().hasSuffix(".app") { name = String(name.dropLast(4)) }
+            names.setObject(name as NSString, forKey: bundle as NSString)
+            return name
         }
+        /// NSCache is thread-safe.
+        private nonisolated(unsafe) static let names = NSCache<NSString, NSString>()
     }
 }
