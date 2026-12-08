@@ -178,6 +178,15 @@ struct ProcessSample: Sendable, Equatable, Identifiable {
     /// Energy used since the last sample, in watts. Only for this account's processes on Macs that measure it
     /// (Apple silicon); nil on the first sample.
     var energyWatts: Double?
+    /// Wi-Fi and wired traffic since the last sample, in bytes a second (from `nettop`). Nil when not measured.
+    var netDown: Double?
+    var netUp: Double?
+}
+
+/// Bytes a process has sent and received over its open connections, from one `nettop` reading.
+struct NetCounters: Sendable, Equatable {
+    var bytesIn: UInt64
+    var bytesOut: UInt64
 }
 
 /// One process's energy counter at a moment (`time` is system uptime in seconds).
@@ -239,6 +248,42 @@ enum MonitorMath {
         guard let p = previous, p.start == current.start, current.nanojoules >= p.nanojoules,
               current.time > p.time else { return nil }
         return Double(current.nanojoules - p.nanojoules) / 1e9 / (current.time - p.time)
+    }
+
+    /// The header `nettop -P -L 1 -n -x -J bytes_in,bytes_out` prints. Any other first line means its output
+    /// changed, and nothing is read.
+    static let nettopHeader = ",bytes_in,bytes_out,"
+
+    /// Parses that output: `<name>.<pid>,<in>,<out>,` a line. The name is the process's own and could hold
+    /// commas or line breaks, so only the end of a line is read: the process ID after the name's last dot and
+    /// the two numbers. A row counts only when the kernel's name for that process ID starts with the printed
+    /// name, and a process ID listed twice is dropped altogether, so a name can't fake another process's row.
+    static func parseNettop(_ text: String, name: (Int32) -> String?) -> [Int32: NetCounters]? {
+        let lines = text.split(whereSeparator: \.isNewline)
+        guard lines.first.map(String.init) == nettopHeader else { return nil }
+        var out: [Int32: NetCounters] = [:]
+        var seen: [Int32: Int] = [:]
+        for line in lines.dropFirst() {
+            guard line.hasSuffix(",") else { continue }
+            let fields = line.dropLast().split(separator: ",", omittingEmptySubsequences: false)
+            guard fields.count >= 3, let bytesOut = UInt64(fields[fields.count - 1]),
+                  let bytesIn = UInt64(fields[fields.count - 2]) else { continue }
+            let label = fields[..<(fields.count - 2)].joined(separator: ",")
+            guard let dot = label.lastIndex(of: "."), let pid = Int32(label[label.index(after: dot)...]), pid > 0
+            else { continue }
+            seen[pid, default: 0] += 1
+            let printed = String(label[..<dot])
+            guard !printed.isEmpty, let real = name(pid), real.hasPrefix(printed) else { continue }
+            out[pid] = NetCounters(bytesIn: bytesIn, bytesOut: bytesOut)
+        }
+        return out.filter { seen[$0.key] == 1 }
+    }
+
+    /// Bytes a second between two readings of one process. A counter that went down (connections closed since)
+    /// counts as nothing for that reading.
+    static func netRate(previous: UInt64, current: UInt64, seconds: Double) -> Double {
+        guard seconds > 0, current >= previous else { return 0 }
+        return Double(current - previous) / seconds
     }
 
     /// CPU die (names containing "tdie") average and max, plus the battery gas gauge. Ignores implausible values.

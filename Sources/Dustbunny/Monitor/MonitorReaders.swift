@@ -384,10 +384,71 @@ enum ProcessReader {
         return (info.ri_proc_start_abstime, info.ri_energy_nj)
     }
 
+    /// Adds each process's network rates from `reader` (nil until it has two readings).
+    static func addNetwork(_ processes: [ProcessSample], from reader: NetworkUsageReader) -> [ProcessSample] {
+        let rates = reader.read()
+        return processes.map { p in
+            var s = p
+            if let r = rates[p.pid] { s.netDown = r.down; s.netUp = r.up }
+            return s
+        }
+    }
+
     /// The executable name of `pid`, from the kernel. Nil if the process is gone.
     static func processName(_ pid: Int32) -> String? {
         var buf = [CChar](repeating: 0, count: 256)
         guard proc_name(pid, &buf, UInt32(buf.count)) > 0 else { return nil }
         return String(cString: buf)
+    }
+}
+
+// MARK: - Network by process
+
+/// Reads each process's Wi-Fi and wired traffic with `/usr/bin/nettop` (fixed arguments, no shell, about 12 ms)
+/// and turns two readings into rates. Not thread-safe: used on the sampling queue only.
+final class NetworkUsageReader {
+    private var previous: (time: TimeInterval, counters: [Int32: NetCounters], names: [Int32: String])?
+
+    func reset() { previous = nil }
+
+    /// Bytes a second for each process since the last call; empty on the first call or if `nettop` fails.
+    func read() -> [Int32: (down: Double, up: Double)] {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let text = Self.run(), let counters = MonitorMath.parseNettop(text, name: ProcessReader.processName) else {
+            previous = nil
+            return [:]
+        }
+        var names: [Int32: String] = [:]
+        for pid in counters.keys { names[pid] = ProcessReader.processName(pid) }
+        defer { previous = (now, counters, names) }
+        guard let prev = previous else { return [:] }
+        let dt = now - prev.time
+        var out: [Int32: (down: Double, up: Double)] = [:]
+        for (pid, c) in counters {
+            // A process ID now used by another program starts from nothing.
+            guard let p = prev.counters[pid], prev.names[pid] == names[pid] else { continue }
+            out[pid] = (MonitorMath.netRate(previous: p.bytesIn, current: c.bytesIn, seconds: dt),
+                        MonitorMath.netRate(previous: p.bytesOut, current: c.bytesOut, seconds: dt))
+        }
+        return out
+    }
+
+    /// `-n` skips name lookups (which take seconds); `-t external` leaves out traffic inside this Mac.
+    static let arguments = ["-P", "-L", "1", "-n", "-x", "-t", "external", "-J", "bytes_in,bytes_out"]
+
+    private static func run() -> String? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/nettop")
+        p.arguments = arguments
+        p.environment = ["LC_ALL": "C", "PATH": "/usr/bin:/bin"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        p.standardInput = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { return nil }
+        return String(decoding: data, as: UTF8.self)
     }
 }

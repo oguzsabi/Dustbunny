@@ -322,7 +322,7 @@ struct DetailScaffold<Content: View>: View {
 /// quit has a Quit button, after a confirmation; `QuitAction` says what it does. The energy list puts each app
 /// together with its helpers.
 struct TopProcessList: View {
-    enum Metric { case cpu, memory, energy }
+    enum Metric { case cpu, memory, energy, network }
 
     let processes: [ProcessSample]
     let metric: Metric
@@ -405,12 +405,18 @@ struct TopProcessList: View {
                 }
                 .padding(.bottom, 6)
                 if shown.isEmpty {
-                    Text(metric == .energy ? "Measuring…" : "Looking around…").font(.rounded(13)).foregroundStyle(Theme.muted)
+                    Text(emptyText).font(.rounded(13)).foregroundStyle(Theme.muted)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
                 }
                 ForEach(shown) { r in
                     row(r)
                     if r.id != shown.last?.id { Divider().overlay(Theme.cardLine) }
+                }
+                if metric == .network, !shown.isEmpty {
+                    Text("Wi-Fi and wired traffic, apps with their helpers. Traffic inside this Mac isn't counted.")
+                        .font(.rounded(11)).foregroundStyle(Theme.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if metric == .energy, !shown.isEmpty {
                     Text(reading == .processorOnly
@@ -432,8 +438,17 @@ struct TopProcessList: View {
         }
     }
 
+    private var emptyText: String {
+        switch metric {
+        case .energy: return "Measuring…"
+        case .network: return processes.contains { $0.netDown != nil } ? "Nothing is using the network right now." : "Measuring…"
+        case .cpu, .memory: return "Looking around…"
+        }
+    }
+
     private func title(_ reading: EnergyReading) -> String {
         switch metric {
+        case .network: "Using the network most"
         case .cpu: "Busiest right now"
         case .memory: "Using the most memory"
         case .energy: reading == .processorOnly ? "Busiest apps" : "Using the most energy"
@@ -442,6 +457,7 @@ struct TopProcessList: View {
 
     private func unit(_ reading: EnergyReading) -> String {
         switch metric {
+        case .network: "Down · up now"
         case .cpu: "% of one core"
         case .memory: "Real memory"
         case .energy: reading == .processorOnly ? "% of one core" : "Watts right now"
@@ -475,6 +491,13 @@ struct TopProcessList: View {
             let watts = reading == .watts
             return pick(groups, id: \.id, by: { watts ? $0.energyWatts > $1.energyWatts : $0.cpu > $1.cpu }).map { g in
                 groupRow(g, lookup, value: watts ? Self.watts(g.energyWatts) : String(format: "%.1f%%", g.cpu))
+            }
+        case .network:
+            let measured = processes.filter { $0.netDown != nil }
+            var groups = ProcessGroup.byApp(measured) { ProcessOrigin.of($0, in: lookup.context) }
+            if only == nil { groups = groups.filter { $0.netDown + $0.netUp > 0 } }
+            return pick(groups, id: \.id, by: { $0.netDown + $0.netUp > $1.netDown + $1.netUp }).map { g in
+                groupRow(g, lookup, value: Self.traffic(down: g.netDown, up: g.netUp))
             }
         }
     }
@@ -541,6 +564,11 @@ struct TopProcessList: View {
                               message: started + "It's asked to stop, as closing it normally would. Anything it hasn't saved may be lost.",
                               action: action)
         }
+    }
+
+    /// "↓ 1.2 MB/s  ↑ 30 KB/s".
+    static func traffic(down: Double, up: Double) -> String {
+        "↓ \(MonitorFormat.rate(down))  ↑ \(MonitorFormat.rate(up))"
     }
 
     /// "12 W", "1.4 W", "< 0.1 W", "0 W".

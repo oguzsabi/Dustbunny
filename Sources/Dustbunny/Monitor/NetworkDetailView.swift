@@ -5,7 +5,7 @@ struct NetworkDetailView: View {
 
     var body: some View {
         DetailScaffold(title: "Network", subtitle: subtitle, symbol: "wifi", color: Theme.teal,
-                       token: MonitorWindowID.network, features: [.addresses]) {
+                       token: MonitorWindowID.network, features: [.addresses, .processes, .networkByApp]) {
             ratesCard
             Card(padding: 14) {
                 VStack(spacing: 8) {
@@ -16,6 +16,7 @@ struct NetworkDetailView: View {
                     ], percent: false)
                 }
             }
+            TopProcessList(processes: sampler.processes, metric: .network)
             if let n = sampler.network {
                 connectionCard(n)
                 if !n.addresses.isEmpty { addressesCard(n.addresses) }

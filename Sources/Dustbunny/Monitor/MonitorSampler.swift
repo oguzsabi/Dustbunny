@@ -17,6 +17,8 @@ final class MonitorSampler {
         static let addresses = Features(rawValue: 1 << 2)
         /// Only the menu bar figure is on screen: skip the temperature sensors.
         static let menuBarOnly = Features(rawValue: 1 << 3)
+        /// Each process's network traffic (with `.processes`).
+        static let networkByApp = Features(rawValue: 1 << 4)
     }
 
     static let interval: Duration = .seconds(2)
@@ -208,6 +210,7 @@ final class SamplingEngine: @unchecked Sendable {
     // Only touched on `queue`.
     private var previousTicks: [CoreTicks] = []
     private var energyMarks: [Int32: EnergyMark] = [:]
+    private let networkUsage = NetworkUsageReader()
     private let network = NetworkReader()
 
     func sample(_ features: MonitorSampler.Features, resetBaselines: Bool) async -> Result {
@@ -216,6 +219,7 @@ final class SamplingEngine: @unchecked Sendable {
                 if resetBaselines {
                     self.previousTicks = []
                     self.energyMarks = [:]
+                    self.networkUsage.reset()
                     self.network.resetBaseline()
                 }
                 continuation.resume(returning: self.read(features))
@@ -233,6 +237,9 @@ final class SamplingEngine: @unchecked Sendable {
         // Energy is a difference between two readings; one taken before a gap would turn "right now" into an
         // average over the gap, so readings are kept only while processes are sampled.
         if !features.contains(.processes) { energyMarks = [:] }
+        if !features.contains(.networkByApp) { networkUsage.reset() }
+        var processes = features.contains(.processes) ? ProcessReader.addDetails(ProcessReader.read(), marks: &energyMarks) : nil
+        if features.contains(.networkByApp), let p = processes { processes = ProcessReader.addNetwork(p, from: networkUsage) }
         return Result(
             memory: MemoryReader.read(),
             cpu: cpu,
@@ -241,7 +248,7 @@ final class SamplingEngine: @unchecked Sendable {
             network: network.read(includeAddresses: features.contains(.addresses)),
             startup: StorageReader.startup(),
             volumes: features.contains(.volumes) ? StorageReader.localVolumes() : nil,
-            processes: features.contains(.processes) ? ProcessReader.addDetails(ProcessReader.read(), marks: &energyMarks) : nil)
+            processes: processes)
     }
 }
 

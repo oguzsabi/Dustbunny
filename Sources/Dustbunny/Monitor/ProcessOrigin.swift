@@ -171,6 +171,8 @@ struct ProcessGroup: Identifiable, Equatable {
     var members: [ProcessSample]
     var energyWatts: Double { members.reduce(0) { $0 + ($1.energyWatts ?? 0) } }
     var cpu: Double { members.reduce(0) { $0 + $1.cpu } }
+    var netDown: Double { members.reduce(0) { $0 + ($1.netDown ?? 0) } }
+    var netUp: Double { members.reduce(0) { $0 + ($1.netUp ?? 0) } }
 
     static func byApp(_ processes: [ProcessSample], origin: (ProcessSample) -> ProcessOrigin) -> [ProcessGroup] {
         var order: [String] = []
