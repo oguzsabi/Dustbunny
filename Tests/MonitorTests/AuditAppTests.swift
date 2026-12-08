@@ -22,6 +22,12 @@ final class AuditAppTests: XCTestCase {
                 detail: "", bytes: 1, safety: .review)
     }
 
+    // Phase 11: the app's guard allows the same temp folder the Claude Code temp rule reads, or its finds would be
+    // refused at Clean up.
+    func testTheAppsGuardKnowsTheClaudeCodeTempFolder() {
+        XCTAssertEqual(model.pathGuard.tempFolders.map { PathGuard.withoutPrivate($0.path) }, ["/tmp/claude-\(getuid())"])
+    }
+
     // MARK: cleaning
 
     // H3 (app level): a pick added while the confirm is open isn't cleaned with it.

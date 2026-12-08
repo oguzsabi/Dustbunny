@@ -284,6 +284,13 @@ public struct Scanner: Sendable {
         "stremio-cache",
     ]
     static let chromiumMarkers: Set<String> = ["Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache", "Local Storage", "Session Storage"]
+    /// Folders inside a Chromium app's or profile's folder that hold more cache folders: `Partitions/<name>` (Electron)
+    /// and the profiles (`Default`, `Profile 1`…).
+    static func isChromiumProfilePath(_ name: String, parent: String?) -> Bool {
+        name == "Partitions" || parent == "Partitions" || name == "Default" || name.hasPrefix("Profile ")
+            || name == "Guest Profile" || name == "System Profile"
+    }
+
     /// App data folders handled by their own rules, or never looked into.
     static let appDataSkip: Set<String> = ["Code", "Cursor", "Claude", "Dustbunny", "MobileSync", "AddressBook", "CallHistoryDB",
                                            "Knowledge", "FileProvider", "CloudDocs"]
@@ -327,6 +334,9 @@ public struct Scanner: Sendable {
                                        ownerHints: isAppData ? Array(owners.prefix(2)) : rule.owners))
                     continue
                 }
+                // In one app's folder, only where Chromium keeps a profile's caches: its partitions and profiles.
+                // Never its other folders (sessions, workspaces, a virtual machine), whatever they hold.
+                if !isAppData && !Scanner.isChromiumProfilePath(name, parent: owners.last) { continue }
                 visit(item, depth: depth + 1, owners: owners + [name])
             }
         }

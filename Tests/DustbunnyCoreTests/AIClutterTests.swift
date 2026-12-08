@@ -54,15 +54,19 @@ final class AIClutterTests: XCTestCase {
         try h.put("Library/Application Support/Claude/Local Storage/leveldb/000003.log")
         try h.put("Library/Application Support/Claude/Partitions/preview/Code Cache/js/a")
         try h.put("Library/Application Support/Claude/vm_bundles/claudevm.bundle/Cache/a")       // inside the VM
-        try h.put("Library/Application Support/Claude/claude-code-sessions/x/Cache/a")          // plain Cache, no Chromium
+        // Cache-named folders in Claude's own folders, not Chromium's: sessions, workspaces, a VM folder.
+        try h.put("Library/Application Support/Claude/claude-code-sessions/x/Cache/a")
+        try h.put("Library/Application Support/Claude/scratch-workspaces/p/GPUCache/a")
+        try h.put("Library/Application Support/Claude/vm_bundles/vm/Code Cache/a")
+        try h.put("Library/Application Support/Claude/local-agent-mode-sessions/s/Cache/a")
         let found = await h.scan()
         let claude = found.filter { $0.url.path.contains("/Application Support/Claude/") }
         XCTAssertEqual(Set(claude.map(\.ruleID)), ["claude-desktop-caches"], "never also under app-data-caches")
-        XCTAssertEqual(Set(claude.map(\.title)), ["Claude · Cache", "Claude › Partitions › preview · Code Cache",
-                                                  "Claude › claude-code-sessions › x · Cache"])
-        XCTAssertEqual(claude.first { $0.title == "Claude · Cache" }?.safety, .safe)
-        XCTAssertEqual(claude.first { $0.title.hasPrefix("Claude › claude-code-sessions") }?.safety, .review)
-        XCTAssertFalse(found.contains { $0.url.path.contains("vm_bundles") })
+        XCTAssertEqual(Set(claude.map(\.title)), ["Claude · Cache", "Claude › Partitions › preview · Code Cache"])
+        XCTAssertTrue(claude.allSatisfy { $0.safety == .safe })
+        for folder in ["vm_bundles", "sessions", "workspaces"] {
+            XCTAssertFalse(found.contains { $0.url.path.contains(folder) }, folder)
+        }
         XCTAssertTrue(claude.allSatisfy { $0.ownerHints == ["com.anthropic.claudefordesktop", "Claude"] })
     }
 
@@ -79,6 +83,12 @@ final class AIClutterTests: XCTestCase {
         XCTAssertEqual(found.filter { $0.url.lastPathComponent == "claude-cli-nodejs2" }.map(\.ruleID), ["app-caches"])
         XCTAssertEqual(found.filter { $0.url.lastPathComponent == "Claude" }.map(\.ruleID), ["claude-desktop-logs"])
         XCTAssertEqual(found.filter { $0.url.lastPathComponent == "claude-cli-nodejs" }.map(\.ruleID), ["claude-code-logs"])
+        // An open Claude app locks all of them, as App caches did through the folder's name.
+        let claude = [RunningApp(bundleID: "com.anthropic.claudefordesktop", name: "Claude")]
+        for f in found where f.url.path.lowercased().contains("claude") && f.url.lastPathComponent != "ClaudeHelper"
+            && f.url.lastPathComponent != "claude-cli-nodejs2" {
+            XCTAssertEqual(RunningAppMatcher.blockingApp(for: f.ownerHints, running: claude), "Claude", f.url.path)
+        }
         XCTAssertTrue(found.contains { $0.ruleID == "logs" && $0.url.lastPathComponent == "com.example.app" })
         XCTAssertTrue(found.contains { $0.ruleID == "app-caches" && $0.url.lastPathComponent == "com.example.Big" })
     }

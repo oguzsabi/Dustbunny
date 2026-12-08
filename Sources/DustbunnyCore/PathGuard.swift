@@ -153,8 +153,8 @@ public struct PathGuard: Sendable {
     /// can put a link named `claude-<uid>` in `/private/tmp`, and resolving it would make the path look like a
     /// path in home.
     private func checkTempSpelling(_ url: URL) throws {
-        let p = PathGuard.withoutPrivate(url.standardizedFileURL.path)
-        if let temp = tempFolders.first(where: { PathGuard.isInside(p, PathGuard.withoutPrivate($0.path)) }),
+        let p = PathGuard.withoutPrivate(url.standardizedFileURL.path).lowercased()
+        if let temp = tempFolders.first(where: { PathGuard.isInside(p, PathGuard.withoutPrivate($0.path).lowercased()) }),
            !PathGuard.isOwnPrivateFolder(temp) {
             throw GuardError.protectedFolder("its temporary folder is missing or isn't only yours")
         }
@@ -162,7 +162,10 @@ public struct PathGuard: Sendable {
 
     private func verdict(_ r: URL, destination: Bool) throws -> URL {
         let p = r.path
-        let temp = tempFolders.first { PathGuard.isInside(PathGuard.withoutPrivate(p), PathGuard.withoutPrivate($0.path)) }
+        // Lowercased, as everywhere in the guard: on a case-insensitive disk CLAUDE-501 is claude-501.
+        let temp = tempFolders.first {
+            PathGuard.isInside(PathGuard.withoutPrivate(p).lowercased(), PathGuard.withoutPrivate($0.path).lowercased())
+        }
         guard temp != nil || allowedRoots.contains(where: { PathGuard.isInside(p, $0.path) }) else {
             throw GuardError.outsideAllowedFolders
         }

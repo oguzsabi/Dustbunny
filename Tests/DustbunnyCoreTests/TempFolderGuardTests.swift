@@ -103,6 +103,25 @@ final class TempFolderGuardTests: XCTestCase {
         XCTAssertNoThrow(try g.check(try put("a/file")))
     }
 
+    // On a case-insensitive disk CLAUDE-501 is the same folder: matched the same way, and refused the same way.
+    func testLetterCaseDoesntGetAroundTheCheck() throws {
+        _ = try put("a/file")
+        let shouted = h.tmp.appendingPathComponent(h.claudeTemp.lastPathComponent.uppercased()).appendingPathComponent("a/file")
+        XCTAssertNoThrow(try h.pathGuard.check(shouted))
+        try fm.setAttributes([.posixPermissions: 0o777], ofItemAtPath: h.claudeTemp.path)
+        assertGuardRefuses(shouted)
+    }
+
+    // A link in its place spelled in other letters, into home: the path as written still names the temp folder.
+    func testALinkSpelledInOtherLettersIsRefused() throws {
+        let elsewhere = h.home.appendingPathComponent("Library/Caches/elsewhere")
+        _ = try h.put("a/file", in: elsewhere)
+        try fm.removeItem(at: h.claudeTemp)
+        let shouted = h.tmp.appendingPathComponent(h.claudeTemp.lastPathComponent.uppercased())
+        try fm.createSymbolicLink(at: shouted, withDestinationURL: elsewhere)
+        assertGuardRefuses(shouted.appendingPathComponent("a/file"))
+    }
+
     func testPutBackWhileTheFolderIsThere() throws {
         XCTAssertNoThrow(try h.pathGuard.checkDestination(h.claudeTemp.appendingPathComponent("gone/out.txt")))
     }

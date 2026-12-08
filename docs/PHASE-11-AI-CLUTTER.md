@@ -20,7 +20,7 @@ choice below is that recommendation.
 | D3 | One finding for the temp folder, or one per item? | One per item, because the folder itself can't move (D1). A project's folder is named after its path, so the title drops your home's part: `-Users-me-www-site` shows as `www-site`. Items under 1 MB are left out. |
 | D4 | Put back into the temp folder after macOS has emptied it (on restart)? | Refused. Making the folder again would leave it readable by others. The item stays in the Trash, where you can drag it out. |
 | D5 | Where do the Claude app's caches and logs go? | AI Clutter, as "Claude caches" and "Claude logs". They were already found as Safe under System Junk (`app-data-caches`, `logs`), so `Claude` is now skipped there and each path is listed once. They stay Safe. |
-| D6 | Which Claude app folders? | Only its Chromium cache folders (`Cache`, `Code Cache`, `GPUCache`, the Dawn caches…), also inside `Partitions/<name>`. `vm_bundles`, sessions, Local Storage, IndexedDB and config files are never offered (tests). A plain `Cache` with no Chromium folders next to it is "Check first", as in System Junk. |
+| D6 | Which Claude app folders? | Only its Chromium cache folders (`Cache`, `Code Cache`, `GPUCache`, the Dawn caches…) at its top level and inside `Partitions/<name>` (and Chromium profiles, `Default` or `Profile N`, for the browser-profile rule). Its other folders are never walked, whatever they hold: `vm_bundles`, `claude-code-sessions`, `scratch-workspaces`, `local-agent-mode-sessions`. Local Storage, IndexedDB and config files are never offered (tests). |
 | D7 | `~/Library/Caches/claude-cli-nodejs`? | AI Clutter, "Claude Code logs" (its MCP server logs). It was Safe under App caches and stays Safe. |
 | D8 | Small `~/.claude` files the reference lists (shell snapshots, telemetry, stats cache)? | Left out. Running sessions read their shell snapshots, and together they are a few MB. `~/.claude/projects`, history, file history and settings are never offered (tests). |
 | D9 | Old Claude Code versions and leftover Codex installs? | Moved from Developer Junk to AI Clutter, so each AI tool sits in one place. The rule IDs stay the same. In the command line they now show under `--area ai-clutter`. |
@@ -48,11 +48,11 @@ choice below is that recommendation.
 
 ## Tests
 
-- `TempFolderGuardTests` (11): what's inside may move; the folder itself never; other folders in the temp folder
+- `TempFolderGuardTests` (13): what's inside may move; the folder itself never; other folders in the temp folder
   and no temp folder at all are refused; group- or other-writable, a link, someone else's (pure check) are refused;
   both spellings; a folder made after the guard; Put back while it's there and after it's gone; clean and Put back
-  through `Cleaner`.
-- `AIClutterTests` (11): temp items Check first with titles, owners and the guard's yes; a temp folder that isn't only
+  through `Cleaner`; letter case; a link in its place spelled in other letters.
+- `AIClutterTests` (10): temp items Check first with titles, owners and the guard's yes; a temp folder that isn't only
   yours isn't read, and another account's isn't either; guard and rule use one folder; the Claude app's caches only
   under the new rule, Safe or Check first as above, `vm_bundles` never; Claude's logs and Claude Code's logs listed
   once; no path twice in Smart Scan areas; AI browser profiles give only caches, with owners Chrome doesn't match; a
@@ -101,8 +101,22 @@ five medium items, all fixed, each with a test that fails without the fix:
 
 Its question about terminals is D17.
 
-Not run in this session: the `/code-review`, `/simplify` and `/security-review` commands. The independent review
-above covered the same diff for bugs and safety.
+A second pass (an advisor reading the whole session) found three more, fixed with tests that fail without them:
+
+6. **The Claude walk went into every folder of the Claude app**, so a cache-named folder inside sessions, workspaces
+   or a VM folder not shaped as a package would have been offered Safe and picked. Now only Chromium's partitions and
+   profiles are walked (D6). Test: `AIClutterTests.testClaudesCachesAreAIClutterAndItsDataStays`.
+7. **Claude Code's logs lost their lock.** Under App caches the folder's own name (`claude-cli-nodejs`) matched an open
+   Claude app; the new rule had no owners. It now has the Claude app as owner, and opencode's logs have opencode.
+   Test: `AIClutterTests.testClaudeLogsAreListedOnce` checks that an open Claude locks every Claude find.
+8. **The temp-folder match was case-sensitive** while the rest of the guard isn't. Test:
+   `TempFolderGuardTests.testALinkSpelledInOtherLettersIsRefused` (a link named `CLAUDE-<uid>` into home).
+
+Also added: `AuditAppTests.testTheAppsGuardKnowsTheClaudeCodeTempFolder`, which fails if the app stops giving the guard
+the temp folder (temp finds would then be refused at Clean up).
+
+Not run in this session: the `/deep-test`, `/code-review`, `/simplify` and `/security-review` commands. The reviews
+above covered the same diff for bugs and safety, and a second independent reviewer read the final guard code.
 
 ## Resume here
 
