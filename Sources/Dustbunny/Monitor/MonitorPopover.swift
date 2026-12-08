@@ -4,7 +4,6 @@ import AppKit
 /// The menu bar window: Dusty with a one-line verdict, then a card per area.
 struct MonitorPopover: View {
     @Environment(\.openWindow) private var openWindow
-    @AppStorage(MenuBarMetric.storageKey) private var menuBarMetric = MenuBarMetric.freeSpace
     private let sampler = MonitorSampler.shared
 
     private var open: OpenMonitorWindow { OpenMonitorWindow(openWindow: openWindow) }
@@ -134,7 +133,7 @@ struct MonitorPopover: View {
     }
 
     private var batteryCard: some View {
-        MiniCard(title: "Battery", symbol: "battery.100percent", color: Theme.butter) {
+        MiniCard(title: "Battery", symbol: "battery.100percent", color: Theme.leaf) {
             open(MonitorWindowID.battery)
         } content: {
             if let b = sampler.battery {
@@ -142,8 +141,9 @@ struct MonitorPopover: View {
                     BigValue(text: "\(b.percent)%")
                     Spacer(minLength: 2)
                     if b.state == .charging || b.state == .charged || b.state == .pluggedIn {
+                        // Green, as macOS shows power.
                         Image(systemName: b.state == .charging ? "bolt.fill" : "powerplug.fill")
-                            .font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.butter)
+                            .font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.mint)
                     }
                 }
                 Text(batteryLine(b)).font(.rounded(11)).foregroundStyle(Theme.muted).lineLimit(1)
@@ -167,7 +167,7 @@ struct MonitorPopover: View {
     }
 
     private var networkCard: some View {
-        MiniCard(title: "Network", symbol: "wifi", color: Theme.peach) {
+        MiniCard(title: "Network", symbol: "wifi", color: Theme.teal) {
             open(MonitorWindowID.network)
         } content: {
             if let n = sampler.network {
@@ -213,10 +213,7 @@ struct MonitorPopover: View {
             Spacer()
 
             Menu {
-                Picker("Next to the bunny", selection: $menuBarMetric) {
-                    ForEach(MenuBarMetric.choices(hasBattery: sampler.hasBattery)) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.inline)
+                Section("In the menu bar") { MenuBarChoices(hasBattery: sampler.hasBattery) }
             } label: {
                 Image(systemName: "ellipsis.circle")
             }

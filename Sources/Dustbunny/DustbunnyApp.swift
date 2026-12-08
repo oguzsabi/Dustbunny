@@ -16,6 +16,7 @@ enum Main {
             MainActor.assumeIsolated { renderDMGBackground(to: URL(fileURLWithPath: args[i + 1]), scale: scale) }
             return
         }
+        MenuBarMetric.migrate()
         DustbunnyApp.main()
     }
 
@@ -78,6 +79,19 @@ struct DustbunnyApp: App {
 /// Clicking the Dock icon brings the main window back, even while a monitor window is open
 /// (SwiftUI only reopens it when no window at all is on screen).
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var asLoginItem = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated { asLoginItem = AppPresence.launchedAsLoginItem }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // The launch event can be read at either point; asked at both.
+        MainActor.assumeIsolated {
+            AppPresence.finishLaunching(asLoginItem: asLoginItem || AppPresence.launchedAsLoginItem)
+        }
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         MainActor.assumeIsolated {
             let mainShown = NSApp.windows.contains { MonitorWindows.isMainWindow($0, includeClosed: false) }

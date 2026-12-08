@@ -4,7 +4,7 @@ struct BatteryDetailView: View {
     private let sampler = MonitorSampler.shared
 
     var body: some View {
-        DetailScaffold(title: "Battery", subtitle: subtitle, symbol: "battery.100percent", color: Theme.butter,
+        DetailScaffold(title: "Battery", subtitle: subtitle, symbol: "battery.100percent", color: Theme.leaf,
                        token: MonitorWindowID.battery) {
             if let b = sampler.battery {
                 chargeCard(b)
@@ -36,7 +36,7 @@ struct BatteryDetailView: View {
                     Text("\(b.percent)%").font(.rounded(40, .heavy)).foregroundStyle(Theme.ink)
                         .monospacedDigit().contentTransition(.numericText())
                     if b.state == .charging {
-                        Image(systemName: "bolt.fill").font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.butter)
+                        Image(systemName: "bolt.fill").font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.mint)
                     }
                     Spacer()
                     Pill(text: b.state.title, color: b.state == .onBattery ? Theme.sky : Theme.mint)

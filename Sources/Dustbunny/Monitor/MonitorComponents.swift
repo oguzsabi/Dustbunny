@@ -64,19 +64,21 @@ struct OpenMonitorWindow {
 
 // MARK: - Look
 
+/// Calm by default. Orange means worth a look; red only for what needs action now (an almost empty battery,
+/// critical memory pressure, a part close to its limit). No yellow: it reads as a warning.
 enum MonitorTheme {
     static let danger = Color(hex: 0xFF5D73)
 
     static func color(_ pressure: MemoryPressure) -> Color {
         switch pressure {
         case .normal: return Theme.mint
-        case .warning: return Theme.butter
+        case .warning: return Theme.peach
         case .critical: return danger
         }
     }
 
     static func loadColor(_ fraction: Double) -> Color {
-        fraction >= 0.85 ? danger : fraction >= 0.6 ? Theme.peach : Theme.sky
+        fraction >= 0.85 ? Theme.peach : Theme.sky
     }
 
     /// The used-space bar: calm until the disk is 90% full.

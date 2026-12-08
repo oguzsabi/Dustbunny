@@ -24,6 +24,9 @@ enum Theme {
     static let mint = Color(hex: 0x3FC9A0)
     static let sky = Color(hex: 0x5AA9FF)
     static let lavender = Color(hex: 0x9B7BFF)
+    /// Calm card colours for the monitor, where yellow and red would read as a warning.
+    static let leaf = Color(hex: 0x5DBE5F)
+    static let teal = Color(hex: 0x2BB7D4)
 
     static let ink = Color.dynamic(light: 0x2A2340, dark: 0xF3EEFF)
     static let muted = Color.dynamic(light: 0x6E6688, dark: 0xB3AACB)

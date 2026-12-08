@@ -74,12 +74,12 @@ struct MemoryDetailView: View {
                 StackedBar(segments: [
                     .init(id: "app", value: Double(m.app), color: Theme.lavender),
                     .init(id: "wired", value: Double(m.wired), color: Theme.pink),
-                    .init(id: "compressed", value: Double(m.compressed), color: Theme.peach),
+                    .init(id: "compressed", value: Double(m.compressed), color: Theme.teal),
                     .init(id: "cached", value: Double(min(m.cached, m.free)), color: Theme.sky.opacity(0.45)),
                 ], total: Double(m.total))
                 StatRow(label: "App memory", value: MonitorFormat.bytes(m.app), dot: Theme.lavender)
                 StatRow(label: "Wired (kept by macOS)", value: MonitorFormat.bytes(m.wired), dot: Theme.pink)
-                StatRow(label: "Compressed", value: MonitorFormat.bytes(m.compressed), dot: Theme.peach)
+                StatRow(label: "Compressed", value: MonitorFormat.bytes(m.compressed), dot: Theme.teal)
                 StatRow(label: "Cached files", value: MonitorFormat.bytes(m.cached), dot: Theme.sky.opacity(0.6),
                         note: "freed when needed")
                 Divider().overlay(Theme.cardLine)

@@ -2,7 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- Lets the app ask Finder to empty the Trash under the hardened runtime. -->
+	<!-- Lets the app ask Finder to empty the Trash, and to move protected items there, under the hardened runtime. -->
 	<key>com.apple.security.automation.apple-events</key>
 	<true/>
 </dict>

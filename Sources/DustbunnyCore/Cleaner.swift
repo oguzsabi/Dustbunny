@@ -305,7 +305,7 @@ public struct Cleaner: Sendable {
     static func explainRestore(_ error: Error) -> String {
         let ns = error as NSError
         if ns.domain == NSCocoaErrorDomain && (ns.code == NSFileWriteNoPermissionError || ns.code == NSFileReadNoPermissionError) {
-            return "macOS didn't allow putting it back there. Drag it out of the Trash in Finder."
+            return "macOS didn't allow putting it back there. Select it in Finder's Trash and choose Put Back."
         }
         return explain(error)
     }

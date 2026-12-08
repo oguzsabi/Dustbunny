@@ -49,6 +49,16 @@ final class AuditAppTests: XCTestCase {
         XCTAssertFalse(model.cleaning)
     }
 
+    // Phase 28: Remove with password shows its wait and its result in the clean sheet. Before, the result was
+    // left pending without the sheet, so a cancelled password said nothing and the next Clean up opened on it.
+    func testRemoveWithPasswordOpensTheCleanSheet() {
+        model.showResult = true  // a result nobody saw
+        model.startPasswordRemoval()
+        XCTAssertTrue(model.showConfirm, "the sheet is open for the wait and the result")
+        XCTAssertTrue(model.cleaning)
+        XCTAssertFalse(model.showResult, "it starts on the wait, not an old result")
+    }
+
     // MARK: Uninstaller
 
     // A-M3: an app's containers can hold documents made in it: listed, never picked for you.

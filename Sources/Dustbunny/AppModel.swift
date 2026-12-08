@@ -27,6 +27,62 @@ struct SmartTrasher: Trasher {
     }
 }
 
+/// Moves an item macOS protects to the Trash through Finder, which asks for the password itself (Dustbunny
+/// never sees it). Sent as an Apple event carrying the file, never as script text. Uses the Automation
+/// permission Dustbunny already has for emptying the Trash.
+struct FinderTrasher: Trasher {
+    enum Refused: LocalizedError, Equatable {
+        /// The drive has no Trash: Finder would delete for good, so it isn't asked.
+        case noTrash
+        /// Finder answered, but the item is still there.
+        case notMoved
+        /// An Apple event error from Finder.
+        case finder(Int)
+
+        var errorDescription: String? {
+            switch self {
+            case .noTrash: return "This drive has no Trash, so Finder would delete it for good. Dustbunny left it alone."
+            case .notMoved: return "Finder didn't move it. Drag it to the Trash in Finder."
+            case .finder(-128): return "You cancelled, so it stayed."
+            case .finder(-1743): return "Dustbunny isn't allowed to ask Finder. Turn on Finder for Dustbunny in System Settings → Privacy & Security → Automation, or drag it to the Trash in Finder."
+            case .finder(-1712): return "Finder didn't answer in time. Look in the Trash, or drag it there in Finder."
+            case .finder(let code): return "Finder couldn't move it (error \(code)). Drag it to the Trash in Finder."
+            }
+        }
+    }
+
+    func trash(_ url: URL) async throws -> URL? {
+        let id = MoveCheck.fileNumber(url)
+        // Never ask Finder where there's no Trash: it would offer to delete the item for good.
+        guard let trash = try? FileManager.default.url(for: .trashDirectory, in: .userDomainMask, appropriateFor: url, create: false)
+        else { throw Refused.noTrash }
+        // Waits while the person types the password, so off the main thread.
+        try await Task.detached { try FinderTrasher.askFinder(url) }.value
+        // Only what really left counts: never record a move that didn't happen.
+        if let id, MoveCheck.fileNumber(url) == id { throw Refused.notMoved }
+        guard let id else { return nil }
+        return MoveCheck.landed(fileID: id, in: trash)
+    }
+
+    private static func askFinder(_ url: URL) throws {
+        let finder = NSAppleEventDescriptor(bundleIdentifier: "com.apple.finder")
+        let event = NSAppleEventDescriptor(eventClass: AEEventClass(kAECoreSuite), eventID: AEEventID(kAEDelete),
+                                           targetDescriptor: finder, returnID: AEReturnID(kAutoGenerateReturnID),
+                                           transactionID: AETransactionID(kAnyTransactionID))
+        event.setParam(NSAppleEventDescriptor(fileURL: url), forKeyword: keyDirectObject)
+        let reply: NSAppleEventDescriptor
+        do {
+            reply = try event.sendEvent(options: [.waitForReply], timeout: 300)
+        } catch let e as NSError {
+            throw Refused.finder(e.code)
+        }
+        // Finder can also answer with an error inside its reply (a cancelled password, a refused item).
+        if let code = reply.paramDescriptor(forKeyword: keyErrorNumber)?.int32Value, code != 0 {
+            throw Refused.finder(Int(code))
+        }
+    }
+}
+
 /// Rule ids for picks made outside a scan; they aren't in `Rules.all`.
 enum ManualRule {
     static let spaceMap = "space-map"
@@ -127,7 +183,7 @@ final class AppModel {
         running = AppModel.runningApps()
         // An app opened since it was picked can't be cleaned now.
         let byID = Dictionary(allFindings.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        selected = selected.filter { id in byID[id].map { blockedBy($0) == nil } ?? false }
+        selected = selected.filter { id in byID[id].map { pickLock($0) == nil } ?? false }
     }
 
     /// Drops picks whose finding is gone from every list.
@@ -156,7 +212,7 @@ final class AppModel {
         extra.removeAll { $0.area == area }
         extra += list
         pruneSelection()
-        if preselectSafe { selected.formUnion(AppModel.prePicks(list, blockedBy: blockedBy, ignored: ignored)) }
+        if preselectSafe { selected.formUnion(AppModel.prePicks(list, blockedBy: pickLock, ignored: ignored)) }
         scannedAreas.insert(area)
     }
 
@@ -167,6 +223,33 @@ final class AppModel {
 
     func blockedBy(_ f: Finding) -> String? {
         RunningAppMatcher.blockingApp(for: f.ownerHints, running: running)
+    }
+
+    /// The open app that blocks `f`, asked of macOS right now (right before each move), not the cached list.
+    nonisolated static func openAppNow(_ f: Finding) -> String? {
+        RunningAppMatcher.blockingApp(for: f.ownerHints, running: runningApps())
+    }
+
+    /// Why a find can't be picked, the same in the app and the command line: its app is open, or only Finder
+    /// can move it.
+    nonisolated static func lock(_ f: Finding, blockedBy: (Finding) -> String?, needsPassword: (URL) -> Bool) -> String? {
+        blockedBy(f) ?? (needsPassword(f.url) ? MoveCheck.protectedReason : nil)
+    }
+
+    /// Items only Finder can move, with a password (App Store apps, files made with sudo). Asked once per
+    /// path until the next scan; rows ask on every redraw.
+    @ObservationIgnored private var protectedPaths: [String: Bool] = [:]
+
+    func needsPassword(_ url: URL) -> Bool {
+        if let known = protectedPaths[url.path] { return known }
+        let answer = MoveCheck.needsPassword(url)
+        protectedPaths[url.path] = answer
+        return answer
+    }
+
+    /// Why a find can't be picked: its app is open, or macOS protects it. Nil when it can.
+    func pickLock(_ f: Finding) -> String? {
+        AppModel.lock(f, blockedBy: blockedBy, needsPassword: needsPassword)
     }
 
     func foundBytes(in area: Area) -> Int64 { items(in: area).reduce(0) { $0 + $1.bytes } }
@@ -180,12 +263,12 @@ final class AppModel {
 
     func toggle(_ f: Finding) {
         if selected.contains(f.id) { selected.remove(f.id) }
-        else if blockedBy(f) == nil { selected.insert(f.id) }
+        else if pickLock(f) == nil { selected.insert(f.id) }
     }
 
     func setAll(_ list: [Finding], on: Bool) {
         for f in list {
-            if on, blockedBy(f) == nil { selected.insert(f.id) } else if !on { selected.remove(f.id) }
+            if on, pickLock(f) == nil { selected.insert(f.id) } else if !on { selected.remove(f.id) }
         }
     }
 
@@ -224,7 +307,7 @@ final class AppModel {
                               detail: node.url.tildePath(home: home), bytes: node.bytes, safety: .review,
                               ownerHints: SpaceMapOwners.hints(for: node.url, home: home))
         // An open app's folder can't be picked; it would only be dropped again before Clean.
-        guard trashRefusal(node.url) == nil, blockedBy(finding) == nil else { return }
+        guard trashRefusal(node.url) == nil, pickLock(finding) == nil else { return }
         // Picking a folder replaces anything already picked inside it.
         unpick(extra.filter { $0.area == .spaceMap && $0.id.hasPrefix(id + "/") }.map(\.id), in: .spaceMap)
         pick(finding)
@@ -251,14 +334,19 @@ final class AppModel {
                       : isContainer ? "Can hold documents you made in this app." : nil)
     }
 
+    /// The app itself as something to move, in the Uninstaller.
+    func uninstallFinding(_ app: InstalledApp) -> Finding {
+        Finding(ruleID: ManualRule.uninstall, area: .uninstall, url: app.url, title: app.name,
+                detail: app.url.tildePath(home: home), bytes: uninstaller.sizes[app.url.path] ?? 0,
+                safety: .review, ownerHints: [app.bundleID, app.name])
+    }
+
     func toggleUninstall(_ app: InstalledApp, traces: [AppTrace]) {
         let ids = [app.url.path] + traces.map(\.url.path)
         if selected.contains(app.url.path) { return unpick(ids, in: .uninstall) }
         let hints = [app.bundleID, app.name]
-        let appFinding = Finding(ruleID: ManualRule.uninstall, area: .uninstall, url: app.url, title: app.name,
-                                 detail: app.url.tildePath(home: home), bytes: uninstaller.sizes[app.url.path] ?? 0,
-                                 safety: .review, ownerHints: hints)
-        guard blockedBy(appFinding) == nil else { return }
+        let appFinding = uninstallFinding(app)
+        guard pickLock(appFinding) == nil else { return }
         extra.removeAll { $0.area == .uninstall && ids.contains($0.id) }
         pick(appFinding)
         var files: Set<String> = []
@@ -301,7 +389,8 @@ final class AppModel {
         }.value
         scanFraction = 1
         findings = AppModel.stillThere(results)
-        selected = AppModel.prePicks(results, blockedBy: blockedBy, ignored: ignored)
+        protectedPaths = [:]
+        selected = AppModel.prePicks(results, blockedBy: pickLock, ignored: ignored)
             .union(selected.filter { id in extra.contains { $0.id == id } })
         refreshDisk()
         withAnimation(.spring) { phase = .scanned }
@@ -379,10 +468,39 @@ final class AppModel {
         // History is written after every move, not only at the end.
         let store = self.store, before = history
         let session = await cleaner.clean(all, dependsOn: dependsOn,
-                                          blockedBy: { RunningAppMatcher.blockingApp(for: $0.ownerHints, running: AppModel.runningApps()) },
+                                          blockedBy: { AppModel.openAppNow($0) },
                                           recorded: { so_far in store.save([so_far] + before) }) { i in
             Task { @MainActor in self.cleanProgress = Double(i) / count }
         }
+        finishClean(session)
+    }
+
+    /// Moves one item macOS protects to the Trash through Finder, which asks for the password. The same
+    /// guard, open-app check and History as Clean up; Put back may then need Finder too.
+    func removeWithPassword(_ f: Finding) async {
+        guard !cleaning else { return }
+        if let refusal = trashRefusal(f.url) { notice = refusal; return }
+        refreshRunning()
+        if let app = blockedBy(f) { notice = "\(app) is open. Quit it and try again."; return }
+        startPasswordRemoval()
+        let store = self.store, before = history
+        let session = await Cleaner(pathGuard: pathGuard, trasher: FinderTrasher())
+            .clean([f], blockedBy: { AppModel.openAppNow($0) },
+                   recorded: { so_far in store.save([so_far] + before) })
+        finishClean(session)
+    }
+
+    /// Opens the clean sheet for the wait, then the result (a cancelled password included). Without it the
+    /// result stays pending and the next Clean up opens on it instead of its confirm.
+    func startPasswordRemoval() {
+        cleaning = true
+        cleanProgress = 0
+        showResult = false
+        showConfirm = true
+    }
+
+    /// What every clean does at the end: forget what moved, save History, show the result.
+    private func finishClean(_ session: CleanupSession) {
         let gone = Set(session.records.map(\.originalPath))
         spaceMap.removeTrashed(gone)
         uninstaller.removeTrashed(gone)

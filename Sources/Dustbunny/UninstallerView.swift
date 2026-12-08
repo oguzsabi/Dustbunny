@@ -139,9 +139,11 @@ struct AppRow: View {
         let picked = model.selected.contains(app.id)
         let traces = u.traces[app.id]
         let blocked = model.running.contains { $0.bundleID == app.bundleID } ? app.name : nil
+        let protected = blocked == nil && model.needsPassword(app.url)
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                PickButton(picked: picked, name: app.name, tint: Theme.sky, size: 20, disabled: traces == nil || blocked != nil) {
+                PickButton(picked: picked, name: app.name, tint: Theme.sky, size: 20,
+                           disabled: traces == nil || blocked != nil || protected) {
                     if let traces { model.toggleUninstall(app, traces: traces) }
                 }
 
@@ -154,6 +156,9 @@ struct AppRow: View {
                     if let blocked {
                         Label("Quit \(blocked) first", systemImage: "hand.raised.fill")
                             .font(.rounded(12, .semibold)).foregroundStyle(Theme.peach)
+                    } else if protected {
+                        // The app goes on its own; its files show up in Leftovers afterwards.
+                        ProtectedNote(finding: model.uninstallFinding(app))
                     } else if let used = u.lastUsed[app.id] {
                         Text("Last opened \(used.formatted(.relative(presentation: .named)))")
                             .font(.rounded(12)).foregroundStyle(Theme.muted)

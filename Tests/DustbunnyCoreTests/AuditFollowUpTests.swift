@@ -94,7 +94,8 @@ extension AuditTests {
     }
 
     // A-L2: when macOS refuses to put something back, the advice fits a restore, not a move to the Trash.
-    func testRefusedPutBackSaysToDragItOutOfTheTrash() async throws {
+    // Phase 28: it names Finder's Put Back, which also returns items macOS protects (with the password).
+    func testRefusedPutBackPointsToFindersPutBack() async throws {
         let dir = home.appendingPathComponent("Downloads/locked")
         let item = try file(dir.appendingPathComponent("a.pdf"), bytes: 10)
         let session = await Cleaner(pathGuard: pathGuard, trasher: FakeTrasher(trashDir: trash)).clean([finding(item)])
@@ -103,7 +104,7 @@ extension AuditTests {
         let result = Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
         XCTAssertEqual(result.restored, 0)
         let reason = try XCTUnwrap(result.failures.first?.reason)
-        XCTAssertTrue(reason.contains("Drag it out of the Trash"), reason)
+        XCTAssertTrue(reason.contains("choose Put Back"), reason)
         XCTAssertFalse(reason.contains("Drag it to the Trash"), reason)
     }
 

@@ -130,9 +130,12 @@ struct RuleSection: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
-                    let allOn = items.allSatisfy { model.selected.contains($0.id) || model.blockedBy($0) != nil }
+                    // A section of only locked items has nothing to pick or unpick.
+                    let anyPickable = items.contains { model.pickLock($0) == nil }
+                    let allOn = anyPickable && items.allSatisfy { model.selected.contains($0.id) || model.pickLock($0) != nil }
                     Button(allOn ? "Pick none" : "Pick all") { model.setAll(items, on: !allOn) }
                         .buttonStyle(SoftButtonStyle(tint: Theme.color(rule.area)))
+                        .disabled(!anyPickable)
                 }
                 .padding(16)
                 Divider().overlay(Theme.cardLine)
@@ -152,6 +155,32 @@ struct SafetyPill: View {
     }
 }
 
+/// For an item only Finder can move: why, and a button that asks Finder (which asks for the password).
+struct ProtectedNote: View {
+    @Environment(AppModel.self) private var model
+    let finding: Finding
+    @State private var asking = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Label(MoveCheck.protectedReason, systemImage: "lock.fill")
+                .font(.rounded(12, .semibold)).foregroundStyle(Theme.peach)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("Remove with password…") { asking = true }
+                .buttonStyle(.borderless).font(.rounded(12, .semibold))
+                .disabled(model.cleaning)
+                .help("Finder moves it to the Trash and asks for your Mac's password. Dustbunny never sees it.")
+        }
+        // Finder's password prompt doesn't name the item, so Dustbunny's confirm does.
+        .confirmationDialog("Move \(finding.title) to the Trash?", isPresented: $asking) {
+            Button("Move to Trash") { Task { await model.removeWithPassword(finding) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("\(finding.detail)\n\nFinder moves it and asks for your Mac's password; Dustbunny never sees the password. It stays in the Trash until you empty it. To bring it back, use Put Back in Finder's Trash: it needs the password too.")
+        }
+    }
+}
+
 struct FindingRow: View {
     @Environment(AppModel.self) private var model
     let finding: Finding
@@ -161,15 +190,17 @@ struct FindingRow: View {
 
     var body: some View {
         let blocked = model.blockedBy(finding)
+        let protected = blocked == nil && model.needsPassword(finding.url)
         let on = model.selected.contains(finding.id)
         HStack(spacing: 12) {
-            PickButton(picked: on, name: finding.title, tint: Theme.color(finding.area), size: 20, disabled: blocked != nil) {
+            PickButton(picked: on, name: finding.title, tint: Theme.color(finding.area), size: 20,
+                       disabled: blocked != nil || protected) {
                 model.toggle(finding)
             }
 
             Image(nsImage: NSWorkspace.shared.icon(forFile: finding.url.path))
                 .resizable().frame(width: 30, height: 30)
-                .opacity(blocked != nil ? 0.5 : 1)
+                .opacity(blocked != nil || protected ? 0.5 : 1)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -182,6 +213,7 @@ struct FindingRow: View {
                     Label("Quit \(blocked) first", systemImage: "hand.raised.fill")
                         .font(.rounded(12, .semibold)).foregroundStyle(Theme.peach)
                 }
+                if protected { ProtectedNote(finding: finding) }
                 if let note = finding.note {
                     Text(note).font(.rounded(12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 }

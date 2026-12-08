@@ -150,7 +150,8 @@ enum CLI {
 
     /// The same scan, filters and picks as the app's Scan button (`AppModel.scan`). Reads only.
     static func report(areas: [Area], home: URL, settings: AppModel.SettingsReader, fullDiskAccess: Bool,
-                       running: [RunningApp], applicationFolders: [URL]? = nil, now: Date = Date()) -> ScanReport {
+                       running: [RunningApp], applicationFolders: [URL]? = nil,
+                       protected: @escaping (URL) -> Bool = MoveCheck.needsPassword, now: Date = Date()) -> ScanReport {
         let roots = AppModel.savedProjectRoots(settings, home: home)
         let hidden = AppModel.savedIgnored(settings)
         let env = ScanEnvironment.live(home: home,
@@ -159,9 +160,14 @@ enum CLI {
         let rules = Rules.all.filter { areas.contains($0.area) }
         let found = AppModel.stillThere(wait { await Scanner(env: env).scan(rules) })
         let lockedBy = { (f: Finding) in RunningAppMatcher.blockingApp(for: f.ownerHints, running: running) }
+        // Each path asked once, for the pre-picks and the report.
+        let isProtected = Dictionary(found.map { ($0.url.path, protected($0.url)) }, uniquingKeysWith: { a, _ in a })
+        let needsPassword = { (f: Finding) in isProtected[f.url.path] ?? false }
+        // As the app picks.
+        let lock = { (f: Finding) in AppModel.lock(f, blockedBy: lockedBy, needsPassword: { isProtected[$0.path] ?? false }) }
         return ScanReport(found: found, hidden: hidden,
-                          preselected: AppModel.prePicks(found, blockedBy: lockedBy, ignored: hidden),
-                          lockedBy: lockedBy, areas: areas, projectRoots: roots, home: home,
+                          preselected: AppModel.prePicks(found, blockedBy: lock, ignored: hidden),
+                          lockedBy: lockedBy, needsPassword: needsPassword, areas: areas, projectRoots: roots, home: home,
                           fullDiskAccess: fullDiskAccess, version: version, scannedAt: now)
     }
 

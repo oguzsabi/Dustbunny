@@ -26,6 +26,8 @@ public struct ScanReport: Codable, Equatable, Sendable {
         public let preselected: Bool
         /// The open app that must quit before this can be cleaned.
         public let lockedBy: String?
+        /// macOS protects it (an App Store app, a file made with sudo): only Finder can move it, with a password.
+        public let needsPassword: Bool
         public let lastUsed: Date?
         public let note: String?
 
@@ -41,6 +43,7 @@ public struct ScanReport: Codable, Equatable, Sendable {
             try c.encode(safety, forKey: .safety)
             try c.encode(preselected, forKey: .preselected)
             try c.encode(lockedBy, forKey: .lockedBy)
+            try c.encode(needsPassword, forKey: .needsPassword)
             try c.encode(lastUsed, forKey: .lastUsed)
             try c.encode(note, forKey: .note)
         }
@@ -63,13 +66,13 @@ public struct ScanReport: Codable, Equatable, Sendable {
     /// `found` is what the scan returned and still exists; `hidden` holds the ids you hid in the app;
     /// `preselected` holds the ids the app would pick for you.
     public init(found: [Finding], hidden: Set<String>, preselected: Set<String>, lockedBy: (Finding) -> String?,
-                areas: [Area], projectRoots: [URL], home: URL, fullDiskAccess: Bool, version: String, scannedAt: Date) {
+                needsPassword: (Finding) -> Bool = { _ in false }, areas: [Area], projectRoots: [URL], home: URL, fullDiskAccess: Bool, version: String, scannedAt: Date) {
         let shown = found.filter { !hidden.contains($0.id) }
             .sorted { $0.bytes != $1.bytes ? $0.bytes > $1.bytes : $0.url.path < $1.url.path }
         let items = shown.map { f in
             Item(path: f.url.path, rule: f.ruleID, area: f.area.commandLineName, title: f.title, detail: f.detail,
                  bytes: f.bytes, safety: f.safety.commandLineName, preselected: preselected.contains(f.id),
-                 lockedBy: lockedBy(f), lastUsed: f.lastUsed, note: f.note)
+                 lockedBy: lockedBy(f), needsPassword: needsPassword(f), lastUsed: f.lastUsed, note: f.note)
         }
         schemaVersion = ScanReport.currentSchema
         app = "dustbunny"

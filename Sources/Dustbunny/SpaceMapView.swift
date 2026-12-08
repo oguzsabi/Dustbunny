@@ -266,6 +266,7 @@ struct SpaceRow: View {
         let picked = model.selected.contains(node.url.path)
         let refusal = model.trashRefusal(node.url) ?? (picked ? nil : RunningAppMatcher.blockingApp(
             for: SpaceMapOwners.hints(for: node.url, home: model.home), running: model.running).map { "\($0) is open. Quit it to pick this." })
+            ?? (picked || !model.needsPassword(node.url) ? nil : MoveCheck.protectedInFinder)
         HStack(spacing: 12) {
             PickButton(picked: picked, name: node.name, tint: Theme.lavender, locked: refusal) { model.toggleSpaceItem(node) }
 

@@ -4,7 +4,7 @@ struct NetworkDetailView: View {
     private let sampler = MonitorSampler.shared
 
     var body: some View {
-        DetailScaffold(title: "Network", subtitle: subtitle, symbol: "wifi", color: Theme.peach,
+        DetailScaffold(title: "Network", subtitle: subtitle, symbol: "wifi", color: Theme.teal,
                        token: MonitorWindowID.network, features: [.addresses]) {
             ratesCard
             Card(padding: 14) {
@@ -83,7 +83,7 @@ struct NetworkDetailView: View {
     }
 
     private func signalColor(_ rssi: Int) -> Color {
-        rssi >= -67 ? Theme.mint : rssi >= -75 ? Theme.butter : MonitorTheme.danger
+        rssi >= -67 ? Theme.mint : rssi >= -75 ? Theme.sky : Theme.peach
     }
 
     private func addressesCard(_ addresses: [InterfaceAddress]) -> some View {

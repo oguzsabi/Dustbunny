@@ -187,7 +187,10 @@ struct HistoryView: View {
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("showMenuBarMonitor") private var showMenuBarMonitor = true
-    @AppStorage(MenuBarMetric.storageKey) private var menuBarMetric = MenuBarMetric.freeSpace
+    @AppStorage(AppPresence.showInDockKey) private var showInDock = false
+    @State private var opensAtLogin = AppPresence.opensAtLogin || AppPresence.loginNeedsApproval
+    @State private var loginNeedsApproval = AppPresence.loginNeedsApproval
+    @State private var loginError: String?
 
     var body: some View {
         @Bindable var model = model
@@ -210,14 +213,29 @@ struct SettingsView: View {
             }
             Section {
                 Toggle("Show Dustbunny in the menu bar", isOn: $showMenuBarMonitor)
-                Picker("Next to the icon", selection: $menuBarMetric) {
-                    ForEach(MenuBarMetric.choices(hasBattery: MonitorSampler.shared.hasBattery)) { Text($0.title).tag($0) }
-                }
-                .disabled(!showMenuBarMonitor)
+                MenuBarChoices(hasBattery: MonitorSampler.shared.hasBattery)
+                    .disabled(!showMenuBarMonitor)
             } header: {
                 Text("Menu bar")
             } footer: {
-                Text("A quick look at storage, memory, CPU, battery and network. It measures while you have it open. A figure next to the icon is read every few seconds (free space once a minute), and nothing at all when it's off.")
+                Text("A quick look at storage, memory, CPU, battery and network. It measures while you have it open. Figures in the menu bar are read every few seconds (free space once a minute, battery every 30 seconds), and nothing at all when none is shown.")
+            }
+            Section {
+                Toggle("Open at login", isOn: $opensAtLogin)
+                    .onChange(of: opensAtLogin) { _, on in setOpensAtLogin(on) }
+                if loginNeedsApproval {
+                    HStack {
+                        Text("Allow Dustbunny in Login Items to finish.").foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Open Login Items") { AppPresence.openLoginItemsSettings() }
+                    }
+                }
+                if let loginError { Text(loginError).foregroundStyle(.secondary) }
+                Toggle("Show in the Dock", isOn: $showInDock)
+            } header: {
+                Text("Starting up")
+            } footer: {
+                Text("At login only the menu bar helper starts; click it to open Dustbunny. Without “Show in the Dock”, the Dock icon shows only while a Dustbunny window is open\(showMenuBarMonitor ? "" : ", and always while the menu bar helper is off, so you can still reach the app").")
             }
             Section("Hidden items") {
                 HStack {
@@ -228,7 +246,21 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .onChange(of: showInDock) { AppPresence.update() }
+        .onChange(of: showMenuBarMonitor) { AppPresence.update() }
         .frame(width: 480, height: 420)
+    }
+
+    private func setOpensAtLogin(_ on: Bool) {
+        guard on != (AppPresence.opensAtLogin || AppPresence.loginNeedsApproval) else { return }
+        do {
+            try AppPresence.setOpensAtLogin(on)
+            loginError = nil
+        } catch {
+            loginError = "macOS didn't allow it: \(error.localizedDescription)"
+            opensAtLogin = AppPresence.opensAtLogin
+        }
+        loginNeedsApproval = AppPresence.loginNeedsApproval
     }
 
     private func addFolder() {

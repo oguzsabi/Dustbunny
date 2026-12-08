@@ -64,7 +64,7 @@ final class MonitorSampler {
         let b = BatteryReader.read()
         battery = b
         hasBattery = b != nil
-        menuBarInterval = MenuBarMetric.active.interval
+        menuBarInterval = MenuBarMetric.interval(for: MenuBarMetric.active)
         NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.menuBarSettingChanged() }
         }
@@ -72,7 +72,7 @@ final class MonitorSampler {
     }
 
     private func menuBarSettingChanged() {
-        let interval = MenuBarMetric.active.interval
+        let interval = MenuBarMetric.interval(for: MenuBarMetric.active)
         guard interval != menuBarInterval else { return }
         menuBarInterval = interval
         stop()

@@ -112,6 +112,7 @@ Rules for agents:
 - **Removing simulators, removing Time Machine snapshots and emptying the Trash can't be undone.** Say so when you ask.
 - **Passwords are the person's.** Some Maintenance tasks show macOS's own password dialog. The person types the password, never you.
 - **Locked items** ("Quit Xcode first") unlock when the person quits that app. Don't quit their apps without asking.
+- **Protected items** (App Store apps like iMovie, files made with `sudo`) can't be picked. **Remove with password** asks Finder to move one, and Finder asks for the person's password. Ask first, and let the person type it. To bring one back, the person uses Put Back in Finder's Trash.
 
 ## Scan from the command line
 
@@ -149,6 +150,7 @@ The JSON (`schemaVersion` 1; within one version, fields are only added):
 | `safety` | `"safe"` (rebuilds itself) or `"check-first"` |
 | `preselected` | The app would pick it: Safe, its app closed, not hidden |
 | `lockedBy` | The name of the open app the person must quit first, or `null` |
+| `needsPassword` | macOS protects it (an App Store app, a file made with `sudo`): only Finder can move it, with the person's password |
 | `lastUsed` | When it was last used, if known, or `null` |
 | `note` | Extra advice the app shows, or `null` |
 
@@ -178,7 +180,11 @@ The person can change settings in the app (⌘,): project folders, the menu bar 
 |---|---|---|
 | `projectRoots` | array of paths | Folders Old Projects looks in |
 | `showMenuBarMonitor` | bool | Show the menu bar helper |
-| `menuBarMetric` | string | The figure next to the menu bar icon: `none`, `freeSpace`, `cpu`, `memory`, `network`, `battery` |
+| `menuBarMetrics` | string | Figures in the menu bar, comma-separated (empty for none): `freeSpace`, `cpu`, `memory`, `network`, `battery` |
+| `menuBarShowsBunny` | bool | Show the bunny next to the figures (it always shows when there are none) |
+| `showInDock` | bool | Always show the Dock icon (default: only while a window is open) |
+
+Open at login is a macOS login item, not a setting here: the person turns it on in the app's Settings or in System Settings → General → Login Items.
 
 For example, to make Old Projects look in `~/code` and `~/work`:
 

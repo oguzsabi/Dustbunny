@@ -140,13 +140,35 @@ final class CLITests: XCTestCase {
         XCTAssertFalse(r.fullDiskAccess)
 
         // Pre-picked: Safe and its app closed, as the app picks.
-        for f in r.findings { XCTAssertEqual(f.preselected, f.safety == "safe" && f.lockedBy == nil, f.path) }
+        for f in r.findings {
+            XCTAssertEqual(f.preselected, f.safety == "safe" && f.lockedBy == nil && !f.needsPassword, f.path)
+        }
     }
 
     // Every project folder removed in Settings: Old Projects looks nowhere, as in the app; the defaults don't come back.
     func testAnEmptiedProjectFolderListStaysEmpty() {
         let home = URL(fileURLWithPath: "/Users/nobody")
         XCTAssertEqual(AppModel.savedProjectRoots({ $0 == AppModel.projectRootsKey ? [] : nil }, home: home), [])
+    }
+
+    // A cache made with `sudo` (root's ownership stood in for by `protected`): only Finder can move it, so
+    // it's flagged and never pre-picked, as in the app.
+    func testAProtectedFindIsFlaggedAndNotPicked() throws {
+        let tmp = try XCTUnwrap(realpath(fm.temporaryDirectory.path, nil))
+        defer { free(tmp) }
+        let home = URL(fileURLWithPath: String(cString: tmp)).appendingPathComponent("dustbunny-cli-\(UUID().uuidString)")
+        let cache = home.appendingPathComponent("Library/Caches/com.example.Sudo")
+        try fm.createDirectory(at: cache, withIntermediateDirectories: true)
+        try Data(count: 2_000_000).write(to: cache.appendingPathComponent("blob"))
+        defer { try? fm.removeItem(at: home) }
+        let apps = home.appendingPathComponent("Applications")
+        try fm.createDirectory(at: apps, withIntermediateDirectories: true)
+        let r = CLI.report(areas: [.junk], home: home, settings: { _ in nil }, fullDiskAccess: false, running: [],
+                           applicationFolders: [apps], protected: { $0.lastPathComponent == "com.example.Sudo" })
+        let item = try XCTUnwrap(r.findings.first { $0.path == cache.path })
+        XCTAssertEqual(item.safety, "safe")
+        XCTAssertTrue(item.needsPassword)
+        XCTAssertFalse(item.preselected)
     }
 
     func testSettingsDefaultsWhenNeverSaved() throws {

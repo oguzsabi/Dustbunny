@@ -84,7 +84,7 @@ Also fixed, found in the first pass: Mail's downloaded attachments and JetBrains
 | B-M4 | `AuditAppTests.testAdminPromptsNameTheTask` |
 | Mail Downloads, JetBrains | `RulesTests.testMailDownloadsAreAllowed`, `testCachesThatHoldYourWorkAreCheckFirst` |
 | A-L1 | `CoreTests.testOldHistoryWithoutAFileIDIsNotPutBackBlindly` |
-| A-L2 | `AuditAppTests.testFinderTrashFallbackFindsWhereItWent`, `AuditTests.testRefusedPutBackSaysToDragItOutOfTheTrash` |
+| A-L2 | `AuditAppTests.testFinderTrashFallbackFindsWhereItWent`, `AuditTests.testRefusedPutBackPointsToFindersPutBack` |
 | A-L3 | `AuditTests.testSomethingSwappedInDuringTheMoveIsPutBack` |
 | A-L4 | `AuditTests.testKeepOneOfEachIsForExactCopiesOnly` |
 | A-L5 | `AuditTests.testClonesOfTheKeptCopyFreeNothing`, `testHardLinksCountOnceInAFolder`, `testSimilarImagesSkipHardLinks`; `AuditAppTests.testSpaceBackMentionsSnapshots` |
