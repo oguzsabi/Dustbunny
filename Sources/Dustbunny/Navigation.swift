@@ -3,6 +3,7 @@ import DustbunnyCore
 
 enum Screen: Hashable {
     case home
+    case tools
     case area(Area)
     case trash
     case uninstaller
@@ -16,6 +17,10 @@ enum Screen: Hashable {
     case screenClean
     case tips
     case history
+
+    /// Every screen the main window can show.
+    static let all: [Screen] = [.home, .tools, .history]
+        + ToolGroup.all.flatMap(\.screens)
 
     /// Screens that show one Area's findings take its title, symbol and colour.
     private var area: Area? {
@@ -31,10 +36,37 @@ enum Screen: Hashable {
         }
     }
 
+    /// A name that stays the same between versions, for the recently used list in the settings.
+    var id: String {
+        switch self {
+        case .area(let a): return "area." + a.rawValue
+        case .home: return "home"
+        case .tools: return "tools"
+        case .trash: return "trash"
+        case .uninstaller: return "uninstaller"
+        case .loginItems: return "loginItems"
+        case .duplicates: return "duplicates"
+        case .similarImages: return "similarImages"
+        case .spaceMap: return "spaceMap"
+        case .maintenance: return "maintenance"
+        case .privacy: return "privacy"
+        case .permissions: return "permissions"
+        case .screenClean: return "screenClean"
+        case .tips: return "tips"
+        case .history: return "history"
+        }
+    }
+
+    init?(id: String) {
+        guard let screen = Screen.all.first(where: { $0.id == id }) else { return nil }
+        self = screen
+    }
+
     var title: String {
         if let area { return area.title }
         switch self {
         case .home: return "Smart Scan"
+        case .tools: return "Tools"
         case .trash: return "Trash"
         case .maintenance: return "Maintenance"
         case .permissions: return "Permissions"
@@ -48,6 +80,7 @@ enum Screen: Hashable {
         if let area { return Theme.symbol(area) }
         switch self {
         case .home: return "sparkle.magnifyingglass"
+        case .tools: return "circle.grid.2x2.fill"
         case .trash: return "trash.fill"
         case .maintenance: return "wrench.and.screwdriver.fill"
         case .permissions: return "checkmark.shield.fill"
@@ -61,8 +94,36 @@ enum Screen: Hashable {
         if let area { return Theme.color(area) }
         switch self {
         case .home, .trash: return Theme.pink
+        case .tools: return Theme.lavender
         case .maintenance, .permissions, .history: return Theme.mint
         default: return Theme.butter
+        }
+    }
+
+    /// What a tool does, in a few plain words, for its card on the Tools screen.
+    var explanation: String {
+        switch self {
+        case .area(.junk): return "Caches and logs apps make again on their own. Safe to clear."
+        case .area(.developer): return "Leftovers from Xcode, simulators, npm, Gradle and other dev tools."
+        case .area(.aiClutter): return "Downloaded AI models, caches and logs from AI apps and tools."
+        case .area(.projects): return "node_modules and build folders in projects you haven't opened for a while."
+        case .area(.mail): return "Files Mail saved from your emails, which it can usually download again."
+        case .trash: return "See what's in the Trash and empty it to get the space back."
+        case .uninstaller: return "Remove an app along with the settings and files it leaves around."
+        case .area(.apps): return "Apps you haven't opened in months."
+        case .area(.leftovers): return "Files left behind by apps that are no longer on your Mac."
+        case .loginItems: return "Apps and helpers that start on their own when you log in."
+        case .area(.largeFiles): return "The biggest files in your folders, so you can decide what to keep."
+        case .area(.downloads): return "Old things in Downloads you haven't opened since."
+        case .duplicates: return "Exact copies of the same file. One copy always stays."
+        case .similarImages: return "Photos that look nearly the same, like bursts and retakes."
+        case .spaceMap: return "See what's taking up space, folder by folder."
+        case .maintenance: return "Small fixes like flushing DNS or rebuilding Spotlight, run when you press them."
+        case .privacy: return "Browser history, cookies and form data. Never passwords or bookmarks."
+        case .permissions: return "Which apps may use your camera, microphone, screen and files."
+        case .screenClean: return "Turns the screen dark and ignores the keyboard while you wipe it."
+        case .tips: return "Space best cleared from the app that owns it, and where to find it."
+        default: return ""
         }
     }
 
@@ -84,18 +145,73 @@ enum Screen: Hashable {
     }
 }
 
-struct SidebarSection: Identifiable {
+/// The tools on the Tools screen, in groups.
+struct ToolGroup: Identifiable {
     let title: String
     let screens: [Screen]
     var id: String { title }
 
-    static let all: [SidebarSection] = [
-        SidebarSection(title: "Clean up", screens: [.area(.junk), .area(.developer), .area(.aiClutter), .area(.projects), .area(.mail), .trash]),
-        SidebarSection(title: "Applications", screens: [.uninstaller, .area(.apps), .area(.leftovers), .loginItems]),
-        SidebarSection(title: "Clutter", screens: [.area(.largeFiles), .area(.downloads), .duplicates, .similarImages, .spaceMap]),
-        SidebarSection(title: "Care", screens: [.maintenance, .privacy, .permissions, .screenClean, .tips]),
-        SidebarSection(title: "More", screens: [.history]),
+    static let all: [ToolGroup] = [
+        ToolGroup(title: "Clean up", screens: [.area(.junk), .area(.developer), .area(.aiClutter), .area(.projects), .area(.mail), .trash]),
+        ToolGroup(title: "Applications", screens: [.uninstaller, .area(.apps), .area(.leftovers), .loginItems]),
+        ToolGroup(title: "Clutter", screens: [.area(.largeFiles), .area(.downloads), .duplicates, .similarImages, .spaceMap]),
+        ToolGroup(title: "Care", screens: [.maintenance, .privacy, .permissions, .screenClean, .tips]),
     ]
+}
+
+/// Where the main window is: the screen opened from the sidebar, then each screen reached from it. A back
+/// button and, past two steps, a breadcrumb lead back.
+struct NavTrail: Equatable {
+    private(set) var screens: [Screen] = [.home]
+
+    var current: Screen { screens.last ?? .home }
+    var root: Screen { screens.first ?? .home }
+    var canGoBack: Bool { screens.count > 1 }
+
+    /// From the sidebar: starts a new trail.
+    mutating func open(_ screen: Screen) { screens = [screen] }
+
+    /// From inside a screen. Going to a screen already on the trail goes back to it, so the trail never loops.
+    mutating func go(_ screen: Screen) {
+        if let i = screens.firstIndex(of: screen) { screens.removeSubrange((i + 1)...) } else { screens.append(screen) }
+    }
+
+    /// One step back, or back to the screen at `index`.
+    mutating func back(to index: Int? = nil) {
+        let keep = index.map { $0 + 1 } ?? screens.count - 1
+        guard keep >= 1, keep < screens.count else { return }
+        screens.removeSubrange(keep...)
+    }
+}
+
+/// The sidebar: the screens always there, then the last three tools used that aren't, then Tools for the rest.
+enum SidebarLayout {
+    static let pinned: [Screen] = [.home, .spaceMap, .uninstaller, .history]
+    static let recentCount = 3
+    static let recentsKey = "recentScreens"
+
+    /// The recently used list after `screen` is shown, newest first.
+    static func recents(_ list: [Screen], after screen: Screen) -> [Screen] {
+        guard !pinned.contains(screen), screen != .tools else { return list }
+        return Array(([screen] + list.filter { $0 != screen }).prefix(recentCount))
+    }
+
+    /// The row to highlight: where the trail started, never the screen on show. A list reports no click on the
+    /// row already picked, so highlighting the screen on show would make its row dead while a trail leads back.
+    static func highlighted(_ trail: NavTrail, recents: [Screen]) -> Screen? {
+        (pinned + [.tools] + recents).contains(trail.root) ? trail.root : nil
+    }
+
+    static func loadRecents(_ defaults: UserDefaults = .standard) -> [Screen] {
+        let ids = defaults.stringArray(forKey: recentsKey) ?? []
+        return ids.compactMap(Screen.init(id:)).reduce(into: []) { list, s in
+            if !pinned.contains(s), s != .tools, !list.contains(s), list.count < recentCount { list.append(s) }
+        }
+    }
+
+    static func save(_ recents: [Screen], _ defaults: UserDefaults = .standard) {
+        defaults.set(recents.map(\.id), forKey: recentsKey)
+    }
 }
 
 /// The icon, title and subtitle at the top of a screen, with room for buttons or totals on the right.

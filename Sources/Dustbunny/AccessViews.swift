@@ -101,7 +101,7 @@ struct DraggableAppIcon: View {
 struct PrivacyPromise: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            promise("wifi.slash", "Nothing leaves your Mac", "Dustbunny has no internet code. It can't send anything anywhere: no analytics, no accounts, no update checks.")
+            promise("wifi.slash", "Nothing about you leaves your Mac", "No analytics, no accounts. The only thing that goes online is the update check, if you allow it: it asks GitHub for the latest version and nothing else.")
             promise("eye.slash", "It doesn't read your stuff", "It looks at file names, sizes and dates to find clutter. It reads file contents only to compare duplicates and similar photos, on your Mac.")
             promise("externaldrive.badge.checkmark", "It keeps almost nothing", "Only your settings and the list of past cleanups (so you can put things back). Both stay on this Mac.")
             promise("chevron.left.forwardslash.chevron.right", "Open source", "Every line is public, so anyone can check these promises.")

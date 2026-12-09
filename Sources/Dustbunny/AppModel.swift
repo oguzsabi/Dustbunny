@@ -97,7 +97,25 @@ enum ManualRule {
 final class AppModel {
     enum Phase { case idle, scanning, scanned }
 
-    var screen: Screen = .home
+    /// The screens on the way to the one on show; see `NavTrail`.
+    private(set) var trail = NavTrail()
+    /// The last tools used that aren't always in the sidebar, newest first.
+    private(set) var recents = SidebarLayout.loadRecents()
+    /// The screen on show.
+    var screen: Screen { trail.current }
+
+    /// Opens a screen from the sidebar, starting a new trail.
+    func open(_ screen: Screen) { trail.open(screen); noteShown() }
+    /// Goes to a screen from inside another, so the back button leads back.
+    func go(_ screen: Screen) { trail.go(screen); noteShown() }
+    func back(to index: Int? = nil) { trail.back(to: index); noteShown() }
+
+    private func noteShown() {
+        let updated = SidebarLayout.recents(recents, after: screen)
+        guard updated != recents else { return }
+        recents = updated
+        SidebarLayout.save(updated)
+    }
     var phase: Phase = .idle
     var scanStep = ""
     var scanFraction = 0.0

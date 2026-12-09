@@ -24,7 +24,7 @@
 
 - **Safe first.** Scanning only looks. Cleaning moves things to the Trash, never deletes them, and History puts them back. Only caches that rebuild themselves are picked for you; old projects, apps, large files and duplicates wait for you to choose. A [safety audit](docs/SECURITY-AUDIT.md) checked every way it moves files, and each finding is fixed and has a test.
 - **Developer and AI clutter.** Xcode DerivedData and device support, simulators, npm, Gradle, VS Code and Cursor caches, old Node versions, `node_modules` in idle projects; Claude Code's temp files, logs and old versions, the Claude app's caches and logs, Codex, Cursor Agent, opencode and AI browser-profile caches, and Hugging Face, Whisper, Ollama and LM Studio models.
-- **Private by design.** No network code at all: no analytics, no accounts, no update checks. A test fails if networking code ever appears, and no release is built unless it passes. The menu bar helper's day of usage history stays on your Mac, and you can turn it off, clear it, or clean it up like any other item.
+- **Private by design.** No analytics, no accounts, nothing about you ever sent. The only thing that talks to the internet is the updater, and only if you say yes: it asks GitHub whether there's a new version. A test fails if networking code appears anywhere else, and no release is built unless it passes. The menu bar helper's day of usage history stays on your Mac, and you can turn it off, clear it, or clean it up like any other item.
 - **Free and open source.** No subscription, no trial, no upsell. Every line is here to read.
 - **A menu bar helper** shows storage, memory, CPU, battery and network at a glance.
 
@@ -38,7 +38,7 @@ brew trust --cask oguzsabi/tap/dustbunny
 brew install --cask dustbunny
 ```
 
-Homebrew loads casks from other people's taps only after you trust them; the second line trusts only this one. `brew upgrade --cask dustbunny` updates it, since the app never checks for updates itself.
+Homebrew loads casks from other people's taps only after you trust them; the second line trusts only this one. The app can update itself (see [Updates](#updates)); `brew upgrade --cask dustbunny` works too.
 
 Or download it:
 
@@ -71,7 +71,7 @@ Screenshots show a demo home folder, not a real one.
 
 ## Privacy
 
-- **Nothing leaves your Mac.** There is no network code at all: no analytics, no accounts, no update checks. A test (`PrivacyTests`) fails if networking APIs appear in the source, and `release.sh` won't build a release unless the tests pass.
+- **Nothing about you leaves your Mac.** No analytics, no accounts, no crash reports. The only network code is the updater, in one file ([Updater.swift](Sources/Dustbunny/Updater.swift)): it asks GitHub for the latest release, and downloads it when you press Install. It asks first, on the home screen, whether to check once a day; until you say yes it sends nothing unless you press Check now. GitHub sees your network address, as with any download. A test (`PrivacyTests`) fails if networking APIs appear in any other file or the updater names any host but GitHub, and `release.sh` won't build a release unless the tests pass.
 - **It doesn't read your stuff.** It looks at file names, sizes and dates. It reads file contents only to compare duplicates and to recognise look-alike photos, on your Mac, with Apple's own Vision framework.
 - **It keeps almost nothing:** your settings and a list of past cleanups (so you can put things back), both stored only on this Mac.
 - **Open source.** Every line is here to check.
@@ -99,9 +99,20 @@ Screenshots show a demo home folder, not a real one.
 - **Care**: Maintenance (flush DNS, rebuild Spotlight and "Open With", remove Time Machine local snapshots and unavailable simulators), Privacy (browser history, cookies, form data; never bookmarks or passwords), Permissions (who may use your camera, microphone, screen, files; read-only), Screen Cleaning mode, Tips.
 - **History**: your last 50 cleanups, with "Put back".
 - **Menu bar**: storage, memory (pressure, swap, top apps), CPU (load, cores, temperature, uptime, top apps), battery (health, cycles, power, the apps using the most energy) and network (the apps sending and receiving the most). Each process in the top lists says where it comes from ("Part of Google Chrome", "Started by Terminal", "Part of macOS") and has a Quit button when it can be quit: an app is asked to quit normally, so it can ask you to save first; a helper quits its app (or stops alone when another app started it, like a compiler run from Terminal); your own background tools get the normal request to stop. Programs in macOS's own folders (its services, shells, system tools) and other accounts' processes have no Quit, and nothing is force quit. Freeze keeps a list's rows in place while their figures keep updating. The live figures are measured while a window or the menu is open. Usage history, on by default, takes one quiet reading a minute in the background (about 50 ms of processor time) and keeps a day of it on your Mac, so the Memory, Processor, Battery and Network windows show the last hour, 6 hours or day: the whole Mac's line and the apps that used the most; click an app to see its own line. It's saved in `~/Library/Application Support/Dustbunny/Usage History`, listed in System Junk as "Check first", and Settings can turn it off or clear it. Any of free space, processor, memory, network and battery can show in the menu bar, side by side, with or without the bunny. Turn it off in Settings.
-- **Settings** (⌘,): project folders, menu bar figures, open at login (only the menu bar helper starts), the Dock icon (off by default: it shows while a window is open), hidden items.
+- **Getting around**: the sidebar keeps Smart Scan, Space Map, Uninstaller and History, then **Tools**, a page of every tool as a card with a line on what it does, and the three tools you used last. A screen opened from another one (a Smart Scan card, a tool card) has a back button at the top left (⌘[); past two steps a breadcrumb shows the way back.
+- **Settings** (⌘, or the bottom of the sidebar): updates, open at login (only the menu bar helper starts), the Dock icon (off by default: it shows while a window is open), menu bar figures, usage history, project folders, hidden items.
+- **Updates**: one click. See [Updates](#updates).
 - **Command line**: `dustbunny scan` prints what a scan finds, for scripts and AI agents. It only reads.
 - **Light on your Mac**: Dusty, the scan button and the sparkles move with Core Animation, which the system draws, so an open main window costs next to nothing. With Reduce Motion on (in Accessibility settings), Dusty and the scan button hold still. With only the menu bar item running, Dustbunny reads just the figures it shows there and redraws nothing else, and closed monitor windows let go of their views.
+
+## Updates
+
+When a new version is out, "Update to …" shows in the sidebar, the menu bar window and Settings. **Install and restart** downloads it from this repository's GitHub release, checks that it is signed by the same developer as the copy you're running (and is the version GitHub listed), puts it in place of the old one and opens it again. Settings and History stay.
+
+- Dustbunny asks once, on the home screen, whether to check once a day. Change it in Settings → Updates, where **Check now** always works.
+- It can't replace itself when it runs from the disk image or a folder you can't write to; it says so, and **Download it myself** opens the release page.
+- A copy you built yourself isn't signed by the developer, so it can't check a download and won't update itself.
+- To install it, Dustbunny opens the disk image with macOS's `hdiutil` (fixed arguments, read-only, hidden from Finder) and detaches it again.
 
 ## Command line
 

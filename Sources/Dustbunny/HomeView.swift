@@ -7,6 +7,7 @@ struct HomeView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 18) {
+                UpdateConsentCard()
                 greeting
                 DustBunny(mood: mood, size: model.phase == .scanned ? 110 : 150)
                     .animation(.spring, value: model.phase)
@@ -146,7 +147,7 @@ struct AreaCard: View {
     var body: some View {
         let picked = model.selectedBytes(in: area)
         Button {
-            model.screen = .area(area)
+            model.go(.area(area))
         } label: {
             Card {
                 HStack(alignment: .top, spacing: 12) {

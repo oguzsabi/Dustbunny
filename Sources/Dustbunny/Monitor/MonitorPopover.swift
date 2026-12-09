@@ -28,6 +28,10 @@ struct MonitorPopover: View {
                     }
                 }
             }
+            UpdateAvailableButton {
+                MonitorWindows.openMain(openWindow)
+                UpdateModel.shared.showSheet = true
+            }
             footer
         }
         .padding(14)

@@ -6,7 +6,7 @@ This page is for AI agents (Claude, Codex and others) that help a person on thei
 
 - Dustbunny is a Mac app with a window and a menu bar helper. From version 2.1.0 it also has a read-only command-line scan, `dustbunny scan --json`. Cleaning happens only in the app.
 - It needs macOS 14 or later. One download runs on Apple silicon and Intel.
-- It has no network code: no accounts, no analytics, no update checks. It never updates itself.
+- It has no accounts or analytics. Its only network code is its updater, which asks GitHub for the latest release (once a day only if the person agreed, otherwise when they press Check now) and installs it when they press Install.
 - Scanning only reads. Cleaning moves things to the Trash, never deletes them, and History can put them back.
 - The person stays in charge. Help them scan and understand the results. Move nothing without their yes.
 
@@ -81,7 +81,7 @@ The first prints the version installed, the second the latest release (`v` plus 
 
 ## Update
 
-Dustbunny never checks for updates. If it came from Homebrew, run `brew upgrade --cask dustbunny`. Otherwise:
+The person can update from the app in one click: "Update to …" in the sidebar, the menu bar window or Settings → Updates, then **Install and restart**. That's the easiest way; let them press it. From the command line: if it came from Homebrew, run `brew upgrade --cask dustbunny`. Otherwise:
 
 1. Download and check the new DMG as in [Install](#install).
 2. Quit the app if it is running:
@@ -184,6 +184,7 @@ The person can change settings in the app (⌘,): project folders, the menu bar 
 | `menuBarMetrics` | string | Figures in the menu bar, comma-separated (empty for none): `freeSpace`, `cpu`, `memory`, `network`, `battery` |
 | `menuBarShowsBunny` | bool | Show the bunny next to the figures (it always shows when there are none) |
 | `showInDock` | bool | Always show the Dock icon (default: only while a window is open) |
+| `updateChecks` | string | `automatic` (check GitHub once a day), `manual` (only Check now); unset until the person answers. Only the person decides this |
 
 Open at login is a macOS login item, not a setting here: the person turns it on in the app's Settings or in System Settings → General → Login Items.
 

@@ -1,0 +1,212 @@
+import SwiftUI
+import AppKit
+import DustbunnyCore
+
+/// Settings (⌘,), drawn like the rest of the app: the pastel backdrop and a card per topic.
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+    @AppStorage("showMenuBarMonitor") private var showMenuBarMonitor = true
+    @AppStorage(AppPresence.showInDockKey) private var showInDock = false
+    @AppStorage(UsageRecorder.enabledKey) private var recordsUsage = true
+    @State private var confirmClearUsage = false
+    @State private var opensAtLogin = AppPresence.opensAtLogin || AppPresence.loginNeedsApproval
+    @State private var loginNeedsApproval = AppPresence.loginNeedsApproval
+    @State private var loginError: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                header
+                UpdatesSettingsCard()
+                startingUp
+                menuBar
+                usageHistory
+                projects
+                hiddenItems
+            }
+            .padding(24)
+        }
+        .background(Backdrop())
+        .toggleStyle(SettingsToggleStyle())
+        .onChange(of: showInDock) { AppPresence.update() }
+        .onChange(of: showMenuBarMonitor) { AppPresence.update() }
+        .confirmationDialog("Clear the usage history?", isPresented: $confirmClearUsage) {
+            Button("Clear History", role: .destructive) { UsageHistoryModel.shared.clear() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The last day's readings are removed and can't be put back. Recording goes on if it's turned on.")
+        }
+        .frame(width: 560, height: 640)
+    }
+
+    private var header: some View {
+        HStack(spacing: 14) {
+            DustBunny(mood: .calm, size: 54, animated: false)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Settings").font(.rounded(24, .bold)).foregroundStyle(Theme.ink)
+                Text("Dustbunny \(Bundle.main.shortVersion)").font(.rounded(13)).foregroundStyle(Theme.muted)
+            }
+            Spacer()
+        }
+        .padding(.bottom, 4)
+    }
+
+    private var startingUp: some View {
+        SettingsCard(symbol: "power", color: Theme.peach, title: "Starting up",
+                     note: "At login only the menu bar helper starts; click it to open Dustbunny. Without “Show in the Dock”, the Dock icon shows only while a Dustbunny window is open\(showMenuBarMonitor ? "" : ", and always while the menu bar helper is off, so you can still reach the app").") {
+            Toggle("Open at login", isOn: $opensAtLogin)
+                .onChange(of: opensAtLogin) { _, on in setOpensAtLogin(on) }
+            if loginNeedsApproval {
+                SettingsRow("Allow Dustbunny in Login Items to finish.", muted: true) {
+                    Button("Open Login Items") { AppPresence.openLoginItemsSettings() }.buttonStyle(SoftButtonStyle(tint: Theme.peach))
+                }
+            }
+            if let loginError { Text(loginError).font(.rounded(12.5)).foregroundStyle(Theme.muted) }
+            Toggle("Show in the Dock", isOn: $showInDock)
+        }
+    }
+
+    private var menuBar: some View {
+        SettingsCard(symbol: "menubar.rectangle", color: Theme.lavender, title: "Menu bar",
+                     note: "A quick look at storage, memory, CPU, battery and network. It measures while you have it open. Figures in the menu bar are read every few seconds (free space once a minute, battery every 30 seconds), and nothing at all when none is shown.") {
+            Toggle("Show Dustbunny in the menu bar", isOn: $showMenuBarMonitor)
+            VStack(alignment: .leading, spacing: 8) {
+                MenuBarChoices(hasBattery: MonitorSampler.shared.hasBattery)
+            }
+            .padding(.leading, 14)
+            .disabled(!showMenuBarMonitor)
+        }
+    }
+
+    private var usageHistory: some View {
+        SettingsCard(symbol: "chart.xyaxis.line", color: Theme.mint, title: "Usage history",
+                     note: "One quiet reading a minute, also while no window is open, so Memory, Processor, Battery and Network can show the last 24 hours and the apps that used the most. Kept in Library/Application Support/Dustbunny/Usage History; scans list it, so you can clean it up like anything else.") {
+            Toggle("Keep a day of usage history", isOn: $recordsUsage)
+                .disabled(!showMenuBarMonitor)
+            SettingsRow("Saved on this Mac only", muted: true) {
+                Button("Clear history…") { confirmClearUsage = true }.buttonStyle(SoftButtonStyle(tint: Theme.pink))
+            }
+        }
+    }
+
+    private var projects: some View {
+        SettingsCard(symbol: "folder.fill", color: Theme.sky, title: "Where your projects live",
+                     note: "Dustbunny looks here for node_modules and build folders in projects you haven't touched in 30 days.") {
+            if model.projectRoots.isEmpty {
+                Text("No folders yet.").font(.rounded(13)).foregroundStyle(Theme.muted)
+            }
+            ForEach(model.projectRoots, id: \.self) { url in
+                HStack(spacing: 10) {
+                    Image(systemName: "folder.fill").foregroundStyle(Theme.peach)
+                    Text(url.tildePath()).font(.rounded(13)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button { model.projectRoots.removeAll { $0 == url } } label: { Image(systemName: "minus.circle.fill") }
+                        .buttonStyle(.borderless).foregroundStyle(Theme.muted)
+                        .help("Stop looking in this folder").accessibilityLabel("Remove \(url.lastPathComponent)")
+                }
+                .padding(.horizontal, 10).padding(.vertical, 7)
+                .background(Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            Button { addFolder() } label: { Label("Add folder…", systemImage: "plus") }
+                .buttonStyle(SoftButtonStyle(tint: Theme.sky))
+        }
+    }
+
+    private var hiddenItems: some View {
+        SettingsCard(symbol: "eye.slash.fill", color: Theme.butter, title: "Hidden items", note: nil) {
+            SettingsRow("\(model.ignored.count) item\(model.ignored.count == 1 ? "" : "s") hidden with “Never show this again”") {
+                Button("Show them again") { model.ignored = [] }.buttonStyle(SoftButtonStyle())
+                    .disabled(model.ignored.isEmpty)
+            }
+        }
+    }
+
+    private func setOpensAtLogin(_ on: Bool) {
+        guard on != (AppPresence.opensAtLogin || AppPresence.loginNeedsApproval) else { return }
+        do {
+            try AppPresence.setOpensAtLogin(on)
+            loginError = nil
+        } catch {
+            loginError = "macOS didn't allow it: \(error.localizedDescription)"
+            opensAtLogin = AppPresence.opensAtLogin
+        }
+        loginNeedsApproval = AppPresence.loginNeedsApproval
+    }
+
+    private func addFolder() {
+        for u in chooseFolders() where !model.projectRoots.contains(u) { model.projectRoots.append(u) }
+    }
+}
+
+/// One topic in Settings: an icon and title, its controls, and a line on what they do.
+struct SettingsCard<Content: View>: View {
+    let symbol: String
+    let color: Color
+    let title: String
+    let note: String?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        Card(padding: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    IconBlob(symbol: symbol, color: color, size: 28)
+                    Text(title).font(.rounded(15, .bold)).foregroundStyle(Theme.ink)
+                }
+                VStack(alignment: .leading, spacing: 10) { content }
+                    .font(.rounded(13))
+                if let note {
+                    Text(note).font(.rounded(11.5)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// Text on the left, a control on the right.
+struct SettingsRow<Trailing: View>: View {
+    let text: String
+    var muted = false
+    @ViewBuilder var trailing: Trailing
+
+    init(_ text: String, muted: Bool = false, @ViewBuilder trailing: () -> Trailing) {
+        self.text = text
+        self.muted = muted
+        self.trailing = trailing()
+    }
+
+    var body: some View {
+        HStack {
+            Text(text).font(.rounded(13)).foregroundStyle(muted ? Theme.muted : Theme.ink)
+            Spacer(minLength: 12)
+            trailing
+        }
+    }
+}
+
+/// A switch on the right of its label, in the app's colours.
+struct SettingsToggleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Row(configuration: configuration)
+    }
+
+    private struct Row: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var enabled
+        var body: some View {
+            HStack {
+                configuration.label.font(.rounded(13)).foregroundStyle(enabled ? Theme.ink : Theme.muted)
+                Spacer(minLength: 12)
+                Toggle("", isOn: configuration.$isOn).labelsHidden().toggleStyle(.switch)
+                    .controlSize(.small).tint(Theme.lavender)
+            }
+        }
+    }
+}
+
+extension Bundle {
+    /// The version people see, such as 2.1.0.
+    var shortVersion: String { object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev" }
+}

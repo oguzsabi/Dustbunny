@@ -16,6 +16,10 @@ enum Main {
             MainActor.assumeIsolated { renderDMGBackground(to: URL(fileURLWithPath: args[i + 1]), scale: scale) }
             return
         }
+        // An update opened this copy: let the old one quit first. Only ever waits.
+        if let i = args.firstIndex(of: UpdateInstaller.waitFlag), i + 1 < args.count {
+            UpdateInstaller.waitForExit(args[i + 1])
+        }
         MenuBarMetric.migrate()
         DustbunnyApp.main()
     }
@@ -66,6 +70,7 @@ struct DustbunnyApp: App {
                 Button("Scan") { Task { await model.scan() } }.keyboardShortcut("r")
             }
             MainWindowCommands()
+            UpdateCommands()
         }
 
         Settings {
@@ -90,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             AppPresence.finishLaunching(asLoginItem: asLoginItem || AppPresence.launchedAsLoginItem)
             UsageHistoryModel.shared.update()
+            UpdateModel.shared.start()
         }
     }
 
@@ -103,6 +109,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard !mainShown, let open = MonitorWindows.opener else { return true }
             MonitorWindows.openMain(open)
             return false
+        }
+    }
+}
+
+/// Dustbunny > Check for Updates…, which opens the main window's update sheet.
+struct UpdateCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            Button("Check for Updates…") {
+                MonitorWindows.openMain(openWindow)
+                UpdateModel.shared.showSheet = true
+            }
         }
     }
 }
@@ -136,6 +156,7 @@ struct RootView: View {
                     if !model.hasFullDiskAccess && model.screen.benefitsFromFullDiskAccess && !model.fdaBannerDismissed {
                         FullDiskAccessBanner()
                     }
+                    if model.trail.canGoBack { BackBar() }
                     // minHeight 0: a tall screen scrolls inside its own lists instead of pushing the window content up.
                     detail.frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped()
                 }
@@ -150,6 +171,9 @@ struct RootView: View {
         .sheet(isPresented: $model.showFullDiskAccessHelp) { FullDiskAccessSheet().environment(model) }
         .sheet(isPresented: $model.showPrivacy) { PrivacySheet().environment(model) }
         .sheet(isPresented: $model.showWelcome) { WelcomeSheet().environment(model) }
+        .sheet(isPresented: Binding(get: { UpdateModel.shared.showSheet }, set: { UpdateModel.shared.showSheet = $0 })) {
+            UpdateSheet().environment(model)
+        }
         .overlay(alignment: .top) {
             if let n = model.notice {
                 Toast(text: n) { model.notice = nil }
@@ -158,7 +182,11 @@ struct RootView: View {
             }
         }
         .animation(.spring, value: model.notice)
-        .onAppear { MonitorWindows.opener = openWindow }
+        .onAppear {
+            MonitorWindows.opener = openWindow
+            let appModel = model
+            UpdateModel.shared.isBusy = { appModel.cleaning }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshAccess()
         }
@@ -168,6 +196,7 @@ struct RootView: View {
     private var detail: some View {
         switch model.screen {
         case .home: HomeView()
+        case .tools: ToolsView()
         case .area(let a): AreaView(area: a)
         case .tips: TipsView()
         case .history: HistoryView()
@@ -187,8 +216,10 @@ struct RootView: View {
 struct Sidebar: View {
     @Environment(AppModel.self) private var model
 
+    private var highlighted: Screen? { SidebarLayout.highlighted(model.trail, recents: model.recents) }
+
     var body: some View {
-        List(selection: Binding(get: { model.screen }, set: { if let s = $0 { model.screen = s } })) {
+        List(selection: Binding(get: { highlighted }, set: { if let s = $0, s != highlighted { model.open(s) } })) {
             HStack(spacing: 10) {
                 DustBunny(mood: .calm, size: 30, animated: false)
                 Text("Dustbunny").font(.rounded(17, .heavy)).foregroundStyle(Theme.ink)
@@ -196,16 +227,18 @@ struct Sidebar: View {
             .padding(.vertical, 6)
             .selectionDisabled()
 
-            row(.home)
-            ForEach(SidebarSection.all) { section in
-                Section(section.title) {
-                    ForEach(section.screens, id: \.self) { row($0) }
+            ForEach(SidebarLayout.pinned, id: \.self) { row($0) }
+            row(.tools)
+            if !model.recents.isEmpty {
+                Section("Recently used") {
+                    ForEach(model.recents, id: \.self) { row($0) }
                 }
             }
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
+                UpdateAvailableButton { UpdateModel.shared.showSheet = true }
                 if !model.hasFullDiskAccess {
                     Button { model.showFullDiskAccessHelp = true } label: {
                         Label("Full Disk Access is off", systemImage: "lock.fill")
@@ -218,6 +251,18 @@ struct Sidebar: View {
                         .font(.rounded(12, .semibold)).foregroundStyle(Theme.mint)
                 }
                 .buttonStyle(.plain)
+                Divider().padding(.vertical, 2)
+                SettingsLink {
+                    HStack(spacing: 10) {
+                        IconBlob(symbol: "gearshape.fill", color: Theme.muted, size: 24)
+                        Text("Settings").font(.rounded(13, .semibold)).foregroundStyle(Theme.ink)
+                        Spacer(minLength: 4)
+                        Text("⌘,").font(.rounded(11, .medium)).foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Open Settings")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 18).padding(.vertical, 12)
@@ -238,6 +283,42 @@ struct Sidebar: View {
             }
         }
         .tag(screen)
+    }
+}
+
+/// Back at the top left of a screen reached from another one. Past two steps it also shows the way here,
+/// and each earlier step can be clicked.
+struct BackBar: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let screens = model.trail.screens
+        HStack(spacing: 8) {
+            Button { model.back() } label: {
+                Label(screens.count == 2 ? screens[0].title : "Back", systemImage: "chevron.left")
+            }
+            .buttonStyle(SoftButtonStyle())
+            .keyboardShortcut("[", modifiers: .command)
+            .help("Back to \(screens[screens.count - 2].title) (⌘[)")
+
+            if screens.count > 2 {
+                ForEach(Array(screens.enumerated()), id: \.offset) { i, screen in
+                    if i > 0 {
+                        Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.muted.opacity(0.6))
+                    }
+                    if i == screens.count - 1 {
+                        Text(screen.title).font(.rounded(13, .bold)).foregroundStyle(Theme.ink)
+                    } else {
+                        Button(screen.title) { model.back(to: i) }
+                            .buttonStyle(.plain)
+                            .font(.rounded(13, .semibold)).foregroundStyle(Theme.muted)
+                    }
+                }
+            }
+            Spacer()
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 28).padding(.top, 14)
     }
 }
 

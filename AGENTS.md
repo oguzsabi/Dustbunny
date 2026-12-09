@@ -34,8 +34,13 @@ Say in chat when something waits for the maintainer; don't bury it in a summary.
 
 The README makes promises to users. Code that breaks one is a bug, whatever else it fixes.
 
-- **No network code at all.** No `URLSession`, `Network`, web views, update checks, analytics or crash upload.
-  `PrivacyTests.testNoNetworkingCodeInSources` enforces this; never weaken or skip it to make a build pass.
+- **No network code except the updater.** No `URLSession`, `Network`, web views, analytics or crash upload anywhere
+  else. The one exception, agreed by the maintainer on 2026-12-09, is
+  [Sources/Dustbunny/Updater.swift](Sources/Dustbunny/Updater.swift): it asks GitHub for this repo's latest release
+  and downloads its DMG, only after the person agreed to automatic checks or pressed Check now, and sends nothing
+  about the person or the Mac. `PrivacyTests` enforces both (no network code elsewhere; the updater names only
+  GitHub). Never widen the exemption, add hosts or send data without the maintainer's yes, and never weaken or skip
+  the test to make a build pass.
 - **Scanning only reads.** Nothing changes until the user presses Clean up and confirms.
 - **Nothing is deleted.** Removals go to the Trash through `Cleaner` and `PathGuard`
   ([Sources/DustbunnyCore/Cleaner.swift](Sources/DustbunnyCore/Cleaner.swift),

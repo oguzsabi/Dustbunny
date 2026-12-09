@@ -55,7 +55,7 @@ struct AreaView: View {
     private var notScanned: some View {
         EmptyState(mood: .sleepy, title: "I haven't looked yet",
                    text: "Run a scan from the home screen and I'll fill this in.") {
-            Button("Scan now") { model.screen = .home; Task { await model.scan() } }
+            Button("Scan now") { model.go(.home); Task { await model.scan() } }
                 .buttonStyle(BubbleButtonStyle())
         }
     }
