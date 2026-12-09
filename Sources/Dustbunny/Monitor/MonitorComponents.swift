@@ -57,6 +57,8 @@ enum MonitorWindows {
 struct OpenMonitorWindow {
     let openWindow: OpenWindowAction
     @MainActor func callAsFunction(_ id: String) {
+        // Content first, so the window never shows up empty.
+        MonitorWindowGate.shared.opening(id)
         openWindow(id: id)
         NSApp.activate()
     }
@@ -644,27 +646,27 @@ struct TopProcessList: View {
     /// The open apps and parent processes, read once per update.
     @MainActor struct Lookup {
         let apps: [Int32: NSRunningApplication]
+        let bundles: [Int32: String]
         let context: ProcessOrigin.Context
         let ownBundle = Bundle.main.bundlePath
 
         init(processes: [ProcessSample]) {
-            var apps: [Int32: NSRunningApplication] = [:]
-            for a in NSWorkspace.shared.runningApplications
-            where Self.isVisibleApp(policy: a.activationPolicy, bundlePath: Self.bundlePath(a.bundleURL)) {
-                apps[a.processIdentifier] = a
-            }
+            let visible = VisibleApps.current()
+            let apps = visible.mapValues(\.app)
+            let bundles = visible.compactMapValues(\.bundle)
             self.apps = apps
+            self.bundles = bundles
             var parents: [Int32: Int32] = [:]
             for p in processes { parents[p.pid] = p.ppid }
             context = ProcessOrigin.Context(
                 me: getuid(), parents: parents,
                 appName: { pid in apps[pid].map { $0.localizedName ?? $0.bundleURL?.deletingPathExtension().lastPathComponent ?? "an app" } },
-                appBundle: { Self.bundlePath(apps[$0]?.bundleURL) },
+                appBundle: { bundles[$0] },
                 bundleName: Self.bundleName)
         }
 
         func appPID(_ bundle: String) -> Int32? {
-            apps.values.first { Self.bundlePath($0.bundleURL) == bundle }?.processIdentifier
+            bundles.first { $0.value == bundle }?.key
         }
 
         /// Dock apps, and menu bar apps that aren't part of macOS (Control Center and the like have no Quit).
@@ -696,5 +698,46 @@ struct TopProcessList: View {
         }
         /// NSCache is thread-safe.
         private nonisolated(unsafe) static let names = NSCache<NSString, NSString>()
+    }
+
+    /// The running apps that can show in the list, with their bundle paths. Asking every app for its policy and
+    /// resolving its path on each update cost about as much as drawing the list, so the answer is kept until an
+    /// app opens or quits, and for 30 seconds at most (an app can move between the Dock and the menu bar).
+    @MainActor enum VisibleApps {
+        struct Entry {
+            let app: NSRunningApplication
+            let bundle: String?
+        }
+
+        private static var cached: [Int32: Entry]?
+        private(set) static var builtAt = Date.distantPast
+        private static var watching: [NSObjectProtocol] = []
+        static let keepFor: TimeInterval = 30
+
+        static func current(now: Date = Date()) -> [Int32: Entry] {
+            if watching.isEmpty { watch() }
+            if let cached, now.timeIntervalSince(builtAt) < keepFor { return cached }
+            var out: [Int32: Entry] = [:]
+            for a in NSWorkspace.shared.runningApplications {
+                let bundle = Lookup.bundlePath(a.bundleURL)
+                if Lookup.isVisibleApp(policy: a.activationPolicy, bundlePath: bundle) {
+                    out[a.processIdentifier] = Entry(app: a, bundle: bundle)
+                }
+            }
+            cached = out
+            builtAt = now
+            return out
+        }
+
+        static func forget() { cached = nil }
+
+        private static func watch() {
+            let nc = NSWorkspace.shared.notificationCenter
+            for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+                watching.append(nc.addObserver(forName: name, object: nil, queue: .main) { _ in
+                    MainActor.assumeIsolated { forget() }
+                })
+            }
+        }
     }
 }

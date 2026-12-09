@@ -300,11 +300,11 @@ final class ProcessOriginTests: XCTestCase {
     // over the gap.
     func testEnergyStartsAfreshAfterAGap() async {
         let engine = SamplingEngine()
-        _ = await engine.sample([.processes], resetBaselines: true)
-        _ = await engine.sample([], resetBaselines: false)
-        let after = await engine.sample([.processes], resetBaselines: false)
+        _ = await engine.sample([.processes], reads: .all, resetBaselines: true)
+        _ = await engine.sample([], reads: .all, resetBaselines: false)
+        let after = await engine.sample([.processes], reads: .all, resetBaselines: false)
         XCTAssertEqual(after.processes?.compactMap(\.energyWatts), [], "no figure from a reading before the gap")
-        let next = await engine.sample([.processes], resetBaselines: false)
+        let next = await engine.sample([.processes], reads: .all, resetBaselines: false)
         XCTAssertFalse(next.processes?.compactMap(\.energyWatts).isEmpty ?? true, "figures again on the next reading")
     }
 

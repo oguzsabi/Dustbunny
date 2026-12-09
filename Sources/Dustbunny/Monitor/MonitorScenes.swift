@@ -21,10 +21,93 @@ struct MonitorScenes: Scene {
 
     private func detailWindow<C: View>(_ title: String, id: String, width: CGFloat, height: CGFloat,
                                        @ViewBuilder _ content: @escaping () -> C) -> some Scene {
-        Window(title, id: id, content: content)
+        Window(title, id: id) { ClosedWindowGate(id: id, content: content) }
             .windowStyle(.hiddenTitleBar)
             .defaultSize(width: width, height: height)
             .windowResizability(.contentMinSize)
+    }
+}
+
+/// SwiftUI keeps a closed `Window` and all its views, and those views would keep following every reading
+/// (about 4% of a core and 85 MB for two closed windows). So a monitor window's content is dropped when the
+/// window closes and built again, from the sampler's current readings, when it opens.
+@MainActor @Observable
+final class MonitorWindowGate {
+    static let shared = MonitorWindowGate()
+    private(set) var closed: Set<String> = []
+
+    func isOpen(_ id: String) -> Bool { !closed.contains(id) }
+
+    func opening(_ id: String) {
+        if closed.contains(id) { closed.remove(id) }
+    }
+
+    func didClose(_ id: String) {
+        if !closed.contains(id) { closed.insert(id) }
+    }
+}
+
+struct ClosedWindowGate<Content: View>: View {
+    let id: String
+    let content: () -> Content
+
+    var body: some View {
+        // A ZStack, not a Group: a Group would put a probe on each branch and lose it on every switch.
+        ZStack {
+            if MonitorWindowGate.shared.isOpen(id) { content() } else { Color.clear }
+        }
+        .background(Probe(id: id))
+    }
+
+    /// Watches the window: closing drops the content; being shown again brings it back. Showing a window
+    /// through `OpenMonitorWindow` brings it back first; from elsewhere (the Window menu, say) the window's
+    /// first update does, which comes before its first layout. Updates are only watched while closed.
+    struct Probe: NSViewRepresentable {
+        let id: String
+
+        func makeNSView(context: Context) -> ProbeView { ProbeView(id: id) }
+        func updateNSView(_ view: ProbeView, context: Context) {}
+        static func dismantleNSView(_ view: ProbeView, coordinator: ()) { view.stopWatching() }
+
+        final class ProbeView: NSView {
+            let id: String
+
+            init(id: String) {
+                self.id = id
+                super.init(frame: .zero)
+            }
+
+            required init?(coder: NSCoder) { fatalError("not used") }
+
+            override func viewDidMoveToWindow() {
+                super.viewDidMoveToWindow()
+                stopWatching()
+                guard let window else { return }
+                NotificationCenter.default.addObserver(self, selector: #selector(closing),
+                                                       name: NSWindow.willCloseNotification, object: window)
+            }
+
+            func stopWatching() {
+                NotificationCenter.default.removeObserver(self)
+            }
+
+            /// After the close has finished, and only if the window wasn't shown again meanwhile.
+            @objc private func closing(_ note: Notification) {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let window = self.window, !window.isVisible else { return }
+                    MonitorWindowGate.shared.didClose(self.id)
+                    NotificationCenter.default.addObserver(self, selector: #selector(self.updated),
+                                                           name: NSWindow.didUpdateNotification, object: window)
+                }
+            }
+
+            /// AppKit updates only windows on screen or being put there, and a closed window's update comes
+            /// just before it counts as visible: so any update means it is being shown.
+            @objc private func updated(_ note: Notification) {
+                NotificationCenter.default.removeObserver(self, name: NSWindow.didUpdateNotification, object: window)
+                MonitorWindowGate.shared.opening(id)
+            }
+        }
     }
 }
 
@@ -128,14 +211,16 @@ struct MenuBarChoices: View {
     }
 }
 
-/// The menu bar item: the bunny and any live figures.
+/// The menu bar item: the bunny and any live figures. It reads only the figure texts, which change only when
+/// a text does, so it redraws no more often than that.
 struct MenuBarLabel: View {
     @AppStorage(MenuBarMetric.storageKey) private var stored = MenuBarMetric.defaultValue
     @AppStorage(MenuBarMetric.bunnyKey) private var bunny = true
     private let sampler = MonitorSampler.shared
 
     var body: some View {
-        let figures = MenuBarMetric.list(stored).compactMap { m in text(m).map { (m, $0) } }
+        let texts = sampler.menuBarFigures
+        let figures = MenuBarMetric.list(stored).compactMap { m in texts[m].map { (m, $0) } }
         // One Text for all figures: a menu bar label may not draw more than an image and a text.
         let line = figures.map(\.1).joined(separator: "  ")
         HStack(spacing: 4) {
@@ -144,22 +229,5 @@ struct MenuBarLabel: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel((["Dustbunny"] + figures.map { "\($0.0.title) \($0.1)" }).joined(separator: ", "))
-    }
-
-    private func text(_ metric: MenuBarMetric) -> String? {
-        switch metric {
-        case .freeSpace:
-            return sampler.startup.map { MonitorFormat.compactBytes($0.free) }
-        case .cpu:
-            return sampler.cpu?.load.map { "CPU " + MonitorFormat.percent($0.total) }
-        case .memory:
-            return sampler.memory.map { "Mem " + MonitorFormat.percent($0.usedFraction) }
-        case .network:
-            return sampler.network?.downRate.map { "↓ " + MonitorFormat.rate($0) }
-        case .battery:
-            return sampler.battery.map { b in
-                (b.state == .charging ? "⚡︎" : "") + "\(b.percent)%"
-            }
-        }
     }
 }
