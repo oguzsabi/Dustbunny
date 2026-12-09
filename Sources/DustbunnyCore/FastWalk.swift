@@ -44,10 +44,14 @@ enum DirReader {
     static let fileRsrcAllocSize: UInt32 = 0x0000_2000
     private static let mountPoint: UInt32 = 0x0000_0001  // DIR_MNTSTATUS_MNTPOINT
 
-    /// Calls `body` for each entry of the folder at `path`. False if the folder couldn't be opened or read to
-    /// the end (entries already passed to `body` stay passed). Never follows a link at `path` itself.
-    static func read(_ path: String, _ body: (DirEntry) -> Void) -> Bool {
-        let fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    /// Calls `body` for each entry of the folder at `path`. False if the folder couldn't be opened or read to the
+    /// end, or some entries were left out (unreadable, or a name no file can have): entries already passed to
+    /// `body` stay passed, and the folder's size is partial. Never follows a link at `path` itself; with `noLinks`,
+    /// nor anywhere along it: a folder found while walking is opened by its path, and if a folder above it was
+    /// swapped for a link since, the path would lead elsewhere. Firmlinks, like `/Users` on the system volume,
+    /// aren't links and still lead on.
+    static func read(_ path: String, noLinks: Bool = false, _ body: (DirEntry) -> Void) -> Bool {
+        let fd = open(path, O_RDONLY | O_DIRECTORY | (noLinks ? noFollowAny : O_NOFOLLOW) | O_CLOEXEC)
         guard fd >= 0 else { return false }
         defer { close(fd) }
         var list = attrlist()
@@ -59,9 +63,10 @@ enum DirReader {
         list.fileattr = fileLinkCount | fileDataLength | fileDataAllocSize | fileRsrcAllocSize
         let buffer = threadBuffer()
 
+        var complete = true
         while true {
             let count = getattrlistbulk(fd, &list, buffer, bufferSize, 0)
-            if count == 0 { return true }
+            if count == 0 { return complete }
             if count < 0 { return false }
             var entry = UnsafeRawPointer(buffer)
             let bufferEnd = UnsafeRawPointer(buffer) + bufferSize
@@ -69,7 +74,7 @@ enum DirReader {
                 guard bufferEnd - entry >= 4 else { return false }
                 let entryLength = Int(entry.loadUnaligned(as: UInt32.self))
                 guard entryLength >= 4, entryLength <= bufferEnd - entry else { return false }
-                if let e = parse(entry, length: entryLength) { body(e) }
+                if let e = parse(entry, length: entryLength) { body(e) } else { complete = false }
                 entry += entryLength
             }
         }
@@ -104,6 +109,7 @@ enum DirReader {
         let nameCount = Int(size) - 1
         guard nameCount > 0, nameStart >= entry + 4, end - nameStart >= nameCount else { return nil }
         let name = UnsafeBufferPointer(start: nameStart.assumingMemoryBound(to: UInt8.self), count: nameCount)
+        guard isPlainName(name) else { return nil }
 
         var device: Int32 = 0
         if common & cmnDevID != 0 { guard let v = take(Int32.self, 4) else { return nil }; device = v }
@@ -141,6 +147,39 @@ enum DirReader {
         return DirEntry(name: name, kind: kind, allocated: allocated, length: length, linkCount: links,
                         fileID: fileID, device: device, isMountPoint: isMountPoint, flags: flags,
                         hasBundleBit: hasBundleBit)
+    }
+
+    /// O_NOFOLLOW_ANY (macOS 11): refuse a link anywhere in the path.
+    static let noFollowAny: Int32 = 0x2000_0000
+
+    /// Whether a walk from `root` can open every folder with `noLinks`: false when the root itself is reached
+    /// through a link (`/tmp`, `/var`, a folder the person linked), where the walk opens as before.
+    static func pathHasNoLinks(_ root: String) -> Bool {
+        let fd = open(root, O_RDONLY | O_DIRECTORY | noFollowAny | O_CLOEXEC)
+        guard fd >= 0 else { return false }
+        close(fd)
+        return true
+    }
+
+    /// A name a path can be built from: not "." or "..", no "/" or NUL, valid UTF-8 (two different bad names would
+    /// otherwise read as one path). A local volume never gives another; a network or third-party one might.
+    static func isPlainName(_ name: UnsafeBufferPointer<UInt8>) -> Bool {
+        if name.count <= 2 && name.allSatisfy({ $0 == UInt8(ascii: ".") }) { return false }
+        var ascii = true
+        for b in name {
+            if b == 0 || b == UInt8(ascii: "/") { return false }
+            if b >= 0x80 { ascii = false }
+        }
+        if ascii { return true }
+        var bytes = name.makeIterator()
+        var decoder = UTF8()
+        while true {
+            switch decoder.decode(&bytes) {
+            case .scalarValue: continue
+            case .emptyInput: return true
+            case .error: return false
+            }
+        }
     }
 
     /// One buffer per thread, kept: a fresh one for every folder costs the kernel new zeroed pages each time.
@@ -245,7 +284,8 @@ final class WorkPool<Job>: @unchecked Sendable {
     /// Called without the lock; returns without it.
     private func runOne(_ job: Job) {
         var more: [Job] = []
-        work(job, &more)
+        // Helpers live on between walks: drain what each job's Foundation calls leave behind.
+        autoreleasepool { work(job, &more) }
         cond.lock()
         jobs += more.reversed()
         active -= 1
@@ -285,11 +325,18 @@ enum Walks {
 /// walk on its own, like the Space Map, gets the rest.
 final class Helpers: @unchecked Sendable {
     static let shared = Helpers(limit: ProcessInfo.processInfo.activeProcessorCount)
-    private let cond = NSCondition()
-    private var tasks: [() -> Void] = []
+
+    /// A helper thread, handed one task at a time.
+    private final class Worker {
+        let wake = DispatchSemaphore(value: 0)
+        var task: (() -> Void)?
+        var qos: QualityOfService = .default
+    }
+
+    private let lock = NSLock()
+    private var idle: [Worker] = []
     /// Walking threads, callers and helpers, not counting idle helpers.
     private var busy = 0
-    private var idle = 0
     private var threads = 0
     private let limit: Int
     /// An idle helper exits after this long.
@@ -301,46 +348,72 @@ final class Helpers: @unchecked Sendable {
     }
 
     /// A walk's own thread starts walking. Never refused: it can take the count over the limit.
-    func enter() { cond.lock(); busy += 1; cond.unlock() }
-    func leave() { cond.lock(); busy -= 1; cond.unlock() }
+    func enter() { lock.lock(); busy += 1; lock.unlock() }
+    func leave() { lock.lock(); busy -= 1; lock.unlock() }
+
+    var threadCount: Int { lock.lock(); defer { lock.unlock() }; return threads }
 
     /// Runs `body` on up to `wanted` helper threads; fewer, or none, when other walks use the cores. Returns how many.
     func help(_ wanted: Int, qos: QualityOfService, _ body: @escaping () -> Void) -> Int {
-        cond.lock()
+        lock.lock()
         let n = max(0, min(wanted, limit - busy))
         busy += n
-        for _ in 0..<n { tasks.append(body) }
-        let wake = min(n, idle)
-        let spawn = n - wake
-        threads += spawn
-        if wake > 0 { cond.broadcast() }
-        cond.unlock()
-        for _ in 0..<spawn {
-            let t = Thread { self.loop() }
+        var woken: [Worker] = []
+        var started: [Worker] = []
+        for _ in 0..<n {
+            // An idle worker leaves the list as it is given the task, so two walks never hand theirs to one.
+            let w = idle.popLast() ?? { threads += 1; let w = Worker(); started.append(w); return w }()
+            w.task = body
+            w.qos = qos
+            if !started.contains(where: { $0 === w }) { woken.append(w) }
+        }
+        lock.unlock()
+        for w in woken { w.wake.signal() }
+        for w in started {
+            let t = Thread { self.loop(w) }
             t.qualityOfService = qos
             t.start()
         }
         return n
     }
 
-    var threadCount: Int { cond.lock(); defer { cond.unlock() }; return threads }
-
-    private func loop() {
-        cond.lock()
+    private func loop(_ w: Worker) {
         while true {
-            if let task = tasks.popLast() {
-                cond.unlock()
+            lock.lock()
+            let task = w.task
+            w.task = nil
+            let qos = w.qos
+            lock.unlock()
+            if let task {
+                // A worker kept from one walk can serve another of a different priority.
+                pthread_set_qos_class_self_np(Helpers.qosClass(qos), 0)
                 task()
-                cond.lock()
-                busy -= 1
-                continue
             }
-            idle += 1
-            let woke = cond.wait(until: Date().addingTimeInterval(linger))
-            idle -= 1
-            if !woke && tasks.isEmpty { break }
+            lock.lock()
+            busy -= 1
+            idle.append(w)
+            lock.unlock()
+            if w.wake.wait(timeout: .now() + linger) == .success { continue }
+            lock.lock()
+            if let i = idle.firstIndex(where: { $0 === w }) {
+                idle.remove(at: i)
+                threads -= 1
+                lock.unlock()
+                return
+            }
+            // Handed a task just as the wait ran out: its signal is on the way.
+            lock.unlock()
+            w.wake.wait()
         }
-        threads -= 1
-        cond.unlock()
+    }
+
+    static func qosClass(_ q: QualityOfService) -> qos_class_t {
+        switch q {
+        case .userInteractive: return QOS_CLASS_USER_INTERACTIVE
+        case .userInitiated: return QOS_CLASS_USER_INITIATED
+        case .utility: return QOS_CLASS_UTILITY
+        case .background: return QOS_CLASS_BACKGROUND
+        default: return QOS_CLASS_DEFAULT
+        }
     }
 }

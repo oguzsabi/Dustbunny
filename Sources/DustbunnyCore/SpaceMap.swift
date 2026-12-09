@@ -153,6 +153,7 @@ public enum SpaceMapScanner {
         var counted: Int64 = 0
         var lastFolder = root.path
 
+        let noLinks = DirReader.pathHasNoLinks(root.path)
         WorkPool<Job>.run(
             [Job(path: root.path, level: 0, node: rootNode, rollup: rootNode)],
             shouldStop: { Task.isCancelled },
@@ -169,7 +170,7 @@ public enum SpaceMapScanner {
             var looseCount = 0
             var gone: [String] = []
             let level = job.level + 1  // of the entries inside
-            let ok = DirReader.read(job.path) { e in
+            let ok = DirReader.read(job.path, noLinks: noLinks) { e in
                 seen += 1
                 switch e.kind {
                 case .symlink: return
@@ -211,7 +212,8 @@ public enum SpaceMapScanner {
                     }
                 }
             }
-            // The walker's own open is the readability check: a folder it can't read makes its size partial.
+            // The walker's own open is the readability check: a folder it can't read, or read only in part,
+            // makes its size partial.
             if !ok { gone.append(job.path) }
             lock.lock()
             job.rollup.looseBytes += loose

@@ -330,6 +330,60 @@ final class FastWalkTests: XCTestCase {
         Walks.$sideBySide.withValue(true) { XCTAssertEqual(WorkPool<String>.defaultWidth, 1) }
     }
 
+    /// Review: a folder is opened by its path after its parent was listed. If a folder above is swapped for a link
+    /// in between, the path leads somewhere else (perhaps a folder the walk avoids): the walk reads nothing there.
+    /// A root reached through a link still walks, and firmlinks (`/Users` on the system volume) still lead on.
+    func testAFolderSwappedForALinkAfterListingIsNotRead() throws {
+        let p = root.appendingPathComponent("p"), elsewhere = root.appendingPathComponent("elsewhere")
+        try fm.createDirectory(at: p.appendingPathComponent("x"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: elsewhere.appendingPathComponent("x"), withIntermediateDirectories: true)
+        try Data(count: 10_000).write(to: elsewhere.appendingPathComponent("x/secret"))
+        XCTAssertTrue(DirReader.pathHasNoLinks(root.path))
+        XCTAssertTrue(DirReader.read(p.appendingPathComponent("x").path, noLinks: true) { _ in })
+        try fm.moveItem(at: p, to: root.appendingPathComponent("moved"))
+        try fm.createSymbolicLink(at: p, withDestinationURL: elsewhere)
+        var seen: [String] = []
+        XCTAssertFalse(DirReader.read(p.appendingPathComponent("x").path, noLinks: true) { seen.append($0.nameString) })
+        XCTAssertEqual(seen, [])
+
+        // Picked through a link: walked as before.
+        let viaLink = p.appendingPathComponent("x")
+        XCTAssertFalse(DirReader.pathHasNoLinks(viaLink.path))
+        XCTAssertEqual(DiskSize.allocated(viaLink), DiskSize.allocated(elsewhere.appendingPathComponent("x")))
+        XCTAssertGreaterThan(DiskSize.allocated(viaLink), 0)
+        // Firmlinks aren't links.
+        for firm in ["/Users", "/Applications"] where fm.fileExists(atPath: firm) {
+            XCTAssertTrue(DirReader.pathHasNoLinks(firm), firm)
+        }
+        XCTAssertFalse(DirReader.pathHasNoLinks("/tmp"))
+    }
+
+    /// Review: two walks asking for helpers at the same moment each get their own threads. Before, a helper woken
+    /// for the first walk still counted as idle for the second, whose jobs then waited for a thread to come free:
+    /// four jobs that need each other at once never met.
+    func testTwoWalksAskingAtOnceEachGetTheirHelpers() {
+        let helpers = Helpers(limit: 8, linger: 30)
+        let warm = DispatchGroup()
+        for _ in 0..<2 { warm.enter() }
+        XCTAssertEqual(helpers.help(2, qos: .userInitiated) { warm.leave() }, 2)
+        XCTAssertEqual(warm.wait(timeout: .now() + 5), .success)
+        Thread.sleep(forTimeInterval: 0.2)  // both helpers idle again
+        let met = DispatchGroup(), arrived = DispatchSemaphore(value: 0), go = DispatchSemaphore(value: 0)
+        for _ in 0..<4 { met.enter() }
+        let job = {
+            arrived.signal()
+            _ = go.wait(timeout: .now() + 3)
+            met.leave()
+        }
+        XCTAssertEqual(helpers.help(2, qos: .userInitiated, job), 2)
+        XCTAssertEqual(helpers.help(2, qos: .userInitiated, job), 2)
+        var together = 0
+        for _ in 0..<4 where arrived.wait(timeout: .now() + 3) == .success { together += 1 }
+        for _ in 0..<4 { go.signal() }
+        XCTAssertEqual(together, 4, "all four jobs running at once")
+        XCTAssertEqual(met.wait(timeout: .now() + 10), .success)
+    }
+
     /// Listing through `URL` leaves Foundation objects in the thread's autorelease pool until it drains. Smart Scan
     /// held about 40 MB of them until the end (69 MB peak, 31 MB with these pools): each rule, and each folder of
     /// the walks that list many, drains its own. A source check: memory use can't be measured reliably in a test.
@@ -343,6 +397,8 @@ final class FastWalkTests: XCTestCase {
                        "large files and mail attachments")
         let disk = try String(contentsOf: sources.appendingPathComponent("DiskSize.swift"), encoding: .utf8)
         XCTAssertTrue(disk.contains("func visit(_ u: URL, _ level: Int) { autoreleasepool {"), "last change in a project")
+        let walk = try String(contentsOf: sources.appendingPathComponent("FastWalk.swift"), encoding: .utf8)
+        XCTAssertTrue(walk.contains("autoreleasepool { work(job, &more) }"), "helper threads outlive a walk")
     }
 
     /// The pool never holds more folders open than it has threads, so a GUI app's 256 descriptors are plenty.
@@ -366,27 +422,30 @@ final class DirEntryParseTests: XCTestCase {
 
     /// A file entry: returned set, [error], name reference, device, type, Finder info, flags, file ID, link count,
     /// data length, data and resource allocation, then the name.
-    func entry(name: String = "a.bin", error: UInt32? = nil, nameOffsetShift: Int32 = 0, cut: Int = 0) -> [UInt8] {
+    func entry(name: String = "a.bin", nameBytes: [UInt8]? = nil, error: UInt32? = nil, withFileID: Bool = true,
+               nameOffsetShift: Int32 = 0, cut: Int = 0) -> [UInt8] {
+        let nameBytes = nameBytes ?? Array(name.utf8)
         var b: [UInt8] = []
         func put<T>(_ v: T) { withUnsafeBytes(of: v) { b += $0 } }
-        var common = R.cmnReturnedAttrs | R.cmnName | R.cmnDevID | R.cmnObjType | R.cmnFinderInfo | R.cmnFlags | R.cmnFileID
+        var common = R.cmnReturnedAttrs | R.cmnName | R.cmnDevID | R.cmnObjType | R.cmnFinderInfo | R.cmnFlags
+        if withFileID { common |= R.cmnFileID }
         if error != nil { common |= R.cmnError }
         put(UInt32(0))  // length, set below
         put(common); put(UInt32(0)); put(UInt32(0))
         put(R.fileLinkCount | R.fileDataLength | R.fileDataAllocSize | R.fileRsrcAllocSize); put(UInt32(0))
         if let error { put(error) }
         let reference = b.count
-        put(Int32(0)); put(UInt32(name.utf8.count + 1))
+        put(Int32(0)); put(UInt32(nameBytes.count + 1))
         put(Int32(7))                           // device
         put(UInt32(1))                          // VREG
         b += [UInt8](repeating: 0, count: 32)   // Finder info
         put(UInt32(UF_HIDDEN))                  // flags
-        put(UInt64(42))                         // file ID
+        if withFileID { put(UInt64(42)) }       // file ID
         put(UInt32(2))                          // link count
         put(Int64(5000))                        // data length
         put(Int64(8192)); put(Int64(4096))      // data and resource allocation
         let nameAt = b.count
-        b += Array(name.utf8) + [0]
+        b += nameBytes + [0]
         let offset = Int32(nameAt - reference) + nameOffsetShift
         withUnsafeBytes(of: offset) { b.replaceSubrange(reference..<reference + 4, with: $0) }
         b = Array(b.dropLast(cut))
@@ -423,6 +482,28 @@ final class DirEntryParseTests: XCTestCase {
     func testANameOutsideTheEntryIsRefused() {
         XCTAssertNil(parse(entry(nameOffsetShift: 4096)))
         XCTAssertNil(parse(entry(nameOffsetShift: -200)))
+    }
+
+    /// Review: a name is only joined onto a path if a path can hold it. A network or third-party volume could send
+    /// "..", a "/", or bytes that aren't UTF-8 (two such names would read as one path, a pick then naming the other).
+    func testNamesNoPathCanHoldAreRefused() {
+        for bad: [UInt8] in [Array("..".utf8), Array(".".utf8), Array("a/b".utf8), [0x61, 0x00, 0x62], [0x61, 0xFF],
+                             [0xC3], [0xED, 0xA0, 0x80]] {
+            XCTAssertNil(parse(entry(nameBytes: bad)), "\(bad)")
+        }
+        for good in ["...", ".a", "..a", "é", "日本", "a b", "🐰"] {
+            XCTAssertEqual(parse(entry(name: good))?.name, good)
+        }
+    }
+
+    /// A volume that doesn't give file numbers in bulk leaves the file ID out; it reads as 0, which Duplicates
+    /// then asks `lstat` for instead of taking every such file for the same one.
+    func testAMissingFileIDReadsAsZero() throws {
+        let (name, e) = try XCTUnwrap(parse(entry(withFileID: false)))
+        XCTAssertEqual(name, "a.bin")
+        XCTAssertEqual(e.fileID, 0)
+        XCTAssertEqual(e.linkCount, 2)
+        XCTAssertEqual(e.allocated, 8192 + 4096)
     }
 
     func testACutShortEntryIsRefused() {

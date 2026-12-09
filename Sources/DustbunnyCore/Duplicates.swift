@@ -127,6 +127,7 @@ public enum DuplicateFinder {
         var count = 0
         var cancelled = false
 
+        let noLinks = roots.map { DirReader.pathHasNoLinks($0.path) }
         WorkPool<Job>.run(
             roots.enumerated().map { Job(path: $1.path, order: [Int32($0)]) },
             shouldStop: { cancelled = cancelled || Task.isCancelled; return cancelled },
@@ -140,7 +141,7 @@ public enum DuplicateFinder {
             var local: [Candidate] = []
             var index: Int32 = 0
             var seen = 0
-            _ = DirReader.read(job.path) { e in
+            _ = DirReader.read(job.path, noLinks: noLinks[Int(job.order[0])]) { e in
                 if e.isHidden { return }
                 seen += 1
                 index += 1
@@ -178,7 +179,14 @@ public enum DuplicateFinder {
             // iCloud files that live only in the cloud would be downloaded just to be read.
             guard let v = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
                   v.isUbiquitousItem != true || v.ubiquitousItemDownloadingStatus == .current else { continue }
-            guard seenInodes.insert(c.inode).inserted else { continue }
+            // A volume that doesn't give file numbers in bulk is asked file by file, as before.
+            var inode = c.inode
+            if inode.file == 0 {
+                var st = stat()
+                guard lstat(c.path, &st) == 0 else { continue }
+                inode = Inode(device: st.st_dev, file: st.st_ino)
+            }
+            guard seenInodes.insert(inode).inserted else { continue }
             bySize[c.size, default: []].append(url)
         }
         return bySize

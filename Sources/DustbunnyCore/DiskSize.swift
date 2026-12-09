@@ -29,10 +29,11 @@ public enum DiskSize {
         var total: Int64 = 0
         // A hard-linked file is one file under several names: count it once.
         var linked = Set<HardLink>()
+        let noLinks = DirReader.pathHasNoLinks(path)
         WorkPool<String>.run([path]) { dir, more in
             var sum: Int64 = 0
             var links: [(HardLink, Int64)] = []
-            _ = DirReader.read(dir) { e in
+            _ = DirReader.read(dir, noLinks: noLinks) { e in
                 switch e.kind {
                 case .directory: if !e.isMountPoint { more.append(DirReader.join(dir, e.name)) }
                 case .file:
