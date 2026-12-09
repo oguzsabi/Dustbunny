@@ -63,63 +63,125 @@ public enum DuplicateFinder {
 
     public static func find(in roots: [URL], minBytes: Int64 = defaultMinBytes,
                             progress: @Sendable (DuplicateProgress) -> Void = { _ in }) -> [CopyGroup] {
-        let fm = FileManager.default
-        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .isPackageKey, .fileSizeKey,
-                                      .ubiquitousItemDownloadingStatusKey, .isUbiquitousItemKey]
-        var bySize: [Int64: [URL]] = [:]
-        var seenInodes = Set<String>()
-        var count = 0
+        guard let bySize = candidates(in: roots, minBytes: minBytes, progress: progress) else { return [] }
 
-        for root in roots {
-            guard let e = fm.enumerator(at: root, includingPropertiesForKeys: keys,
-                                        options: [.skipsHiddenFiles, .skipsPackageDescendants],
-                                        errorHandler: { _, _ in true }) else { continue }
-            while let url = e.nextObject() as? URL {
-                count += 1
-                if count % 2000 == 0 {
-                    if Task.isCancelled { return [] }
-                    progress(DuplicateProgress(stage: "Listing files", done: count, total: 0))
-                }
-                if skipExtensions.contains(url.pathExtension.lowercased()) { e.skipDescendants(); continue }
-                guard let v = try? url.resourceValues(forKeys: Set(keys)),
-                      v.isRegularFile == true, v.isSymbolicLink != true else { continue }
-                // iCloud files that live only in the cloud would be downloaded just to be read.
-                if v.isUbiquitousItem == true && v.ubiquitousItemDownloadingStatus != .current { continue }
-                let size = Int64(v.fileSize ?? 0)
-                guard size >= minBytes else { continue }
-                // Hard links share their data: removing one frees nothing, so count each file once.
-                var st = stat()
-                guard lstat(url.path, &st) == 0 else { continue }
-                guard seenInodes.insert("\(st.st_dev):\(st.st_ino)").inserted else { continue }
-                bySize[size, default: []].append(url)
-            }
-        }
-
-        let candidates = bySize.filter { $0.value.count > 1 }
-        let total = candidates.values.reduce(0) { $0 + $1.count }
+        // Reading and hashing is most of the time: sizes are compared on several threads at once.
+        let candidates = bySize.filter { $0.value.count > 1 }.map { (size: $0.key, urls: $0.value) }
+        let total = candidates.reduce(0) { $0 + $1.urls.count }
+        let lock = NSLock()
         var done = 0
         var groups: [CopyGroup] = []
-        for (size, urls) in candidates {
-            if Task.isCancelled { return [] }
+        var cancelled = false
+        func report() {
+            lock.lock()
+            let d = done
+            lock.unlock()
+            progress(DuplicateProgress(stage: "Comparing", done: d, total: total))
+        }
+        WorkPool<(size: Int64, urls: [URL])>.run(
+            candidates,
+            shouldStop: { cancelled = cancelled || Task.isCancelled; return cancelled },
+            tick: { report() }
+        ) { candidate, _ in
+            let (size, urls) = candidate
+            var found: [CopyGroup] = []
             var byHead: [String: [URL]] = [:]
             for u in urls {
-                done += 1
                 if let h = hash(u, bytes: min(size, Int64(headBytes))) { byHead[h, default: []].append(u) }
             }
-            progress(DuplicateProgress(stage: "Comparing", done: done, total: total))
             for same in byHead.values where same.count > 1 {
                 if size <= Int64(headBytes) {
-                    groups.append(.duplicates(same, size: size))
+                    found.append(.duplicates(same, size: size))
                     continue
                 }
                 var byFull: [String: [URL]] = [:]
                 for u in same { if let h = hash(u, bytes: size) { byFull[h, default: []].append(u) } }
                 for g in byFull.values where g.count > 1 {
-                    groups.append(.duplicates(g, size: size))
+                    found.append(.duplicates(g, size: size))
                 }
             }
+            lock.lock()
+            done += urls.count
+            groups += found
+            lock.unlock()
         }
+        if cancelled { return [] }
+        report()
         return groups.sorted { $0.extraBytes > $1.extraBytes }
+    }
+
+    /// Files of at least `minBytes`, by size, each file once (hard links share their data: removing one frees
+    /// nothing). Skips hidden items, the insides of packages, media libraries and apps, and iCloud files that live
+    /// only in the cloud. Within a size, files come in the order a `FileManager` enumerator lists them, so the
+    /// same name of a hard-linked file is kept as before. Nil if the task was cancelled.
+    ///
+    /// Folders are read with `DirReader` on several threads. Asking `URL` whether a folder is a package costs a
+    /// Launch Services lookup, so it is asked only of folders with an extension; the Finder's bundle bit covers the rest.
+    static func candidates(in roots: [URL], minBytes: Int64,
+                           progress: (DuplicateProgress) -> Void) -> [Int64: [URL]]? {
+        struct Job { let path: String; let order: [Int32] }
+        struct Candidate { let order: [Int32]; let path: String; let size: Int64; let inode: Inode }
+        struct Inode: Hashable { let device: Int32; let file: UInt64 }
+        let lock = NSLock()
+        var found: [Candidate] = []
+        var count = 0
+        var cancelled = false
+
+        WorkPool<Job>.run(
+            roots.enumerated().map { Job(path: $1.path, order: [Int32($0)]) },
+            shouldStop: { cancelled = cancelled || Task.isCancelled; return cancelled },
+            tick: {
+                lock.lock()
+                let c = count
+                lock.unlock()
+                progress(DuplicateProgress(stage: "Listing files", done: c, total: 0))
+            }
+        ) { job, more in
+            var local: [Candidate] = []
+            var index: Int32 = 0
+            var seen = 0
+            _ = DirReader.read(job.path) { e in
+                if e.isHidden { return }
+                seen += 1
+                index += 1
+                // Most entries are small files: no path for those.
+                if e.kind == .file && e.length < minBytes { return }
+                guard e.kind == .file || e.kind == .directory else { return }
+                let path = DirReader.join(job.path, e.name)
+                let ext = (path as NSString).pathExtension.lowercased()
+                if skipExtensions.contains(ext) { return }
+                switch e.kind {
+                case .directory:
+                    if e.isMountPoint { return }
+                    if e.hasBundleBit { return }
+                    if !ext.isEmpty, (try? URL(fileURLWithPath: path, isDirectory: true)
+                        .resourceValues(forKeys: [.isPackageKey]).isPackage) == true { return }
+                    more.append(Job(path: path, order: job.order + [index]))
+                case .file:
+                    local.append(Candidate(order: job.order + [index], path: path, size: e.length,
+                                           inode: Inode(device: e.device, file: e.fileID)))
+                case .symlink, .other: return
+                }
+            }
+            lock.lock()
+            found += local
+            count += seen
+            lock.unlock()
+        }
+        if cancelled { return nil }
+
+        found.sort { $0.order.lexicographicallyPrecedes($1.order) }
+        var bySize: [Int64: [URL]] = [:]
+        var seenInodes = Set<Inode>()
+        for c in found {
+            let url = URL(fileURLWithPath: c.path, isDirectory: false)
+            // iCloud files that live only in the cloud would be downloaded just to be read.
+            guard let v = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]),
+                  v.isUbiquitousItem != true || v.ubiquitousItemDownloadingStatus == .current else { continue }
+            guard seenInodes.insert(c.inode).inserted else { continue }
+            bySize[c.size, default: []].append(url)
+        }
+        return bySize
     }
 
     /// "Keep one of each": every copy but the kept one of each group. Only for exact duplicates; look-alike

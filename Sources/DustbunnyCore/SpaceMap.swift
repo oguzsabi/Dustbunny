@@ -137,92 +137,93 @@ public enum SpaceMapScanner {
     }
 
     /// Measures everything under `root`. Read-only. Stops early if the task is cancelled.
+    /// Folders are read with `DirReader` on several threads at once; each folder's own entries are added in the
+    /// order the file system lists them, so the tree comes out the same whichever thread read what.
     public static func scan(_ root: URL, maxDepth: Int = defaultDepth, avoid: [String: SkipReason] = [:],
                             progress: @Sendable (SpaceMapProgress) -> Void = { _ in }) -> SpaceNode {
         let root = SpaceMapScanner.realURL(root)
         let rootNode = SpaceNode(url: root, isDirectory: true)
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isSymbolicLinkKey, .isVolumeKey, .isPackageKey,
-                                      .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
-        var failed: [URL] = []
-        guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [],
-                                                      errorHandler: { url, _ in failed.append(url); return true })
-        else {
-            rootNode.incomplete = true
-            return rootNode
-        }
 
-        // stack[i] is the folder node at depth i (root is 0).
-        var stack: [SpaceNode] = [rootNode]
+        /// A folder to read. `node` is its own node (only down to `maxDepth`); `rollup` is where files deeper
+        /// than that are added: its ancestor at `maxDepth`.
+        struct Job { let path: String; let level: Int; let node: SpaceNode?; let rollup: SpaceNode }
+        let lock = NSLock()
+        var failed: [String] = []
         var items = 0
         var counted: Int64 = 0
-        var lastReport = Date()
+        var lastFolder = root.path
 
-        while let url = e.nextObject() as? URL {
-            items += 1
-            if items % 2000 == 0 {
-                if Task.isCancelled { break }
-                if Date().timeIntervalSince(lastReport) > 0.25 {
-                    lastReport = Date()
-                    progress(SpaceMapProgress(bytes: counted, items: items, currentFolder: url.deletingLastPathComponent().path))
-                }
+        WorkPool<Job>.run(
+            [Job(path: root.path, level: 0, node: rootNode, rollup: rootNode)],
+            shouldStop: { Task.isCancelled },
+            tick: {
+                lock.lock()
+                let p = SpaceMapProgress(bytes: counted, items: items, currentFolder: lastFolder)
+                lock.unlock()
+                progress(p)
             }
-            let level = e.level  // 1 = directly inside root
-            guard let v = try? url.resourceValues(forKeys: Set(keys)) else { continue }
-            if v.isSymbolicLink == true { continue }
-
-            if v.isDirectory == true {
-                let path = url.path
-                if skipped.contains(path) || (v.isVolume == true) {
-                    e.skipDescendants()
-                    continue
-                }
-                // Checked before opening it: opening is what makes macOS stop and ask.
-                if let reason = avoid[path] {
-                    e.skipDescendants()
-                    failed.append(url)  // so the folders above say their size is partial
-                    if level <= maxDepth {
-                        let node = SpaceNode(url: url, isDirectory: true)
-                        node.skipped = reason
-                        node.notExpanded = true
-                        node.parent = stack[level - 1]
-                        stack[level - 1].folders.append(node)
+        ) { job, more in
+            var seen = 0
+            var bytes: Int64 = 0
+            var loose: Int64 = 0
+            var looseCount = 0
+            var gone: [String] = []
+            let level = job.level + 1  // of the entries inside
+            let ok = DirReader.read(job.path) { e in
+                seen += 1
+                switch e.kind {
+                case .symlink: return
+                case .directory:
+                    let path = DirReader.join(job.path, e.name)
+                    if skipped.contains(path) || e.isMountPoint { return }
+                    // Checked before opening it: opening is what makes macOS stop and ask.
+                    if let reason = avoid[path] {
+                        gone.append(path)  // so the folders above say their size is partial
+                        if level <= maxDepth, let parent = job.node {
+                            let node = SpaceNode(url: URL(fileURLWithPath: path, isDirectory: true), isDirectory: true)
+                            node.skipped = reason
+                            node.notExpanded = true
+                            node.parent = parent
+                            parent.folders.append(node)
+                        }
+                        return
                     }
-                    continue
+                    if level <= maxDepth, let parent = job.node {
+                        let node = SpaceNode(url: URL(fileURLWithPath: path, isDirectory: true), isDirectory: true)
+                        node.parent = parent
+                        parent.folders.append(node)
+                        if level == maxDepth { node.notExpanded = true }
+                        more.append(Job(path: path, level: level, node: node, rollup: node))
+                    } else {
+                        more.append(Job(path: path, level: level, node: nil, rollup: job.rollup))
+                    }
+                case .file, .other:
+                    let size = e.allocated
+                    bytes += size
+                    if let parent = job.node, size >= listFileBytes {
+                        let file = SpaceNode(url: URL(fileURLWithPath: DirReader.join(job.path, e.name), isDirectory: false),
+                                             isDirectory: false, bytes: size)
+                        file.parent = parent
+                        parent.files.append(file)
+                    } else {
+                        loose += size
+                        looseCount += 1
+                    }
                 }
-                // The enumerator skips folders it can't open without always saying so; check directly.
-                let readable: Bool = {
-                    guard let d = opendir(path) else { return false }
-                    closedir(d)
-                    return true
-                }()
-                if !readable { failed.append(url) }
-                if level <= maxDepth {
-                    let node = SpaceNode(url: url, isDirectory: true)
-                    let parent = stack[level - 1]
-                    node.parent = parent
-                    parent.folders.append(node)
-                    if stack.count > level { stack.removeSubrange(level...) }
-                    stack.append(node)
-                    if level == maxDepth { node.notExpanded = true }
-                }
-                continue
             }
-
-            let size = v.allocatedBytes
-            counted += size
-            let parentDepth = min(level - 1, maxDepth, stack.count - 1)
-            let parent = stack[parentDepth]
-            if level - 1 <= maxDepth && size >= listFileBytes {
-                let file = SpaceNode(url: url, isDirectory: false, bytes: size)
-                file.parent = parent
-                parent.files.append(file)
-            } else {
-                parent.looseBytes += size
-                parent.looseCount += 1
-            }
+            // The walker's own open is the readability check: a folder it can't read makes its size partial.
+            if !ok { gone.append(job.path) }
+            lock.lock()
+            job.rollup.looseBytes += loose
+            job.rollup.looseCount += looseCount
+            failed += gone
+            items += seen
+            counted += bytes
+            lastFolder = job.path
+            lock.unlock()
         }
 
-        for url in failed { markIncomplete(url, under: rootNode) }
+        for path in failed { markIncomplete(URL(fileURLWithPath: path, isDirectory: true), under: rootNode) }
         _ = rootNode.total()
         progress(SpaceMapProgress(bytes: rootNode.bytes, items: items, currentFolder: root.path))
         return rootNode

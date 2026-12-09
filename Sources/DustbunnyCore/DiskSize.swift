@@ -18,20 +18,36 @@ public enum DiskSize {
         if rv.isDirectory != true {
             return rv.allocatedBytes
         }
+        return folderAllocated(url.path)
+    }
+
+    /// Every regular file under `path`, hidden ones and the insides of packages included, links not followed,
+    /// unreadable folders and other volumes mounted inside skipped. Folders are read on several threads at once.
+    static func folderAllocated(_ path: String) -> Int64 {
+        struct HardLink: Hashable { let device: Int32; let file: UInt64 }
+        let lock = NSLock()
         var total: Int64 = 0
         // A hard-linked file is one file under several names: count it once.
-        var linked = Set<String>()
-        guard let e = FileManager.default.enumerator(
-            at: url, includingPropertiesForKeys: Array(keys), options: [],
-            errorHandler: { _, _ in true }
-        ) else { return 0 }
-        while let f = e.nextObject() as? URL {
-            guard let v = try? f.resourceValues(forKeys: keys),
-                  v.isRegularFile == true, v.isSymbolicLink != true else { continue }
-            if (v.linkCount ?? 1) > 1, let id = v.fileResourceIdentifier {
-                guard linked.insert(String(describing: id)).inserted else { continue }
+        var linked = Set<HardLink>()
+        WorkPool<String>.run([path]) { dir, more in
+            var sum: Int64 = 0
+            var links: [(HardLink, Int64)] = []
+            _ = DirReader.read(dir) { e in
+                switch e.kind {
+                case .directory: if !e.isMountPoint { more.append(DirReader.join(dir, e.name)) }
+                case .file:
+                    if e.linkCount > 1 && e.fileID != 0 {
+                        links.append((HardLink(device: e.device, file: e.fileID), e.allocated))
+                    } else {
+                        sum += e.allocated
+                    }
+                case .symlink, .other: break
+                }
             }
-            total += v.allocatedBytes
+            lock.lock()
+            total += sum
+            for (id, size) in links where linked.insert(id).inserted { total += size }
+            lock.unlock()
         }
         return total
     }

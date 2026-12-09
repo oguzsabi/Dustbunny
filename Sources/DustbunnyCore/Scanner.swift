@@ -51,7 +51,8 @@ public struct Scanner: Sendable {
         await withTaskGroup(of: [Finding].self) { group in
             for rule in rules {
                 group.addTask {
-                    let found = self.run(rule)
+                    // The rules already run side by side, so each walks its folders on its own thread.
+                    let found = Walks.$sideBySide.withValue(true) { self.run(rule) }
                     progress(rule)
                     return found
                 }
