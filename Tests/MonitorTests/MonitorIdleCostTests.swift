@@ -118,6 +118,10 @@ final class MonitorIdleCostTests: XCTestCase {
         w.close()
         spin()
         XCTAssertFalse(gate.isOpen(id), "SwiftUI keeps a closed window's views, which would keep following every reading")
+        // AppKit can update a closed window (it does right after closing); that isn't the window coming back.
+        w.update()
+        spin()
+        XCTAssertFalse(gate.isOpen(id), "an update of a hidden window brought its content back")
 
         // Shown again from somewhere that doesn't go through OpenMonitorWindow (the Window menu).
         w.makeKeyAndOrderFront(nil)

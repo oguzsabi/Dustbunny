@@ -101,11 +101,19 @@ struct ClosedWindowGate<Content: View>: View {
                 }
             }
 
-            /// AppKit updates only windows on screen or being put there, and a closed window's update comes
-            /// just before it counts as visible: so any update means it is being shown.
+            /// A window being shown again is updated just before it counts as visible, so look again on the
+            /// next turn of the run loop. A closed window can be updated too (right after closing, for one), and
+            /// then stays closed.
             @objc private func updated(_ note: Notification) {
+                if showsAgain() { return }
+                DispatchQueue.main.async { [weak self] in _ = self?.showsAgain() }
+            }
+
+            private func showsAgain() -> Bool {
+                guard let window, window.isVisible, !MonitorWindowGate.shared.isOpen(id) else { return false }
                 NotificationCenter.default.removeObserver(self, name: NSWindow.didUpdateNotification, object: window)
                 MonitorWindowGate.shared.opening(id)
+                return true
             }
         }
     }
