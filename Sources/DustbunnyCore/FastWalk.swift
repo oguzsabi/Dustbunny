@@ -68,16 +68,25 @@ enum DirReader {
             let count = getattrlistbulk(fd, &list, buffer, bufferSize, 0)
             if count == 0 { return complete }
             if count < 0 { return false }
-            var entry = UnsafeRawPointer(buffer)
-            let bufferEnd = UnsafeRawPointer(buffer) + bufferSize
-            for _ in 0..<count {
-                guard bufferEnd - entry >= 4 else { return false }
-                let entryLength = Int(entry.loadUnaligned(as: UInt32.self))
-                guard entryLength >= 4, entryLength <= bufferEnd - entry else { return false }
-                if let e = parse(entry, length: entryLength) { body(e) } else { complete = false }
-                entry += entryLength
-            }
+            guard let whole = entries(UnsafeRawPointer(buffer), size: bufferSize, count: Int(count), body) else { return false }
+            if !whole { complete = false }
         }
+    }
+
+    /// Passes the `count` entries `getattrlistbulk` put in `buffer` to `body`. True if all were whole, false if
+    /// some were left out, nil if the buffer doesn't hold together (stop reading).
+    static func entries(_ buffer: UnsafeRawPointer, size: Int, count: Int, _ body: (DirEntry) -> Void) -> Bool? {
+        var whole = true
+        var entry = buffer
+        let bufferEnd = buffer + size
+        for _ in 0..<count {
+            guard bufferEnd - entry >= 4 else { return nil }
+            let entryLength = Int(entry.loadUnaligned(as: UInt32.self))
+            guard entryLength >= 4, entryLength <= bufferEnd - entry else { return nil }
+            if let e = parse(entry, length: entryLength) { body(e) } else { whole = false }
+            entry += entryLength
+        }
+        return whole
     }
 
     /// One entry of `getattrlistbulk`'s answer, `length` bytes from `entry`, laid out as asked in `read`. Nil for an

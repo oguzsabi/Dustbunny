@@ -506,6 +506,25 @@ final class DirEntryParseTests: XCTestCase {
         XCTAssertEqual(e.allocated, 8192 + 4096)
     }
 
+    /// Review: an entry left out makes the folder read in part (the Space Map then marks it incomplete), and the
+    /// entries around it still count. A buffer that doesn't hold together stops the read.
+    func testAnEntryLeftOutMakesTheFolderPartial() {
+        func run(_ parts: [[UInt8]], count: Int? = nil) -> (Bool?, [String]) {
+            let bytes = parts.flatMap { $0 }
+            var names: [String] = []
+            let r = bytes.withUnsafeBytes { raw in
+                R.entries(raw.baseAddress!, size: raw.count, count: count ?? parts.count) { names.append($0.nameString) }
+            }
+            return (r, names)
+        }
+        XCTAssertEqual(run([entry(name: "a"), entry(name: "b")]).0, true)
+        let (partial, names) = run([entry(name: "a"), entry(name: "x", error: UInt32(EACCES)), entry(name: "b")])
+        XCTAssertEqual(partial, false)
+        XCTAssertEqual(names, ["a", "b"])
+        XCTAssertEqual(run([entry(name: "a"), entry(nameBytes: Array("..".utf8))]).0, false)
+        XCTAssertNil(run([entry(name: "a")], count: 2).0)  // says two, holds one
+    }
+
     func testACutShortEntryIsRefused() {
         XCTAssertNil(parse(entry(cut: 3)))  // the name runs past the end
         let whole = entry()
