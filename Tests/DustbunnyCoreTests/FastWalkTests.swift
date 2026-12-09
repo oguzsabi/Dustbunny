@@ -330,6 +330,21 @@ final class FastWalkTests: XCTestCase {
         Walks.$sideBySide.withValue(true) { XCTAssertEqual(WorkPool<String>.defaultWidth, 1) }
     }
 
+    /// Listing through `URL` leaves Foundation objects in the thread's autorelease pool until it drains. Smart Scan
+    /// held about 40 MB of them until the end (69 MB peak, 31 MB with these pools): each rule, and each folder of
+    /// the walks that list many, drains its own. A source check: memory use can't be measured reliably in a test.
+    func testScanWalksDrainWhatTheyList() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Sources/DustbunnyCore")
+        let scanner = try String(contentsOf: sources.appendingPathComponent("Scanner.swift"), encoding: .utf8)
+        XCTAssertTrue(scanner.contains("autoreleasepool { self.run(rule) }"), "each rule")
+        XCTAssertTrue(scanner.contains("let subfolders: [URL] = autoreleasepool {"), "project folders")
+        XCTAssertEqual(scanner.components(separatedBy: "while let url = e.nextObject() as? URL { autoreleasepool {").count - 1, 2,
+                       "large files and mail attachments")
+        let disk = try String(contentsOf: sources.appendingPathComponent("DiskSize.swift"), encoding: .utf8)
+        XCTAssertTrue(disk.contains("func visit(_ u: URL, _ level: Int) { autoreleasepool {"), "last change in a project")
+    }
+
     /// The pool never holds more folders open than it has threads, so a GUI app's 256 descriptors are plenty.
     func testTheWalkHoldsFewFoldersOpen() throws {
         for i in 0..<40 { try write("w\(i)/x/y/z.bin", 10) }

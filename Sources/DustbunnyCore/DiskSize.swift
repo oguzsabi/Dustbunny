@@ -66,7 +66,7 @@ public enum DiskSize {
     public static func newestModification(in dir: URL, depth: Int, skipping: Set<String>) -> Date? {
         let fm = FileManager.default
         var newest: Date?
-        func visit(_ u: URL, _ level: Int) {
+        func visit(_ u: URL, _ level: Int) { autoreleasepool {
             guard let items = try? fm.contentsOfDirectory(
                 at: u, includingPropertiesForKeys: [.contentModificationDateKey, .isDirectoryKey, .isSymbolicLinkKey],
                 options: []
@@ -80,7 +80,7 @@ public enum DiskSize {
                 if let d = v.contentModificationDate, d > (newest ?? .distantPast) { newest = d }
                 if v.isDirectory == true && level < depth { visit(item, level + 1) }
             }
-        }
+        } }
         visit(dir, 0)
         return newest
     }

@@ -52,7 +52,7 @@ public struct Scanner: Sendable {
             for rule in rules {
                 group.addTask {
                     // The rules already run side by side, so each walks its folders on its own thread.
-                    let found = Walks.$sideBySide.withValue(true) { self.run(rule) }
+                    let found = Walks.$sideBySide.withValue(true) { autoreleasepool { self.run(rule) } }
                     progress(rule)
                     return found
                 }
@@ -176,20 +176,23 @@ public struct Scanner: Sendable {
         let idleCutoff = env.now.addingTimeInterval(-Double(Scanner.idleProjectDays) * 86_400)
 
         func visit(_ dir: URL, depth: Int) {
-            guard depth <= 5,
-                  let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [])
-            else { return }
-            let names = Set(items.map(\.lastPathComponent))
-            if Scanner.hasMarker(names) && seen.insert(dir.path).inserted {
-                results += artifacts(in: dir, names: names, idleCutoff: idleCutoff, rule: rule)
+            guard depth <= 5 else { return }
+            // Listing makes Foundation objects that would otherwise pile up until the whole scan ends.
+            let subfolders: [URL] = autoreleasepool {
+                guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey], options: [])
+                else { return [] }
+                let names = Set(items.map(\.lastPathComponent))
+                if Scanner.hasMarker(names) && seen.insert(dir.path).inserted {
+                    results += artifacts(in: dir, names: names, idleCutoff: idleCutoff, rule: rule)
+                }
+                return items.filter { item in
+                    let n = item.lastPathComponent
+                    if n.hasPrefix(".") || Scanner.neverDescend.contains(n) { return false }
+                    guard let v = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return false }
+                    return v.isDirectory == true && v.isSymbolicLink != true
+                }
             }
-            for item in items {
-                let n = item.lastPathComponent
-                if n.hasPrefix(".") || Scanner.neverDescend.contains(n) { continue }
-                guard let v = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
-                      v.isDirectory == true, v.isSymbolicLink != true else { continue }
-                visit(item, depth: depth + 1)
-            }
+            for item in subfolders { visit(item, depth: depth + 1) }
         }
         for root in env.projectRoots { visit(root, depth: 0) }
         return results
@@ -262,24 +265,24 @@ public struct Scanner: Sendable {
             guard let e = fm.enumerator(at: root, includingPropertiesForKeys: keys,
                                         options: [.skipsHiddenFiles, .skipsPackageDescendants],
                                         errorHandler: { _, _ in true }) else { continue }
-            while let url = e.nextObject() as? URL {
-                guard let v = try? url.resourceValues(forKeys: Set(keys)), v.isSymbolicLink != true else { continue }
+            while let url = e.nextObject() as? URL { autoreleasepool {
+                guard let v = try? url.resourceValues(forKeys: Set(keys)), v.isSymbolicLink != true else { return }
                 let ext = url.pathExtension.lowercased()
-                if PathGuard.mediaLibraryExtensions.contains(ext) { continue }
+                if PathGuard.mediaLibraryExtensions.contains(ext) { return }
                 let isInstaller = folder == "Downloads" && Scanner.installerExtensions.contains(ext)
                 var size: Int64
                 if v.isDirectory == true {
-                    guard v.isPackage == true else { continue }
+                    guard v.isPackage == true else { return }
                     size = DiskSize.allocated(url)
                 } else {
                     size = v.allocatedBytes
                 }
                 let threshold: Int64 = isInstaller ? 20_000_000 : rule.minBytes
-                guard size >= threshold else { continue }
+                guard size >= threshold else { return }
                 out.append(finding(rule, url, title: url.lastPathComponent, bytes: size, detail: url.deletingLastPathComponent(),
                                    lastUsed: v.contentAccessDate,
                                    note: isInstaller ? "Installer. Once the app is installed you don't need this." : nil))
-            }
+            } }
         }
         return out
     }
@@ -441,15 +444,15 @@ public struct Scanner: Sendable {
         for store in stores where store.lastPathComponent.hasPrefix("V") {
             guard let e = fm.enumerator(at: store, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles],
                                         errorHandler: { _, _ in true }) else { continue }
-            while let url = e.nextObject() as? URL {
+            while let url = e.nextObject() as? URL { autoreleasepool {
                 guard url.pathComponents.contains("Attachments"),
                       let v = try? url.resourceValues(forKeys: Set(keys)),
-                      v.isRegularFile == true, v.isSymbolicLink != true else { continue }
+                      v.isRegularFile == true, v.isSymbolicLink != true else { return }
                 let size = v.allocatedBytes
-                guard size >= rule.minBytes else { continue }
+                guard size >= rule.minBytes else { return }
                 out.append(finding(rule, url, title: url.lastPathComponent, bytes: size, detail: url.deletingLastPathComponent(),
                                    ownerHints: rule.owners))
-            }
+            } }
         }
         return Array(out.sorted { $0.bytes > $1.bytes }.prefix(Scanner.mailAttachmentLimit))
     }
