@@ -69,8 +69,9 @@ final class FastWalkTests: XCTestCase {
         try h.write(contentsOf: Data([1]))
         try h.close()
         // Compressed by the file system, and a resource fork: the sizes must count every fork.
-        // `ditto` keeps a file compressed, so copy two of macOS's own: a small one, whose compressed data sits in
-        // an extended attribute (App Store apps are full of these), and a big one, kept in the resource fork.
+        // `ditto` keeps a file compressed, so copy two of macOS's own, a small and a big one. Neither keeps its data
+        // in an extended attribute, the case where the sizes differed: `testEveryFileSizeMatchesFoundationOnInstalledApps`
+        // covers that, on Macs with App Store apps.
         try fm.createDirectory(at: root.appendingPathComponent("compressed"), withIntermediateDirectories: true)
         for (name, source) in Self.compressedSamples {
             try run("/usr/bin/ditto", [source, root.appendingPathComponent("compressed/\(name)").path])
@@ -341,6 +342,80 @@ final class FastWalkTests: XCTestCase {
             open.mutate { $0 -= 1 }
         }
         XCTAssertLessThanOrEqual(most.value, 4)
+    }
+}
+
+/// `DirReader.parse` on entries built by hand, laid out as getattrlistbulk(2) lays them out.
+final class DirEntryParseTests: XCTestCase {
+    typealias R = DirReader
+
+    /// A file entry: returned set, [error], name reference, device, type, Finder info, flags, file ID, link count,
+    /// data length, data and resource allocation, then the name.
+    func entry(name: String = "a.bin", error: UInt32? = nil, nameOffsetShift: Int32 = 0, cut: Int = 0) -> [UInt8] {
+        var b: [UInt8] = []
+        func put<T>(_ v: T) { withUnsafeBytes(of: v) { b += $0 } }
+        var common = R.cmnReturnedAttrs | R.cmnName | R.cmnDevID | R.cmnObjType | R.cmnFinderInfo | R.cmnFlags | R.cmnFileID
+        if error != nil { common |= R.cmnError }
+        put(UInt32(0))  // length, set below
+        put(common); put(UInt32(0)); put(UInt32(0))
+        put(R.fileLinkCount | R.fileDataLength | R.fileDataAllocSize | R.fileRsrcAllocSize); put(UInt32(0))
+        if let error { put(error) }
+        let reference = b.count
+        put(Int32(0)); put(UInt32(name.utf8.count + 1))
+        put(Int32(7))                           // device
+        put(UInt32(1))                          // VREG
+        b += [UInt8](repeating: 0, count: 32)   // Finder info
+        put(UInt32(UF_HIDDEN))                  // flags
+        put(UInt64(42))                         // file ID
+        put(UInt32(2))                          // link count
+        put(Int64(5000))                        // data length
+        put(Int64(8192)); put(Int64(4096))      // data and resource allocation
+        let nameAt = b.count
+        b += Array(name.utf8) + [0]
+        let offset = Int32(nameAt - reference) + nameOffsetShift
+        withUnsafeBytes(of: offset) { b.replaceSubrange(reference..<reference + 4, with: $0) }
+        b = Array(b.dropLast(cut))
+        withUnsafeBytes(of: UInt32(b.count)) { b.replaceSubrange(0..<4, with: $0) }
+        return b
+    }
+
+    func parse(_ bytes: [UInt8]) -> (name: String, e: DirEntry)? {
+        bytes.withUnsafeBytes { raw in
+            R.parse(raw.baseAddress!, length: raw.count).map { ($0.nameString, $0) }
+        }
+    }
+
+    func testAWellFormedEntry() throws {
+        let (name, e) = try XCTUnwrap(parse(entry()))
+        XCTAssertEqual(name, "a.bin")
+        XCTAssertEqual(e.kind, .file)
+        XCTAssertEqual(e.allocated, 8192 + 4096)
+        XCTAssertEqual(e.length, 5000)
+        XCTAssertEqual(e.linkCount, 2)
+        XCTAssertEqual(e.fileID, 42)
+        XCTAssertEqual(e.device, 7)
+        XCTAssertTrue(e.isHidden)
+    }
+
+    /// The error word sits right after the returned set; read anywhere else, its bytes become the name's offset.
+    func testAnEntryWithAnErrorIsSkipped() throws {
+        XCTAssertNil(parse(entry(error: UInt32(EACCES))))
+        let (name, e) = try XCTUnwrap(parse(entry(error: 0)))
+        XCTAssertEqual(name, "a.bin")
+        XCTAssertEqual(e.fileID, 42)
+    }
+
+    func testANameOutsideTheEntryIsRefused() {
+        XCTAssertNil(parse(entry(nameOffsetShift: 4096)))
+        XCTAssertNil(parse(entry(nameOffsetShift: -200)))
+    }
+
+    func testACutShortEntryIsRefused() {
+        XCTAssertNil(parse(entry(cut: 3)))  // the name runs past the end
+        let whole = entry()
+        for cut in stride(from: 8, to: whole.count - 4, by: 8) {
+            XCTAssertNil(parse(Array(whole.prefix(cut))), "cut at \(cut)")
+        }
     }
 }
 

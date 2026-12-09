@@ -29,19 +29,19 @@ enum DirReader {
     private static let bufferSize = 128 * 1024
 
     // <sys/attr.h>. Spelled out: Swift imports some of these macros with different integer types.
-    private static let cmnReturnedAttrs: UInt32 = 0x8000_0000
-    private static let cmnName: UInt32 = 0x0000_0001
-    private static let cmnDevID: UInt32 = 0x0000_0002
-    private static let cmnObjType: UInt32 = 0x0000_0008
-    private static let cmnFinderInfo: UInt32 = 0x0000_4000
-    private static let cmnFlags: UInt32 = 0x0004_0000
-    private static let cmnFileID: UInt32 = 0x0200_0000
-    private static let cmnError: UInt32 = 0x2000_0000
-    private static let dirMountStatus: UInt32 = 0x0000_0004
-    private static let fileLinkCount: UInt32 = 0x0000_0001
-    private static let fileDataLength: UInt32 = 0x0000_0200
-    private static let fileDataAllocSize: UInt32 = 0x0000_0400
-    private static let fileRsrcAllocSize: UInt32 = 0x0000_2000
+    static let cmnReturnedAttrs: UInt32 = 0x8000_0000
+    static let cmnName: UInt32 = 0x0000_0001
+    static let cmnDevID: UInt32 = 0x0000_0002
+    static let cmnObjType: UInt32 = 0x0000_0008
+    static let cmnFinderInfo: UInt32 = 0x0000_4000
+    static let cmnFlags: UInt32 = 0x0004_0000
+    static let cmnFileID: UInt32 = 0x0200_0000
+    static let cmnError: UInt32 = 0x2000_0000
+    static let dirMountStatus: UInt32 = 0x0000_0004
+    static let fileLinkCount: UInt32 = 0x0000_0001
+    static let fileDataLength: UInt32 = 0x0000_0200
+    static let fileDataAllocSize: UInt32 = 0x0000_0400
+    static let fileRsrcAllocSize: UInt32 = 0x0000_2000
     private static let mountPoint: UInt32 = 0x0000_0001  // DIR_MNTSTATUS_MNTPOINT
 
     /// Calls `body` for each entry of the folder at `path`. False if the folder couldn't be opened or read to
@@ -64,67 +64,83 @@ enum DirReader {
             if count == 0 { return true }
             if count < 0 { return false }
             var entry = UnsafeRawPointer(buffer)
+            let bufferEnd = UnsafeRawPointer(buffer) + bufferSize
             for _ in 0..<count {
+                guard bufferEnd - entry >= 4 else { return false }
                 let entryLength = Int(entry.loadUnaligned(as: UInt32.self))
-                defer { entry += entryLength }
-                var p = entry + 4
-                // attribute_set_t: common, vol, dir, file, fork.
-                let common = p.loadUnaligned(as: UInt32.self)
-                let dirAttrs = p.loadUnaligned(fromByteOffset: 8, as: UInt32.self)
-                let fileAttrs = p.loadUnaligned(fromByteOffset: 12, as: UInt32.self)
-                p += 20
-                var name = UnsafeBufferPointer<UInt8>(start: nil, count: 0)
-                if common & cmnName != 0 {
-                    let offset = Int(p.loadUnaligned(as: Int32.self))
-                    let size = Int(p.loadUnaligned(fromByteOffset: 4, as: UInt32.self))
-                    // The length counts the closing NUL.
-                    name = UnsafeBufferPointer(start: (p + offset).assumingMemoryBound(to: UInt8.self), count: max(0, size - 1))
-                    p += 8
-                }
-                var device: Int32 = 0
-                if common & cmnDevID != 0 { device = p.loadUnaligned(as: Int32.self); p += 4 }
-                var type: UInt32 = 0
-                if common & cmnObjType != 0 { type = p.loadUnaligned(as: UInt32.self); p += 4 }
-                var hasBundleBit = false
-                if common & cmnFinderInfo != 0 {
-                    // FileInfo.fdFlags and FolderInfo.frFlags both sit at byte 8, big-endian; kHasBundle is 0x2000.
-                    hasBundleBit = UInt16(bigEndian: p.loadUnaligned(fromByteOffset: 8, as: UInt16.self)) & 0x2000 != 0
-                    p += 32
-                }
-                var flags: UInt32 = 0
-                if common & cmnFlags != 0 { flags = p.loadUnaligned(as: UInt32.self); p += 4 }
-                var fileID: UInt64 = 0
-                if common & cmnFileID != 0 { fileID = p.loadUnaligned(as: UInt64.self); p += 8 }
-                if common & cmnError != 0 {
-                    // This entry couldn't be read; skip it, as listing through URL does.
-                    if p.loadUnaligned(as: UInt32.self) != 0 { continue }
-                    p += 4
-                }
-                guard name.count > 0, common & cmnObjType != 0 else { continue }
-                var isMountPoint = false
-                if dirAttrs & dirMountStatus != 0 {
-                    isMountPoint = p.loadUnaligned(as: UInt32.self) & mountPoint != 0
-                    p += 4
-                }
-                var links: UInt32 = 1
-                if fileAttrs & fileLinkCount != 0 { links = p.loadUnaligned(as: UInt32.self); p += 4 }
-                var length: Int64 = 0
-                if fileAttrs & fileDataLength != 0 { length = p.loadUnaligned(as: Int64.self); p += 8 }
-                var allocated: Int64 = 0
-                if fileAttrs & fileDataAllocSize != 0 { allocated += p.loadUnaligned(as: Int64.self); p += 8 }
-                if fileAttrs & fileRsrcAllocSize != 0 { allocated += p.loadUnaligned(as: Int64.self); p += 8 }
-                let kind: DirEntry.Kind
-                switch type {
-                case 1: kind = .file       // VREG
-                case 2: kind = .directory  // VDIR
-                case 5: kind = .symlink    // VLNK
-                default: kind = .other
-                }
-                body(DirEntry(name: name, kind: kind, allocated: allocated, length: length, linkCount: links,
-                              fileID: fileID, device: device, isMountPoint: isMountPoint, flags: flags,
-                              hasBundleBit: hasBundleBit))
+                guard entryLength >= 4, entryLength <= bufferEnd - entry else { return false }
+                if let e = parse(entry, length: entryLength) { body(e) }
+                entry += entryLength
             }
         }
+    }
+
+    /// One entry of `getattrlistbulk`'s answer, `length` bytes from `entry`, laid out as asked in `read`. Nil for an
+    /// entry the file system couldn't read (skipped, as listing through `URL` does) or one that doesn't hold
+    /// together. Never reads outside the entry.
+    static func parse(_ entry: UnsafeRawPointer, length: Int) -> DirEntry? {
+        let end = entry + length
+        var p = entry + 4
+        func take<T>(_ type: T.Type, _ size: Int) -> T? {
+            guard end - p >= size else { return nil }
+            defer { p += size }
+            return p.loadUnaligned(as: type)
+        }
+        // attribute_set_t: common, vol, dir, file, fork.
+        guard end - p >= 20 else { return nil }
+        let common = p.loadUnaligned(as: UInt32.self)
+        let dirAttrs = p.loadUnaligned(fromByteOffset: 8, as: UInt32.self)
+        let fileAttrs = p.loadUnaligned(fromByteOffset: 12, as: UInt32.self)
+        p += 20
+        // The error comes right after the returned set, before the name (getattrlistbulk(2)).
+        if common & cmnError != 0 {
+            guard let error = take(UInt32.self, 4), error == 0 else { return nil }
+        }
+        guard common & cmnName != 0, common & cmnObjType != 0 else { return nil }
+        // attrreference_t: offset from itself, and length counting the closing NUL.
+        let reference = p
+        guard let offset = take(Int32.self, 4), let size = take(UInt32.self, 4) else { return nil }
+        let nameStart = reference + Int(offset)
+        let nameCount = Int(size) - 1
+        guard nameCount > 0, nameStart >= entry + 4, end - nameStart >= nameCount else { return nil }
+        let name = UnsafeBufferPointer(start: nameStart.assumingMemoryBound(to: UInt8.self), count: nameCount)
+
+        var device: Int32 = 0
+        if common & cmnDevID != 0 { guard let v = take(Int32.self, 4) else { return nil }; device = v }
+        guard let type = take(UInt32.self, 4) else { return nil }
+        var hasBundleBit = false
+        if common & cmnFinderInfo != 0 {
+            // FileInfo.fdFlags and FolderInfo.frFlags both sit at byte 8, big-endian; kHasBundle is 0x2000.
+            guard end - p >= 32 else { return nil }
+            hasBundleBit = UInt16(bigEndian: p.loadUnaligned(fromByteOffset: 8, as: UInt16.self)) & 0x2000 != 0
+            p += 32
+        }
+        var flags: UInt32 = 0
+        if common & cmnFlags != 0 { guard let v = take(UInt32.self, 4) else { return nil }; flags = v }
+        var fileID: UInt64 = 0
+        if common & cmnFileID != 0 { guard let v = take(UInt64.self, 8) else { return nil }; fileID = v }
+        var isMountPoint = false
+        if dirAttrs & dirMountStatus != 0 {
+            guard let v = take(UInt32.self, 4) else { return nil }
+            isMountPoint = v & mountPoint != 0
+        }
+        var links: UInt32 = 1
+        if fileAttrs & fileLinkCount != 0 { guard let v = take(UInt32.self, 4) else { return nil }; links = v }
+        var length: Int64 = 0
+        if fileAttrs & fileDataLength != 0 { guard let v = take(Int64.self, 8) else { return nil }; length = v }
+        var allocated: Int64 = 0
+        if fileAttrs & fileDataAllocSize != 0 { guard let v = take(Int64.self, 8) else { return nil }; allocated += v }
+        if fileAttrs & fileRsrcAllocSize != 0 { guard let v = take(Int64.self, 8) else { return nil }; allocated += v }
+        let kind: DirEntry.Kind
+        switch type {
+        case 1: kind = .file       // VREG
+        case 2: kind = .directory  // VDIR
+        case 5: kind = .symlink    // VLNK
+        default: kind = .other
+        }
+        return DirEntry(name: name, kind: kind, allocated: allocated, length: length, linkCount: links,
+                        fileID: fileID, device: device, isMountPoint: isMountPoint, flags: flags,
+                        hasBundleBit: hasBundleBit)
     }
 
     /// One buffer per thread, kept: a fresh one for every folder costs the kernel new zeroed pages each time.
