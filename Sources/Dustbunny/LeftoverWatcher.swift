@@ -1,0 +1,349 @@
+import SwiftUI
+import AppKit
+import UserNotifications
+import DustbunnyCore
+
+/// A deleted app that left files in the Library, offered for cleaning.
+struct LeftoverOffer: Identifiable, Equatable {
+    let app: KnownApp
+    let traces: [AppTrace]
+    /// Measured sizes by path; a container is left unmeasured without Full Disk Access (macOS would ask).
+    let sizes: [String: Int64]
+    let date: Date
+    var id: String { app.bundleID }
+    var bytes: Int64 { sizes.values.reduce(0, +) }
+}
+
+/// Notices apps disappearing from the Applications folders, however they went, and offers to clean up
+/// what they left. It watches the folders while Dustbunny runs (in the menu bar or with a window open) and
+/// remembers the apps it saw, so an app deleted while Dustbunny was closed is noticed at the next launch.
+/// Only reads: what the person picks afterwards goes through the usual confirm, `PathGuard` and the Trash.
+@MainActor @Observable
+final class LeftoverWatcher {
+    static let shared = LeftoverWatcher()
+    /// The apps seen last time, as JSON.
+    static let knownKey = "knownApps"
+    /// Settings: offer to clean up after a deleted app (on by default).
+    static let offerKey = "offerLeftovers"
+    /// The deleted apps still on offer, so a click on the notification after a restart still finds them.
+    static let pendingKey = "leftoverOffers"
+
+    var offers: [LeftoverOffer] = [] {
+        didSet {
+            Self.savePending(offers.map { Pending(app: $0.app, date: $0.date) })
+            AppModel.shared?.listLeftovers()
+        }
+    }
+
+    struct Pending: Codable, Equatable {
+        let app: KnownApp
+        let date: Date
+    }
+
+    @ObservationIgnored private var folders: [URL] = []
+    @ObservationIgnored private var home = FileManager.default.homeDirectoryForCurrentUser
+    @ObservationIgnored private var fullDiskAccess = false
+    @ObservationIgnored private var sources: [DispatchSourceFileSystemObject] = []
+    @ObservationIgnored private var pending: Task<Void, Never>?
+    @ObservationIgnored private var checking = false
+    @ObservationIgnored private var checkAgain = false
+    /// Apps Dustbunny moved itself: the person already chose what to remove with them.
+    @ObservationIgnored private var movedByDustbunny: Set<String> = []
+
+    static var offering: Bool { UserDefaults.standard.object(forKey: offerKey) as? Bool ?? true }
+
+    func start(folders: [URL], home: URL, fullDiskAccess: Bool) {
+        self.folders = folders
+        self.home = home
+        self.fullDiskAccess = fullDiskAccess
+        Task {
+            await restorePending()
+            scheduleCheck(after: .zero)
+        }
+    }
+
+    /// Brings back the offers from before a restart whose files are still there.
+    private func restorePending() async {
+        let pending = Self.loadPending()
+        guard !pending.isEmpty else { return }
+        let home = self.home, fda = fullDiskAccess
+        offers = await Task.detached(priority: .utility) {
+            pending.compactMap { Self.offer(for: $0.app, date: $0.date, home: home, fullDiskAccess: fda) }
+        }.value
+    }
+
+    /// Paths Clean up just moved, and among them the apps the Uninstaller moved with their files: those
+    /// aren't offered (the person already chose). An app moved on its own, like a protected one removed with
+    /// the password, still is. Offered files among the paths are done.
+    func noteMoved(_ paths: Set<String>, appsWithTheirFiles: Set<String>) {
+        movedByDustbunny.formUnion(appsWithTheirFiles)
+        offers = offers.compactMap { offer in
+            let left = offer.traces.filter { !Cleaner.isGone(PathGuard.resolveParent($0.url).path, in: paths) }
+            if left.isEmpty { return nil }
+            return left.count == offer.traces.count ? offer
+                : LeftoverOffer(app: offer.app, traces: left, sizes: offer.sizes, date: offer.date)
+        }
+    }
+
+    func dismiss(_ offer: LeftoverOffer) {
+        offers.removeAll { $0.id == offer.id }
+    }
+
+    /// Changes come in bursts (an app being copied or moved touches the folder many times), so look a
+    /// moment after the last one.
+    private func scheduleCheck(after delay: Duration = .seconds(3)) {
+        pending?.cancel()
+        pending = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            await self?.check()
+        }
+    }
+
+    private func check() async {
+        // Mid-clean, an app Dustbunny is moving isn't in `movedByDustbunny` yet: look once the clean is done.
+        if AppModel.shared?.cleaning == true { return scheduleCheck() }
+        if checking { checkAgain = true; return }
+        checking = true
+        defer {
+            checking = false
+            if checkAgain { checkAgain = false; scheduleCheck() }
+        }
+        let folders = self.folders
+        var now = await Task.detached(priority: .utility) { AppTraces.installedApps(in: folders) }.value
+        guard let known = Self.loadKnown() else {
+            // First run: nothing to compare with yet.
+            Self.saveKnown(RemovedApps.snapshot(now))
+            watch()
+            return
+        }
+        var gone = RemovedApps.gone(known: known, now: now, skip: movedByDustbunny, copyElsewhere: Self.copyOutsideTrash)
+        if !gone.isEmpty {
+            // An updater may take the old copy away a little before putting the new one in: look again.
+            try? await Task.sleep(for: .seconds(5))
+            now = await Task.detached(priority: .utility) { AppTraces.installedApps(in: folders) }.value
+            gone = RemovedApps.gone(known: gone, now: now, skip: movedByDustbunny, copyElsewhere: Self.copyOutsideTrash)
+        }
+        Self.saveKnown(RemovedApps.snapshot(now))
+        movedByDustbunny.removeAll()
+        watch()
+        guard !gone.isEmpty, Self.offering else { return }
+
+        let home = self.home, fda = fullDiskAccess
+        let found = await Task.detached(priority: .utility) {
+            gone.compactMap { Self.offer(for: $0, date: Date(), home: home, fullDiskAccess: fda) }
+        }.value
+        guard !found.isEmpty else { return }
+        let ids = Set(found.map(\.id))
+        offers = found + offers.filter { !ids.contains($0.id) }
+        LeftoverAlert.show(found)
+    }
+
+    /// What `app` left in the Library, measured; nil when it left nothing.
+    nonisolated static func offer(for app: KnownApp, date: Date, home: URL, fullDiskAccess: Bool) -> LeftoverOffer? {
+        let traces = RemovedApps.leftovers(of: app, home: home)
+        guard !traces.isEmpty else { return nil }
+        let sizes = Dictionary(traces.compactMap { t -> (String, Int64)? in
+            let place = t.url.deletingLastPathComponent().lastPathComponent
+            if !fullDiskAccess && (place == "Containers" || place == "Group Containers") { return nil }
+            return (t.url.path, DiskSize.allocated(t.url))
+        }, uniquingKeysWith: { a, _ in a })
+        return LeftoverOffer(app: app, traces: traces, sizes: sizes, date: date)
+    }
+
+    static func loadPending(_ d: UserDefaults = .standard) -> [Pending] {
+        guard let data = d.data(forKey: pendingKey) else { return [] }
+        return (try? JSONDecoder().decode([Pending].self, from: data)) ?? []
+    }
+
+    static func savePending(_ list: [Pending], _ d: UserDefaults = .standard) {
+        if list.isEmpty { d.removeObject(forKey: pendingKey) }
+        else if let data = try? JSONEncoder().encode(list) { d.set(data, forKey: pendingKey) }
+    }
+
+    /// Watches each Applications folder and its subfolders (Utilities, Setapp) for apps coming and going.
+    private func watch() {
+        for s in sources { s.cancel() }
+        sources = []
+        let fm = FileManager.default
+        var dirs = folders
+        for f in folders {
+            let subs = (try? fm.contentsOfDirectory(at: f, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                                                     options: [.skipsHiddenFiles])) ?? []
+            dirs += subs.filter {
+                $0.pathExtension != "app"
+                    && (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+                    && (try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true
+            }
+        }
+        for dir in dirs {
+            let fd = open(dir.path, O_EVTONLY)
+            guard fd >= 0 else { continue }
+            let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .rename, .delete],
+                                                                   queue: .main)
+            source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.scheduleCheck() } }
+            source.setCancelHandler { close(fd) }
+            source.resume()
+            sources.append(source)
+        }
+    }
+
+    /// Whether macOS knows a copy of the app that isn't in a Trash and is still on disk (one moved to another
+    /// folder, or on another drive).
+    nonisolated static func copyOutsideTrash(_ bundleID: String) -> Bool {
+        NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID).contains {
+            !RemovedApps.isInTrash($0.path) && FileManager.default.fileExists(atPath: $0.path)
+        }
+    }
+
+    static func loadKnown(_ d: UserDefaults = .standard) -> [KnownApp]? {
+        guard let data = d.data(forKey: knownKey) else { return nil }
+        return try? JSONDecoder().decode([KnownApp].self, from: data)
+    }
+
+    static func saveKnown(_ apps: [KnownApp], _ d: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(apps) { d.set(data, forKey: knownKey) }
+    }
+}
+
+/// Tells the person about leftovers: a small window under the menu bar icon, or a macOS notification when
+/// the icon isn't there.
+@MainActor
+enum LeftoverAlert {
+    private static var panel: NSPanel?
+
+    static func show(_ offers: [LeftoverOffer]) {
+        if let icon = menuBarIconFrame() { showPanel(offers, under: icon) } else { notify(offers) }
+    }
+
+    static func dismiss() {
+        panel?.orderOut(nil)
+        panel = nil
+    }
+
+    /// Opens the Leftovers screen with the deleted apps' files listed.
+    static func review() {
+        dismiss()
+        AppModel.shared?.reviewLeftovers()
+        if let open = MonitorWindows.opener {
+            MonitorWindows.openMain(open)
+        } else if let window = NSApp.windows.first(where: { MonitorWindows.isMainWindow($0, includeClosed: true) }) {
+            // No SwiftUI opener kept yet: show the main window AppKit still holds.
+            NSApp.activate()
+            window.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    /// The menu bar icon's frame, if it shows on a screen (not turned off, nor hidden behind the notch).
+    static func menuBarIconFrame() -> NSRect? {
+        guard UserDefaults.standard.object(forKey: "showMenuBarMonitor") as? Bool != false else { return nil }
+        return NSApp.windows.first { w in
+            w.className.contains("NSStatusBarWindow") && w.isVisible && w.frame.width > 0
+                && NSScreen.screens.contains { $0.frame.contains(NSPoint(x: w.frame.midX, y: w.frame.midY)) }
+        }?.frame
+    }
+
+    private static func showPanel(_ offers: [LeftoverOffer], under icon: NSRect) {
+        dismiss()
+        let view = LeftoverAlertView(text: text(offers), review: review, close: dismiss)
+        let host = NSHostingView(rootView: view)
+        host.frame.size = host.fittingSize
+        let p = NSPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                        styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.contentView = host
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.level = .statusBar
+        p.hidesOnDeactivate = false
+        p.isReleasedWhenClosed = false
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.setFrameOrigin(origin(for: p.frame.size, under: icon,
+                                in: NSScreen.screens.first { $0.frame.intersects(icon) }?.visibleFrame ?? icon))
+        p.orderFrontRegardless()
+        panel = p
+    }
+
+    /// Hanging from the icon, centred on it, kept on the screen.
+    nonisolated static func origin(for size: CGSize, under icon: CGRect, in screen: CGRect) -> CGPoint {
+        let x = min(max(icon.midX - size.width / 2, screen.minX + 6), screen.maxX - size.width - 6)
+        return CGPoint(x: x, y: icon.minY - 6 - size.height)
+    }
+
+    nonisolated static func text(_ offers: [LeftoverOffer]) -> (title: String, body: String) {
+        let bytes = offers.reduce(0) { $0 + $1.bytes }
+        let items = offers.reduce(0) { $0 + $1.traces.count }
+        let size = bytes > 0 ? ", \(Bytes.format(bytes))," : ""
+        let title = offers.count == 1 ? "\(offers[0].app.name) left files behind"
+            : "\(offers.count) deleted apps left files behind"
+        return (title, "\(items) item\(items == 1 ? "" : "s")\(size) still in your Library. Nothing moves until you pick and confirm.")
+    }
+
+    private static var canNotify: Bool { Bundle.main.bundleURL.pathExtension == "app" }
+
+    private static func notify(_ offers: [LeftoverOffer]) {
+        guard canNotify else { return }
+        let t = text(offers)
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { granted, _ in
+            guard granted else { return }
+            let content = UNMutableNotificationContent()
+            content.title = t.title
+            content.body = t.body
+            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "leftovers", content: content, trigger: nil))
+        }
+    }
+
+    /// Clicking the notification opens the list. Set as early as possible so a click is never missed.
+    static func listenForClicks() {
+        guard canNotify else { return }
+        UNUserNotificationCenter.current().delegate = LeftoverNotificationClicks.shared
+    }
+}
+
+final class LeftoverNotificationClicks: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    static let shared = LeftoverNotificationClicks()
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        Task { @MainActor in LeftoverAlert.review() }
+        completionHandler()
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner])
+    }
+}
+
+/// The note under the menu bar icon.
+struct LeftoverAlertView: View {
+    let text: (title: String, body: String)
+    let review: () -> Void
+    let close: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top, spacing: 12) {
+                DustBunny(mood: .calm, size: 40, animated: false)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(text.title).font(.rounded(14, .bold)).foregroundStyle(Theme.ink)
+                    Text(text.body).font(.rounded(12.5)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Not now", action: close).buttonStyle(SoftButtonStyle())
+                Button("Review…", action: review).buttonStyle(SoftButtonStyle(tint: Theme.peach))
+            }
+        }
+        .padding(16)
+        .frame(width: 330)
+        .background {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(LinearGradient(colors: [Theme.bgTop, Theme.bgBottom], startPoint: .top, endPoint: .bottom))
+        }
+        .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.cardLine) }
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}

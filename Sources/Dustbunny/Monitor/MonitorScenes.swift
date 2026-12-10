@@ -222,6 +222,7 @@ struct MenuBarChoices: View {
 /// The menu bar item: the bunny and any live figures. It reads only the figure texts, which change only when
 /// a text does, so it redraws no more often than that.
 struct MenuBarLabel: View {
+    @Environment(\.openWindow) private var openWindow
     @AppStorage(MenuBarMetric.storageKey) private var stored = MenuBarMetric.defaultValue
     @AppStorage(MenuBarMetric.bunnyKey) private var bunny = true
     private let sampler = MonitorSampler.shared
@@ -237,5 +238,7 @@ struct MenuBarLabel: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel((["Dustbunny"] + figures.map { "\($0.0.title) \($0.1)" }).joined(separator: ", "))
+        // Launched at login, no window has opened yet; the leftovers alert needs a way to open the main one.
+        .onAppear { if MonitorWindows.opener == nil { MonitorWindows.opener = openWindow } }
     }
 }

@@ -11,6 +11,9 @@ struct AreaView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
                 header
+                if area == .leftovers {
+                    ForEach(LeftoverWatcher.shared.offers) { RemovedAppSection(offer: $0) }
+                }
                 if !area.inSmartScan && !model.scannedAreas.contains(area) {
                     onDemandIntro
                 } else if area.inSmartScan && model.phase != .scanned {
@@ -141,6 +144,47 @@ struct RuleSection: View {
                 Divider().overlay(Theme.cardLine)
                 ForEach(items) { f in
                     FindingRow(finding: f, sectionSafety: rule.safety)
+                    if f.id != items.last?.id { Divider().overlay(Theme.cardLine).padding(.leading, 64) }
+                }
+            }
+        }
+    }
+}
+
+/// What one deleted app left behind, from `LeftoverWatcher`.
+struct RemovedAppSection: View {
+    @Environment(AppModel.self) private var model
+    let offer: LeftoverOffer
+
+    var body: some View {
+        let paths = Set(offer.traces.map(\.url.path))
+        let items = model.extra.filter { $0.ruleID == ManualRule.removedApp && paths.contains($0.id) }
+        Card(padding: 0) {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Text("Left by \(offer.app.name)").font(.rounded(16, .bold)).foregroundStyle(Theme.ink)
+                            SafetyPill(safety: .review)
+                        }
+                        Text("You deleted \(offer.app.name) \(offer.date.formatted(.relative(presentation: .named))). These are the files it kept in your Library, found the way the Uninstaller finds an app's files. Its settings in Library/Preferences stay, so a reinstall picks up where you left off.")
+                            .font(.rounded(13)).foregroundStyle(Theme.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    let anyPickable = items.contains { model.pickLock($0) == nil }
+                    let allOn = anyPickable && items.allSatisfy { model.selected.contains($0.id) || model.pickLock($0) != nil }
+                    Button(allOn ? "Pick none" : "Pick all") { model.setAll(items, on: !allOn) }
+                        .buttonStyle(SoftButtonStyle(tint: Theme.color(.leftovers)))
+                        .disabled(!anyPickable)
+                    Button("Dismiss") { model.dismissLeftovers(offer) }
+                        .buttonStyle(SoftButtonStyle())
+                        .help("Leave these files where they are and stop offering them")
+                }
+                .padding(16)
+                Divider().overlay(Theme.cardLine)
+                ForEach(items) { f in
+                    FindingRow(finding: f, sectionSafety: .review)
                     if f.id != items.last?.id { Divider().overlay(Theme.cardLine).padding(.leading, 64) }
                 }
             }

@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage("showMenuBarMonitor") private var showMenuBarMonitor = true
     @AppStorage(AppPresence.showInDockKey) private var showInDock = false
     @AppStorage(UsageRecorder.enabledKey) private var recordsUsage = true
+    @AppStorage(LeftoverWatcher.offerKey) private var offerLeftovers = true
     @State private var confirmClearUsage = false
     @State private var opensAtLogin = AppPresence.opensAtLogin || AppPresence.loginNeedsApproval
     @State private var loginNeedsApproval = AppPresence.loginNeedsApproval
@@ -20,6 +21,7 @@ struct SettingsView: View {
                 UpdatesSettingsCard()
                 startingUp
                 menuBar
+                deletedApps
                 usageHistory
                 projects
                 hiddenItems
@@ -75,6 +77,13 @@ struct SettingsView: View {
             }
             .padding(.leading, 14)
             .disabled(!showMenuBarMonitor)
+        }
+    }
+
+    private var deletedApps: some View {
+        SettingsCard(symbol: "puzzlepiece.fill", color: Theme.peach, title: "When you delete an app",
+                     note: "Dustbunny notices an app leaving the Applications folder, however you delete it, while it runs in the menu bar or with a window open, and at its next start otherwise. It then offers to look at what the app left in your Library: a note under the menu bar icon, or a macOS notification when the icon is hidden. Nothing moves until you pick and confirm.") {
+            Toggle("Offer to clean up what deleted apps leave behind", isOn: $offerLeftovers)
         }
     }
 

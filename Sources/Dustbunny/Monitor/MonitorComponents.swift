@@ -122,7 +122,11 @@ struct MenuBarPanelReader: NSViewRepresentable {
     final class ReaderView: NSView {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let window { MonitorWindowPlacement.panel = window }
+            if let window {
+                MonitorWindowPlacement.panel = window
+                // The menu bar window opening takes the leftovers note's place under the icon.
+                LeftoverAlert.dismiss()
+            }
         }
     }
 }

@@ -1,0 +1,57 @@
+import Foundation
+
+/// An app Dustbunny saw in an Applications folder, remembered so it can tell when the app is gone.
+public struct KnownApp: Codable, Hashable, Sendable {
+    public let bundleID: String
+    public let name: String
+    public let path: String
+
+    public init(bundleID: String, name: String, path: String) {
+        self.bundleID = bundleID
+        self.name = name
+        self.path = path
+    }
+}
+
+/// Tells which apps were deleted since Dustbunny last looked, however they went (dragged to the Trash,
+/// deleted by another tool), so it can offer to clean up what they left in the Library. Read-only.
+public enum RemovedApps {
+    /// The apps worth remembering: the ones the Uninstaller would list. macOS's own apps and Dustbunny
+    /// itself are left out.
+    public static func snapshot(_ apps: [InstalledApp]) -> [KnownApp] {
+        apps.filter { app in
+            let id = app.bundleID.lowercased()
+            return (!AppTraces.isApple(id) || AppTraces.removableApple.contains(app.bundleID)) && !id.contains("dustbunny")
+        }
+        .map { KnownApp(bundleID: $0.bundleID, name: $0.name, path: $0.url.path) }
+    }
+
+    /// The apps in `known` that are gone. An app counts as gone only when no app with its bundle ID is in the
+    /// Applications folders now and `copyElsewhere` (macOS, asked about copies outside a Trash) knows of
+    /// none either. So an app that was updated in place, renamed, or moved to another folder is not gone.
+    /// `skip` holds paths Dustbunny moved itself: the person chose what to remove there already.
+    public static func gone(known: [KnownApp], now: [InstalledApp], skip: Set<String> = [],
+                            copyElsewhere: (String) -> Bool) -> [KnownApp] {
+        let present = Set(now.map { $0.bundleID.lowercased() })
+        // Paths compared with their folder's links resolved: the same app may be named through /var or /private/var.
+        func key(_ path: String) -> String { PathGuard.resolveParent(URL(fileURLWithPath: path)).path }
+        let skipped = Set(skip.map(key))
+        var seen = Set<String>()
+        return known.filter { app in
+            let id = app.bundleID.lowercased()
+            guard !present.contains(id), !skipped.contains(key(app.path)), seen.insert(id).inserted else { return false }
+            return !copyElsewhere(app.bundleID)
+        }
+    }
+
+    /// True for a path inside a Trash: the home Trash or a volume's `.Trashes`. A copy there is deleted.
+    public static func isInTrash(_ path: String) -> Bool {
+        path.contains("/.Trash/") || path.contains("/.Trashes/")
+    }
+
+    /// What a deleted app left in the Library, found the way the Uninstaller finds an app's files.
+    public static func leftovers(of app: KnownApp, home: URL) -> [AppTrace] {
+        AppTraces.traces(of: InstalledApp(url: URL(fileURLWithPath: app.path), name: app.name,
+                                          bundleID: app.bundleID, version: nil), home: home)
+    }
+}

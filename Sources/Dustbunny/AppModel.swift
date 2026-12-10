@@ -90,6 +90,8 @@ enum ManualRule {
     static let launchAgent = "launch-agent"
     static let duplicates = "duplicates"
     static let similarImages = "similar-images"
+    /// Files a deleted app left behind, offered by `LeftoverWatcher`.
+    static let removedApp = "removed-app"
 }
 
 @Observable
@@ -193,6 +195,9 @@ final class AppModel {
     /// Home and the Applications folders don't change while the app runs, so one guard does.
     let pathGuard: PathGuard
 
+    /// The app's one model, for what starts outside SwiftUI (the leftovers alert and its notification).
+    static weak var shared: AppModel?
+
     init(store: HistoryStore = .standard) {
         self.store = store
         pathGuard = PathGuard(home: AppModel.home, applicationFolders: applicationFolders, tempFolders: Rules.tempFolders())
@@ -200,6 +205,7 @@ final class AppModel {
         projectRoots = AppModel.savedProjectRoots(UserDefaults.standard.stringArray(forKey:), home: AppModel.home)
         history = store.load()
         refreshPuttableBack()
+        AppModel.shared = self
         spaceMap.avoid = SpaceMapScanner.avoided(home: home, fullDiskAccess: hasFullDiskAccess)
         refreshRunning()
         refreshDisk()
@@ -367,7 +373,7 @@ final class AppModel {
     /// Whether an app's trace is picked with the app, and the note it carries. Containers hold what you
     /// made in sandboxed apps (notes, journals, drafts), and without Full Disk Access their size reads as
     /// zero; another copy of the app uses the same data. Those are listed, but never picked for you.
-    static func tracePick(_ t: AppTrace, sharedWithAnotherCopy: Bool) -> (sure: Bool, note: String?) {
+    nonisolated static func tracePick(_ t: AppTrace, sharedWithAnotherCopy: Bool) -> (sure: Bool, note: String?) {
         let folder = t.url.deletingLastPathComponent().lastPathComponent
         let isContainer = folder == "Containers" || folder == "Group Containers"
         let sure = t.exact && !isContainer && !sharedWithAnotherCopy
@@ -402,6 +408,42 @@ final class AppModel {
             files.insert(t.url.path)
         }
         uninstallFiles[app.url.path] = files
+    }
+
+    /// Lists the files deleted apps left behind on the Leftovers screen, unpicked: an app's data doesn't
+    /// rebuild itself, so it's "Check first" and only the person picks it. Files already listed keep their pick.
+    /// `refusal` is the guard's answer; tests give their own, as they can't make files in the real home.
+    func listLeftovers(refusal: ((URL) -> String?)? = nil) {
+        let listed = Set(extra.filter { $0.ruleID == ManualRule.removedApp }.map(\.id))
+        for f in AppModel.leftoverFindings(LeftoverWatcher.shared.offers, home: home, refusal: refusal ?? trashRefusal)
+        where !listed.contains(f.id) {
+            pick(f, select: false)
+        }
+    }
+
+    /// Review in the note or the notification: the list, on its screen.
+    func reviewLeftovers(refusal: ((URL) -> String?)? = nil) {
+        listLeftovers(refusal: refusal)
+        open(.area(.leftovers))
+    }
+
+    nonisolated static func leftoverFindings(_ offers: [LeftoverOffer], home: URL,
+                                             refusal: (URL) -> String?) -> [Finding] {
+        offers.flatMap { offer in
+            offer.traces.filter { refusal($0.url) == nil }.map { t in
+                let note = tracePick(t, sharedWithAnotherCopy: false).note
+                    ?? (t.exact ? nil : "Not named exactly after \(offer.app.name)'s bundle ID, so it may belong to another app.")
+                return Finding(ruleID: ManualRule.removedApp, area: .leftovers, url: t.url, title: t.url.lastPathComponent,
+                               detail: t.url.tildePath(home: home), bytes: offer.sizes[t.url.path] ?? 0,
+                               safety: .review, ownerHints: [offer.app.bundleID, offer.app.name], note: note)
+            }
+        }
+    }
+
+    /// Forgets a deleted app's offer and its listed files.
+    func dismissLeftovers(_ offer: LeftoverOffer) {
+        unpick(offer.traces.map(\.url.path), in: .leftovers)
+        LeftoverWatcher.shared.dismiss(offer)
     }
 
     // MARK: scanning (read-only)
@@ -543,6 +585,7 @@ final class AppModel {
     /// What every clean does at the end: forget what moved, save History, show the result.
     private func finishClean(_ session: CleanupSession) {
         let gone = Set(session.records.map(\.originalPath))
+        LeftoverWatcher.shared.noteMoved(gone, appsWithTheirFiles: gone.intersection(uninstallFiles.keys))
         spaceMap.removeTrashed(gone)
         uninstaller.removeTrashed(gone)
         duplicates.removeTrashed(gone)
