@@ -47,13 +47,34 @@ final class NavigationTests: XCTestCase {
     }
 
     func testRecentsKeepTheLastThreeToolsThatArentPinned() {
-        var list: [Screen] = []
+        var recents = RecentTools(used: [])
         for s: Screen in [.area(.junk), .home, .tools, .spaceMap, .duplicates, .maintenance, .trash] {
-            list = SidebarLayout.recents(list, after: s)
+            recents.note(s)
         }
-        XCTAssertEqual(list, [.trash, .maintenance, .duplicates])
-        list = SidebarLayout.recents(list, after: .duplicates)
-        XCTAssertEqual(list, [.duplicates, .trash, .maintenance], "a tool used again moves to the top, once")
+        XCTAssertEqual(recents.shown, [.trash, .maintenance, .duplicates])
+        XCTAssertEqual(recents.used, [.trash, .maintenance, .duplicates])
+    }
+
+    /// Asked by the maintainer: clicking a row under Recently used moved it to the top, so the rows jumped
+    /// under the pointer.
+    func testAToolUsedAgainKeepsItsRow() {
+        var recents = RecentTools(used: [.trash, .maintenance, .duplicates])
+        recents.note(.duplicates)
+        recents.note(.maintenance)
+        XCTAssertEqual(recents.shown, [.trash, .maintenance, .duplicates], "no row moves")
+        XCTAssertEqual(recents.used, [.maintenance, .duplicates, .trash], "the order of use is still kept")
+        recents.note(.home)
+        XCTAssertEqual(recents.shown, [.trash, .maintenance, .duplicates], "a pinned screen changes nothing")
+    }
+
+    /// With rows that stay put, the bottom row isn't the oldest: the one used longest ago makes room.
+    func testANewToolReplacesTheOneUsedLongestAgo() {
+        var recents = RecentTools(used: [.trash, .maintenance, .duplicates])
+        recents.note(.duplicates)
+        recents.note(.trash)
+        recents.note(.privacy)
+        XCTAssertEqual(recents.shown, [.privacy, .trash, .duplicates], "Maintenance, used longest ago, goes")
+        XCTAssertEqual(recents.used, [.privacy, .trash, .duplicates])
     }
 
     /// Found in the app: from Tools, System Junk and Scan now, clicking Smart Scan did nothing, because the

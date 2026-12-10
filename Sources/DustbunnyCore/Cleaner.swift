@@ -282,6 +282,33 @@ public struct Cleaner: Sendable {
         return (count, failures)
     }
 
+    /// Where a cleaned item stands for Put back.
+    public enum PutBackState: Sendable, Equatable {
+        /// In the Trash, as far as Dustbunny can tell: Put back can try.
+        case inTrash
+        /// Not where it landed any more: the Trash was emptied (or its drive's Trash folder is gone), it was
+        /// taken out of the Trash another way, or another item has its name there now.
+        case notInTrash
+        /// Dustbunny never knew where it landed or which file it was, so Put back can't take it (as `restore`
+        /// refuses those), but it may still be in the Trash for the person to drag back.
+        case unknown
+    }
+
+    /// Where `r` stands for Put back. "Not in the Trash" only when that's certain: a Trash that can't be
+    /// looked into, as without Full Disk Access, counts as holding it, so Put back is never hidden by mistake.
+    /// Not saved: an unplugged drive's Trash comes back with the drive.
+    public static func putBackState(_ r: TrashRecord) -> PutBackState {
+        guard let trashed = r.trashedPath, let id = r.fileID else { return .unknown }
+        var st = stat()
+        if lstat(trashed, &st) == 0 { return UInt64(st.st_ino) == id ? .inTrash : .notInTrash }
+        return errno == ENOENT || errno == ENOTDIR ? .notInTrash : .inTrash
+    }
+
+    /// How many of a session's items Put back could still find.
+    public static func puttableBack(_ session: CleanupSession) -> Int {
+        session.restored ? 0 : session.records.filter { putBackState($0) == .inTrash }.count
+    }
+
     /// The session after a restore: only the items that are still in the Trash, so they can be tried again.
     public static func remaining(_ session: CleanupSession, failures: [Failure]) -> CleanupSession {
         var s = session

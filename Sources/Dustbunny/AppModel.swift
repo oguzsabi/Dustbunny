@@ -99,8 +99,10 @@ final class AppModel {
 
     /// The screens on the way to the one on show; see `NavTrail`.
     private(set) var trail = NavTrail()
-    /// The last tools used that aren't always in the sidebar, newest first.
-    private(set) var recents = SidebarLayout.loadRecents()
+    /// The last tools used that aren't always in the sidebar; see `RecentTools`.
+    private(set) var recentTools = RecentTools(used: SidebarLayout.loadRecents())
+    /// The Recently used rows, in the sidebar's order.
+    var recents: [Screen] { recentTools.shown }
     /// The screen on show.
     var screen: Screen { trail.current }
 
@@ -111,10 +113,11 @@ final class AppModel {
     func back(to index: Int? = nil) { trail.back(to: index); noteShown() }
 
     private func noteShown() {
-        let updated = SidebarLayout.recents(recents, after: screen)
-        guard updated != recents else { return }
-        recents = updated
-        SidebarLayout.save(updated)
+        var updated = recentTools
+        updated.note(screen)
+        guard updated != recentTools else { return }
+        recentTools = updated
+        SidebarLayout.save(updated.used)
     }
     var phase: Phase = .idle
     var scanStep = ""
@@ -136,7 +139,26 @@ final class AppModel {
         didSet { UserDefaults.standard.set(projectRoots.map(\.path), forKey: AppModel.projectRootsKey) }
     }
 
-    var history: [CleanupSession]
+    var history: [CleanupSession] { didSet { refreshPuttableBack() } }
+    /// For each session, how many of its items Put back could still find, and whether all the others are
+    /// known to be out of the Trash, so History offers Put back only where it can work and says why not.
+    /// Checked again whenever History changes, shows, or the app comes forward (the Trash may have been
+    /// emptied from the Dock meanwhile).
+    private(set) var putBack: [UUID: PutBackSummary] = [:]
+
+    struct PutBackSummary: Equatable {
+        var inTrash = 0
+        var allOthersOut = true
+    }
+
+    func refreshPuttableBack() {
+        let now = Dictionary(uniqueKeysWithValues: history.map { s in
+            let states = s.records.map(Cleaner.putBackState)
+            return (s.id, PutBackSummary(inTrash: Cleaner.puttableBack(s),
+                                         allOthersOut: !states.contains(.unknown)))
+        })
+        if now != putBack { putBack = now }
+    }
     var running: [RunningApp] = []
     var disk: (free: Int64, total: Int64)?
 
@@ -177,6 +199,7 @@ final class AppModel {
         ignored = AppModel.savedIgnored(UserDefaults.standard.stringArray(forKey:))
         projectRoots = AppModel.savedProjectRoots(UserDefaults.standard.stringArray(forKey:), home: AppModel.home)
         history = store.load()
+        refreshPuttableBack()
         spaceMap.avoid = SpaceMapScanner.avoided(home: home, fullDiskAccess: hasFullDiskAccess)
         refreshRunning()
         refreshDisk()
@@ -565,9 +588,11 @@ final class AppModel {
         NSAppleScript(source: AppModel.emptyTrashScript)?.executeAndReturnError(&err)
         notice = AppModel.emptyTrashNotice(error: err.map { ($0[NSAppleScript.errorNumber] as? Int, $0[NSAppleScript.errorMessage] as? String) })
         refreshDisk()
+        refreshPuttableBack()
         // Finder works on; measure again once it has had time.
         try? await Task.sleep(for: .seconds(5))
         refreshDisk()
+        refreshPuttableBack()
     }
 
     /// What to say after asking Finder. A timeout (-1712) means Finder is still at it, not that it failed.

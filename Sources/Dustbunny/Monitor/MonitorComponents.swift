@@ -61,6 +61,69 @@ struct OpenMonitorWindow {
         MonitorWindowGate.shared.opening(id)
         openWindow(id: id)
         NSApp.activate()
+        MonitorWindowPlacement.keepClear(id)
+    }
+}
+
+/// The menu bar window floats above every other window, so a monitor window opened from one of its cards
+/// must not sit under it, wherever the menu bar item is.
+@MainActor
+enum MonitorWindowPlacement {
+    /// Space kept between the two windows.
+    nonisolated static let gap: CGFloat = 8
+
+    /// The menu bar window, kept by `MenuBarPanelReader`.
+    static weak var panel: NSWindow?
+
+    /// Moves the monitor window `id` out from under the menu bar window once it shows. The window may not
+    /// exist yet right after `openWindow`, so it's looked for again for a short while. If it can't fit
+    /// beside or below the menu bar window, that one closes instead.
+    static func keepClear(_ id: String, tries: Int = 25) {
+        guard let panel, panel.isVisible, let screen = panel.screen else { return }
+        guard let window = NSApp.windows.first(where: { !($0 is NSPanel) && ($0.identifier?.rawValue ?? "").contains(id) }),
+              window.isVisible else {
+            if tries > 0 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { keepClear(id, tries: tries - 1) }
+            }
+            return
+        }
+        let now = window.frame
+        if let clear = frame(now, clearOf: panel.frame, on: screen.visibleFrame) {
+            if clear != now { window.setFrame(clear, display: true) }
+        } else {
+            panel.orderOut(nil)
+        }
+    }
+
+    /// Where a window of frame `window` goes so no part of it is under `panel`, on a screen whose usable area
+    /// is `screen` (AppKit coordinates, y up). A window already clear of the panel stays where it is. Otherwise
+    /// it goes beside the panel, top edges level, on the side with more room, else the other side, else below
+    /// it. Nil when none of those fits on the screen.
+    nonisolated static func frame(_ window: CGRect, clearOf panel: CGRect, on screen: CGRect) -> CGRect? {
+        let keepOut = panel.insetBy(dx: -gap, dy: -gap)
+        if !window.intersects(keepOut) { return window }
+        let size = CGSize(width: window.width, height: min(window.height, screen.height))
+        let top = min(panel.maxY, screen.maxY)
+        let y = max(screen.minY, top - size.height)
+        let left = CGRect(origin: CGPoint(x: keepOut.minX - size.width, y: y), size: size)
+        let right = CGRect(origin: CGPoint(x: keepOut.maxX, y: y), size: size)
+        let leftFirst = keepOut.minX - screen.minX >= screen.maxX - keepOut.maxX
+        let x = min(max(panel.midX - size.width / 2, screen.minX), screen.maxX - size.width)
+        let below = CGRect(origin: CGPoint(x: x, y: keepOut.minY - size.height), size: size)
+        return (leftFirst ? [left, right, below] : [right, left, below]).first { screen.contains($0) }
+    }
+}
+
+/// Hands the menu bar window to `MonitorWindowPlacement`.
+struct MenuBarPanelReader: NSViewRepresentable {
+    func makeNSView(context: Context) -> ReaderView { ReaderView() }
+    func updateNSView(_ view: ReaderView, context: Context) {}
+
+    final class ReaderView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { MonitorWindowPlacement.panel = window }
+        }
     }
 }
 

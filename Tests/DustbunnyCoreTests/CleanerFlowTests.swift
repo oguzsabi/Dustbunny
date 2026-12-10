@@ -114,6 +114,50 @@ final class CleanerFlowTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: a.path))
     }
 
+    /// Asked by the maintainer: History offered Put back for sessions whose items were emptied from the Trash,
+    /// which can never work. It's offered only while something can still be found.
+    func testPutBackIsOfferedOnlyWhileItsItemsAreInTheTrash() async throws {
+        let a = try cache("A"), b = try cache("B")
+        let session = await cleaner.clean([finding(a), finding(b)])
+        XCTAssertEqual(Cleaner.puttableBack(session), 2)
+        let landedA = try XCTUnwrap(session.records.first?.trashedPath)
+        try fm.removeItem(atPath: landedA)
+        XCTAssertEqual(Cleaner.putBackState(session.records[0]), .notInTrash, "emptied")
+        XCTAssertEqual(Cleaner.puttableBack(session), 1, "one of two still there")
+        try fm.removeItem(atPath: try XCTUnwrap(session.records.last?.trashedPath))
+        XCTAssertEqual(Cleaner.puttableBack(session), 0, "the whole Trash emptied")
+        XCTAssertEqual(restore(session).restored, 0, "and Put back agrees: nothing comes back")
+    }
+
+    func testPutBackIsntOfferedWhenAnotherItemHasTheNameOrTheLandingPlaceIsUnknown() async throws {
+        let a = try cache("A")
+        let session = await cleaner.clean([finding(a)])
+        let landed = try XCTUnwrap(session.records.first?.trashedPath)
+        try fm.removeItem(atPath: landed)
+        try Data("new".utf8).write(to: URL(fileURLWithPath: landed))
+        XCTAssertEqual(Cleaner.putBackState(session.records[0]), .notInTrash, "a later item with the same name")
+        XCTAssertEqual(restore(session).restored, 0)
+
+        let b = try cache("B")
+        let silent = await Cleaner(pathGuard: h.pathGuard, trasher: SilentTrasher(trashDir: h.trash)).clean([finding(b)])
+        XCTAssertEqual(Cleaner.puttableBack(silent), 0, "Dustbunny never knew where it went")
+        XCTAssertEqual(Cleaner.putBackState(silent.records[0]), .unknown, "so it isn't called out of the Trash")
+        var restored = session
+        restored.restored = true
+        XCTAssertEqual(Cleaner.puttableBack(restored), 0, "already put back")
+    }
+
+    /// Without Full Disk Access macOS may refuse to show what's in the Trash. That isn't "gone": Put back
+    /// stays on offer, as `restore` goes ahead when it can't read the file number.
+    func testPutBackStaysOfferedWhenTheTrashCantBeLookedInto() async throws {
+        let a = try cache("A")
+        let session = await cleaner.clean([finding(a)])
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: h.trash.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: h.trash.path) }
+        XCTAssertEqual(Cleaner.putBackState(session.records[0]), .inTrash)
+        XCTAssertEqual(Cleaner.puttableBack(session), 1)
+    }
+
     // A broken link now sits where the item was. It isn't replaced, and the item stays in the Trash.
     func testPutBackDoesntReplaceABrokenLink() async throws {
         let a = try cache("A")

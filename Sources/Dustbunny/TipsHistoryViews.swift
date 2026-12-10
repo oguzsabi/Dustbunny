@@ -140,13 +140,16 @@ struct HistoryView: View {
                     EmptyState(mood: .sleepy, title: "No cleanups yet", text: "When you clean something, it shows up here so you can undo it.") { EmptyView() }
                 }
                 ForEach(model.history) { s in
+                    let state = model.putBack[s.id] ?? .init()
+                    let left = state.inTrash
                     Card {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(s.date.formatted(date: .abbreviated, time: .shortened))
                                         .font(.rounded(15, .bold)).foregroundStyle(Theme.ink)
-                                    Text("\(s.records.count) item\(s.records.count == 1 ? "" : "s") · \(Bytes.format(s.bytes))")
+                                    Text("\(s.records.count) item\(s.records.count == 1 ? "" : "s") · \(Bytes.format(s.bytes))"
+                                         + (!s.restored && left > 0 && left < s.records.count ? " · \(left) still in the Trash" : ""))
                                         .font(.rounded(13)).foregroundStyle(Theme.muted)
                                 }
                                 Spacer()
@@ -156,6 +159,13 @@ struct HistoryView: View {
                                 .buttonStyle(.borderless)
                                 if s.restored {
                                     Pill(text: "Put back", color: Theme.mint)
+                                } else if left == 0 && state.allOthersOut {
+                                    // Emptied from the Trash (or taken out another way): no button that can't work.
+                                    Pill(text: "No longer in the Trash", color: Theme.muted)
+                                        .help("These items aren't in the Trash any more, so Dustbunny can't put them back. Emptying the Trash deletes them for good.")
+                                } else if left == 0 {
+                                    Pill(text: "Look in the Trash", color: Theme.muted)
+                                        .help("Dustbunny doesn't know where these landed, so it can't put them back. If they're still in the Trash, drag them back or use Put Back in Finder.")
                                 } else {
                                     Button { model.restore(s) } label: { Label("Put back", systemImage: "arrow.uturn.backward") }
                                         .buttonStyle(SoftButtonStyle(tint: Theme.mint))
@@ -181,5 +191,9 @@ struct HistoryView: View {
             .frame(maxWidth: .infinity)
         }
         .emptyTrashAlert(isPresented: $confirmEmpty) { Task { await model.emptyTrash() } }
+        .onAppear { model.refreshPuttableBack() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.refreshPuttableBack()
+        }
     }
 }

@@ -47,6 +47,7 @@ struct MonitorPopover: View {
                 .clipped()
         }
         .background(MonitorVisibility(token: "popover"))
+        .background(MenuBarPanelReader())
         .onAppear {
             sampler.refreshStartupVolume()
             sampler.refresh()

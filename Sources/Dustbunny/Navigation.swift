@@ -190,11 +190,8 @@ enum SidebarLayout {
     static let recentCount = 3
     static let recentsKey = "recentScreens"
 
-    /// The recently used list after `screen` is shown, newest first.
-    static func recents(_ list: [Screen], after screen: Screen) -> [Screen] {
-        guard !pinned.contains(screen), screen != .tools else { return list }
-        return Array(([screen] + list.filter { $0 != screen }).prefix(recentCount))
-    }
+    /// Whether a screen can be listed under Recently used: one that isn't always in the sidebar.
+    static func canBeRecent(_ screen: Screen) -> Bool { !pinned.contains(screen) && screen != .tools }
 
     /// The row to highlight: where the trail started, never the screen on show. A list reports no click on the
     /// row already picked, so highlighting the screen on show would make its row dead while a trail leads back.
@@ -205,12 +202,39 @@ enum SidebarLayout {
     static func loadRecents(_ defaults: UserDefaults = .standard) -> [Screen] {
         let ids = defaults.stringArray(forKey: recentsKey) ?? []
         return ids.compactMap(Screen.init(id:)).reduce(into: []) { list, s in
-            if !pinned.contains(s), s != .tools, !list.contains(s), list.count < recentCount { list.append(s) }
+            if canBeRecent(s), !list.contains(s), list.count < recentCount { list.append(s) }
         }
     }
 
     static func save(_ recents: [Screen], _ defaults: UserDefaults = .standard) {
         defaults.set(recents.map(\.id), forKey: recentsKey)
+    }
+}
+
+/// The sidebar's recently used tools. A row stays where it is while the app runs, so clicking one never moves
+/// it, or the others, under the pointer. A tool not listed yet goes on top, in place of the one used longest
+/// ago (not the bottom row, which may be the one used most). The order of use is what's saved, so the rows are
+/// newest first again at the next launch.
+struct RecentTools: Equatable {
+    /// In the sidebar's order.
+    private(set) var shown: [Screen]
+    /// The same screens, newest use first.
+    private(set) var used: [Screen]
+
+    init(used: [Screen]) {
+        self.used = used
+        shown = used
+    }
+
+    mutating func note(_ screen: Screen) {
+        guard SidebarLayout.canBeRecent(screen) else { return }
+        used = [screen] + used.filter { $0 != screen }
+        guard !shown.contains(screen) else { return }
+        if used.count > SidebarLayout.recentCount {
+            let oldest = used.removeLast()
+            shown.removeAll { $0 == oldest }
+        }
+        shown.insert(screen, at: 0)
     }
 }
 
