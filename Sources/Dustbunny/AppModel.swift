@@ -431,11 +431,13 @@ final class AppModel {
                                              refusal: (URL) -> String?) -> [Finding] {
         offers.flatMap { offer in
             offer.traces.filter { refusal($0.url) == nil }.map { t in
-                let note = tracePick(t, sharedWithAnotherCopy: false).note
-                    ?? (t.exact ? nil : "Not named exactly after \(offer.app.name)'s bundle ID, so it may belong to another app.")
+                // Both notes when both apply: a container named only like the app may hold another app's documents.
+                let note = [tracePick(t, sharedWithAnotherCopy: false).note,
+                            t.exact ? nil : "Not named exactly after \(offer.app.name)'s bundle ID, so it may belong to another app."]
+                    .compactMap { $0 }.joined(separator: " ")
                 return Finding(ruleID: ManualRule.removedApp, area: .leftovers, url: t.url, title: t.url.lastPathComponent,
                                detail: t.url.tildePath(home: home), bytes: offer.sizes[t.url.path] ?? 0,
-                               safety: .review, ownerHints: [offer.app.bundleID, offer.app.name], note: note)
+                               safety: .review, ownerHints: [offer.app.bundleID, offer.app.name], note: note.isEmpty ? nil : note)
             }
         }
     }

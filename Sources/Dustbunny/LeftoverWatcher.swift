@@ -62,14 +62,30 @@ final class LeftoverWatcher {
         }
     }
 
-    /// Brings back the offers from before a restart whose files are still there.
+    /// Brings back the offers from before a restart, checked again as a new one is: the app must still be
+    /// gone (not reinstalled meanwhile), its ID one that may be offered, and its files still there. The saved
+    /// list is only a reminder of which apps; their files are found on disk again.
     private func restorePending() async {
         let pending = Self.loadPending()
         guard !pending.isEmpty else { return }
-        let home = self.home, fda = fullDiskAccess
+        guard Self.offering else { offers = []; return }
+        let home = self.home, fda = fullDiskAccess, folders = self.folders
         offers = await Task.detached(priority: .utility) {
-            pending.compactMap { Self.offer(for: $0.app, date: $0.date, home: home, fullDiskAccess: fda) }
+            let now = AppTraces.installedApps(in: folders)
+            let gone = Set(RemovedApps.gone(known: pending.map(\.app), now: now, copyElsewhere: Self.copyOutsideTrash)
+                .map(\.bundleID))
+            return pending.filter { gone.contains($0.app.bundleID) }.compactMap {
+                Self.offer(for: $0.app, date: $0.date, home: home, fullDiskAccess: fda, installed: now)
+            }
         }.value
+    }
+
+    /// The offers whose app is still gone: one reinstalled (or found elsewhere) is dropped, as its files are
+    /// in use again.
+    nonisolated static func stillGone(_ offers: [LeftoverOffer], now: [InstalledApp],
+                                      copyElsewhere: (String) -> Bool) -> [LeftoverOffer] {
+        let gone = Set(RemovedApps.gone(known: offers.map(\.app), now: now, copyElsewhere: copyElsewhere).map(\.bundleID))
+        return offers.filter { gone.contains($0.app.bundleID) }
     }
 
     /// Paths Clean up just moved, and among them the apps the Uninstaller moved with their files: those
@@ -111,6 +127,8 @@ final class LeftoverWatcher {
         }
         let folders = self.folders
         var now = await Task.detached(priority: .utility) { AppTraces.installedApps(in: folders) }.value
+        let kept = Self.stillGone(offers, now: now, copyElsewhere: Self.copyOutsideTrash)
+        if kept != offers { offers = kept }
         guard let known = Self.loadKnown() else {
             // First run: nothing to compare with yet.
             Self.saveKnown(RemovedApps.snapshot(now))
@@ -129,9 +147,9 @@ final class LeftoverWatcher {
         watch()
         guard !gone.isEmpty, Self.offering else { return }
 
-        let home = self.home, fda = fullDiskAccess
+        let home = self.home, fda = fullDiskAccess, installed = now
         let found = await Task.detached(priority: .utility) {
-            gone.compactMap { Self.offer(for: $0, date: Date(), home: home, fullDiskAccess: fda) }
+            gone.compactMap { Self.offer(for: $0, date: Date(), home: home, fullDiskAccess: fda, installed: installed) }
         }.value
         guard !found.isEmpty else { return }
         let ids = Set(found.map(\.id))
@@ -140,8 +158,9 @@ final class LeftoverWatcher {
     }
 
     /// What `app` left in the Library, measured; nil when it left nothing.
-    nonisolated static func offer(for app: KnownApp, date: Date, home: URL, fullDiskAccess: Bool) -> LeftoverOffer? {
-        let traces = RemovedApps.leftovers(of: app, home: home)
+    nonisolated static func offer(for app: KnownApp, date: Date, home: URL, fullDiskAccess: Bool,
+                                  installed: [InstalledApp]) -> LeftoverOffer? {
+        let traces = RemovedApps.leftovers(of: app, home: home, installed: installed)
         guard !traces.isEmpty else { return nil }
         let sizes = Dictionary(traces.compactMap { t -> (String, Int64)? in
             let place = t.url.deletingLastPathComponent().lastPathComponent

@@ -19,11 +19,17 @@ public enum RemovedApps {
     /// The apps worth remembering: the ones the Uninstaller would list. macOS's own apps and Dustbunny
     /// itself are left out.
     public static func snapshot(_ apps: [InstalledApp]) -> [KnownApp] {
-        apps.filter { app in
-            let id = app.bundleID.lowercased()
-            return (!AppTraces.isApple(id) || AppTraces.removableApple.contains(app.bundleID)) && !id.contains("dustbunny")
-        }
-        .map { KnownApp(bundleID: $0.bundleID, name: $0.name, path: $0.url.path) }
+        apps.filter { offerable($0.bundleID) }
+            .map { KnownApp(bundleID: $0.bundleID, name: $0.name, path: $0.url.path) }
+    }
+
+    /// Whether files left by an app with this bundle ID may be offered. Not macOS's own apps or Dustbunny,
+    /// and only an ID shaped like one ("com.example.App"): a short one like "com.google" would match every
+    /// "com.google.…" folder, other apps' included.
+    public static func offerable(_ bundleID: String) -> Bool {
+        let id = bundleID.lowercased()
+        guard AppTraces.bundleID(fromEntry: bundleID, folder: "") == bundleID else { return false }
+        return (!AppTraces.isApple(id) || AppTraces.removableApple.contains(bundleID)) && !id.contains("dustbunny")
     }
 
     /// The apps in `known` that are gone. An app counts as gone only when no app with its bundle ID is in the
@@ -39,7 +45,8 @@ public enum RemovedApps {
         var seen = Set<String>()
         return known.filter { app in
             let id = app.bundleID.lowercased()
-            guard !present.contains(id), !skipped.contains(key(app.path)), seen.insert(id).inserted else { return false }
+            guard offerable(app.bundleID), !present.contains(id), !skipped.contains(key(app.path)),
+                  seen.insert(id).inserted else { return false }
             return !copyElsewhere(app.bundleID)
         }
     }
@@ -49,9 +56,24 @@ public enum RemovedApps {
         path.contains("/.Trash/") || path.contains("/.Trashes/")
     }
 
-    /// What a deleted app left in the Library, found the way the Uninstaller finds an app's files.
-    public static func leftovers(of app: KnownApp, home: URL) -> [AppTrace] {
-        AppTraces.traces(of: InstalledApp(url: URL(fileURLWithPath: app.path), name: app.name,
-                                          bundleID: app.bundleID, version: nil), home: home)
+    /// What a deleted app left in the Library, found the way the Uninstaller finds an app's files, without
+    /// anything that belongs to an app still installed: an entry named after its bundle ID (or a helper or
+    /// parent of it, as the leftovers rule reads them) or, for a match by name, after its name.
+    public static func leftovers(of app: KnownApp, home: URL, installed: [InstalledApp]) -> [AppTrace] {
+        let ids = installed.map { $0.bundleID.lowercased() }
+        let names = Set(installed.map { $0.name.lowercased() })
+        return AppTraces.traces(of: InstalledApp(url: URL(fileURLWithPath: app.path), name: app.name,
+                                                 bundleID: app.bundleID, version: nil), home: home)
+            .filter { t in
+                let name = t.url.lastPathComponent
+                let folder = t.url.deletingLastPathComponent().path
+                let place = AppTraces.places.map(\.folder).first { folder.hasSuffix("/" + $0) }
+                    ?? (folder.hasSuffix("/Library/Group Containers") ? "Library/Group Containers" : "")
+                if let entry = AppTraces.bundleID(fromEntry: name, folder: place)?.lowercased(),
+                   ids.contains(where: { entry == $0 || entry.hasPrefix($0 + ".") || $0.hasPrefix(entry + ".") }) {
+                    return false
+                }
+                return t.exact || !names.contains(name.lowercased())
+            }
     }
 }

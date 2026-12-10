@@ -102,4 +102,26 @@ final class LeftoverOfferTests: XCTestCase {
         LeftoverWatcher.saveKnown(apps, d)
         XCTAssertEqual(LeftoverWatcher.loadKnown(d), apps)
     }
+
+    // MARK: found by the security review of phase 34
+
+    /// Deleted, then reinstalled: the offer goes, as the files are in use again. Restored offers go through
+    /// the same check.
+    func testAReinstalledAppsOfferIsDropped() {
+        let spotify = offer([trace("Library/Caches/com.spotify.client")])
+        let back = [InstalledApp(url: URL(fileURLWithPath: "/Applications/Spotify.app"), name: "Spotify",
+                                 bundleID: "com.spotify.client", version: nil)]
+        XCTAssertTrue(LeftoverWatcher.stillGone([spotify], now: back, copyElsewhere: { _ in false }).isEmpty)
+        XCTAssertTrue(LeftoverWatcher.stillGone([spotify], now: [], copyElsewhere: { $0 == "com.spotify.client" }).isEmpty,
+                      "found elsewhere")
+        XCTAssertEqual(LeftoverWatcher.stillGone([spotify], now: [], copyElsewhere: { _ in false }), [spotify])
+    }
+
+    /// A container named only like the app gets both notes: it may hold documents, and another app's.
+    func testAContainerNamedOnlyLikeTheAppGetsBothNotes() {
+        let widget = trace("Library/Containers/com.spotify.client.widget", exact: false)
+        let note = AppModel.leftoverFindings([offer([widget])], home: home, refusal: { _ in nil }).first?.note ?? ""
+        XCTAssertTrue(note.contains("Can hold documents"), note)
+        XCTAssertTrue(note.contains("may belong to another app"), note)
+    }
 }
