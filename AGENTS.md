@@ -113,7 +113,6 @@ The README makes promises to users. Code that breaks one is a bug, whatever else
 - Tests never touch the real home folder or the real Trash.
 - Agents can't judge how the app looks or feels. A person checks UI by eye; agents can build, run and point out
   layout bugs in screenshots of Dustbunny's own windows.
-- Edits can fail silently when a file changed; re-read and check.
 
 ## Build and release
 
