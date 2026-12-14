@@ -135,6 +135,7 @@ struct HistoryView: View {
                         .buttonStyle(SoftButtonStyle())
                     Button { confirmEmpty = true } label: { Label("Empty Trash…", systemImage: "trash.slash") }
                         .buttonStyle(SoftButtonStyle(tint: Theme.pink))
+                        .offWhenTrashIsEmpty(model.trash)
                 }
                 if model.history.isEmpty {
                     EmptyState(mood: .sleepy, title: "No cleanups yet", text: "When you clean something, it shows up here so you can undo it.") { EmptyView() }
@@ -158,7 +159,9 @@ struct HistoryView: View {
                                 }
                                 .buttonStyle(.borderless)
                                 if s.restored {
-                                    Pill(text: "Put back", color: Theme.mint)
+                                    // Not "Put back": that reads as an offer, and it's what the button says.
+                                    Pill(text: "Already put back", color: Theme.mint)
+                                        .help("You put these items back where they were, so there's nothing left to undo.")
                                 } else if left == 0 && state.allOthersOut {
                                     // Emptied from the Trash (or taken out another way): no button that can't work.
                                     Pill(text: "No longer in the Trash", color: Theme.muted)
@@ -191,9 +194,9 @@ struct HistoryView: View {
             .frame(maxWidth: .infinity)
         }
         .emptyTrashAlert(isPresented: $confirmEmpty) { Task { await model.emptyTrash() } }
-        .onAppear { model.refreshPuttableBack() }
+        .onAppear { model.refreshTrash() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            model.refreshPuttableBack()
+            model.refreshTrash()
         }
     }
 }

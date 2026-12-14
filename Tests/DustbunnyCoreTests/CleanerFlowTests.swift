@@ -158,6 +158,54 @@ final class CleanerFlowTests: XCTestCase {
         XCTAssertEqual(Cleaner.puttableBack(session), 1)
     }
 
+    /// Found by the maintainer: a cleanup saved before 2.0.1 (no file numbers) said "Look in the Trash" long after
+    /// the Trash was emptied. Nothing where the item landed is certain without a number; something there isn't.
+    func testOldHistoryWithoutFileNumbersIsCalledGoneOnceItIs() async throws {
+        let a = try cache("A")
+        let session = await cleaner.clean([finding(a)])
+        let r = try XCTUnwrap(session.records.first)
+        let landed = try XCTUnwrap(r.trashedPath)
+        let old = TrashRecord(title: r.title, originalPath: r.originalPath, trashedPath: landed, bytes: r.bytes)
+        XCTAssertNil(old.fileID)
+        XCTAssertEqual(Cleaner.putBackState(old), .unknown, "something is there, but it may be another item")
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: h.trash.path)
+        XCTAssertEqual(Cleaner.putBackState(old), .unknown, "can't be looked into")
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: h.trash.path)
+        try fm.removeItem(atPath: landed)
+        XCTAssertEqual(Cleaner.putBackState(old), .notInTrash, "emptied")
+    }
+
+    // MARK: Is there anything to empty
+
+    func testTrashIsEmptyOnlyWhenEveryTrashIs() throws {
+        let other = h.root.appendingPathComponent("Other Trash")
+        try fm.createDirectory(at: h.trash, withIntermediateDirectories: true)
+        try fm.createDirectory(at: other, withIntermediateDirectories: true)
+        let missing = h.root.appendingPathComponent("No Trash")
+        let all = [h.trash, other, missing]
+        XCTAssertEqual(TrashContents.of(all), .empty)
+        try Data().write(to: h.trash.appendingPathComponent(".DS_Store"))
+        XCTAssertEqual(TrashContents.of(all), .empty, "Finder's own file isn't something to empty")
+        let hidden = other.appendingPathComponent(".hidden")
+        try Data().write(to: hidden)
+        XCTAssertEqual(TrashContents.of(all), .hasItems, "another drive's Trash, a hidden file")
+        try fm.removeItem(at: hidden)
+        XCTAssertEqual(TrashContents.of(all), .empty)
+    }
+
+    /// Without Full Disk Access a Trash can't be listed. That isn't "empty": Empty Trash must stay on.
+    func testATrashThatCantBeReadIsntCalledEmpty() throws {
+        let other = h.root.appendingPathComponent("Other Trash")
+        try fm.createDirectory(at: h.trash, withIntermediateDirectories: true)
+        try fm.createDirectory(at: other, withIntermediateDirectories: true)
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: h.trash.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: h.trash.path) }
+        XCTAssertEqual(TrashContents.of([h.trash, other]), .unknown)
+        XCTAssertEqual(TrashContents.of([other, h.trash]), .unknown)
+        try Data().write(to: other.appendingPathComponent("x"))
+        XCTAssertEqual(TrashContents.of([h.trash, other]), .hasItems)
+    }
+
     // A broken link now sits where the item was. It isn't replaced, and the item stays in the Trash.
     func testPutBackDoesntReplaceABrokenLink() async throws {
         let a = try cache("A")

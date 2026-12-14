@@ -27,6 +27,9 @@ struct TrashView: View {
                             if info.count > 0 {
                                 Text("in \(info.count.formatted()) \(info.count == 1 ? "item" : "items")")
                                     .font(.rounded(14)).foregroundStyle(Theme.muted)
+                            } else if model.trash == .hasItems {
+                                Text("iCloud Drive or another drive still has things in its Trash.")
+                                    .font(.rounded(14)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         HStack {
@@ -35,7 +38,7 @@ struct TrashView: View {
                                 confirmEmpty = true
                             } label: { Label("Empty Trash", systemImage: "trash") }
                                 .buttonStyle(BubbleButtonStyle())
-                                .disabled(info?.count == 0)
+                                .offWhenTrashIsEmpty(model.trash)
                         }
                         .padding(.top, 4)
                     }
@@ -49,6 +52,9 @@ struct TrashView: View {
         .frame(maxWidth: 820)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .task(id: model.hasFullDiskAccess) { await measure() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await measure() }
+        }
         .emptyTrashAlert(isPresented: $confirmEmpty) {
             Task {
                 await model.emptyTrash()
@@ -58,12 +64,14 @@ struct TrashView: View {
     }
 
     private func measure() async {
+        model.refreshTrash()
         guard model.hasFullDiskAccess else { info = nil; return }
-        measuring = true
+        // Coming back to the app measures again; the last figure stays until then.
+        measuring = info == nil
         let trash = model.home.appendingPathComponent(".Trash")
         info = await Task.detached(priority: .userInitiated) {
             let items = (try? FileManager.default.contentsOfDirectory(at: trash, includingPropertiesForKeys: nil))?
-                .filter { $0.lastPathComponent != ".DS_Store" } ?? []
+                .filter { !TrashContents.finderFiles.contains($0.lastPathComponent) } ?? []
             return (items.reduce(0) { $0 + DiskSize.allocated($1) }, items.count)
         }.value
         measuring = false

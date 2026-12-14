@@ -141,7 +141,7 @@ final class AppModel {
         didSet { UserDefaults.standard.set(projectRoots.map(\.path), forKey: AppModel.projectRootsKey) }
     }
 
-    var history: [CleanupSession] { didSet { refreshPuttableBack() } }
+    var history: [CleanupSession] { didSet { refreshTrash() } }
     /// For each session, how many of its items Put back could still find, and whether all the others are
     /// known to be out of the Trash, so History offers Put back only where it can work and says why not.
     /// Checked again whenever History changes, shows, or the app comes forward (the Trash may have been
@@ -153,7 +153,25 @@ final class AppModel {
         var allOthersOut = true
     }
 
-    func refreshPuttableBack() {
+    /// What's in the Trash, for Empty Trash: off when there's nothing to empty. Without Full Disk Access it stays
+    /// unknown, and Empty Trash stays on.
+    private(set) var trash = TrashContents.unknown
+    private var trashCheck = 0
+
+    /// Looks again at what the Trash holds and what Put back can still find.
+    func refreshTrash() {
+        refreshPuttableBack()
+        trashCheck += 1
+        guard hasFullDiskAccess else { trash = .unknown; return }
+        let check = trashCheck, home = home
+        // Off the main thread: a sleeping or far-away drive can take its time to answer.
+        Task {
+            let now = await Task.detached(priority: .userInitiated) { TrashContents.of(TrashContents.folders(home: home)) }.value
+            if check == trashCheck && now != trash { trash = now }
+        }
+    }
+
+    private func refreshPuttableBack() {
         let now = Dictionary(uniqueKeysWithValues: history.map { s in
             let states = s.records.map(Cleaner.putBackState)
             return (s.id, PutBackSummary(inTrash: Cleaner.puttableBack(s),
@@ -204,8 +222,8 @@ final class AppModel {
         ignored = AppModel.savedIgnored(UserDefaults.standard.stringArray(forKey:))
         projectRoots = AppModel.savedProjectRoots(UserDefaults.standard.stringArray(forKey:), home: AppModel.home)
         history = store.load()
-        refreshPuttableBack()
         AppModel.shared = self
+        refreshTrash()
         spaceMap.avoid = SpaceMapScanner.avoided(home: home, fullDiskAccess: hasFullDiskAccess)
         refreshRunning()
         refreshDisk()
@@ -239,7 +257,9 @@ final class AppModel {
     }
 
     func refreshAccess() {
+        let had = hasFullDiskAccess
         hasFullDiskAccess = FullDiskAccess.isGranted(home: home)
+        if hasFullDiskAccess != had { refreshTrash() }
         spaceMap.avoid = SpaceMapScanner.avoided(home: home, fullDiskAccess: hasFullDiskAccess)
     }
 
@@ -633,11 +653,11 @@ final class AppModel {
         NSAppleScript(source: AppModel.emptyTrashScript)?.executeAndReturnError(&err)
         notice = AppModel.emptyTrashNotice(error: err.map { ($0[NSAppleScript.errorNumber] as? Int, $0[NSAppleScript.errorMessage] as? String) })
         refreshDisk()
-        refreshPuttableBack()
+        refreshTrash()
         // Finder works on; measure again once it has had time.
         try? await Task.sleep(for: .seconds(5))
         refreshDisk()
-        refreshPuttableBack()
+        refreshTrash()
     }
 
     /// What to say after asking Finder. A timeout (-1712) means Finder is still at it, not that it failed.

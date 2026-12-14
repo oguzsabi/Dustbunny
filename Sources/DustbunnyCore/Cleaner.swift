@@ -289,19 +289,22 @@ public struct Cleaner: Sendable {
         /// Not where it landed any more: the Trash was emptied (or its drive's Trash folder is gone), it was
         /// taken out of the Trash another way, or another item has its name there now.
         case notInTrash
-        /// Dustbunny never knew where it landed or which file it was, so Put back can't take it (as `restore`
-        /// refuses those), but it may still be in the Trash for the person to drag back.
+        /// Dustbunny never knew where it landed, or something is there but it never knew which file it moved, so
+        /// Put back can't take it (as `restore` refuses those), but it may be in the Trash for the person to drag back.
         case unknown
     }
 
     /// Where `r` stands for Put back. "Not in the Trash" only when that's certain: a Trash that can't be
     /// looked into, as without Full Disk Access, counts as holding it, so Put back is never hidden by mistake.
     /// Not saved: an unplugged drive's Trash comes back with the drive.
+    /// History from before 2.0.1 has no file numbers; with nothing left where the item landed, none is needed.
     public static func putBackState(_ r: TrashRecord) -> PutBackState {
-        guard let trashed = r.trashedPath, let id = r.fileID else { return .unknown }
+        guard let trashed = r.trashedPath else { return .unknown }
         var st = stat()
-        if lstat(trashed, &st) == 0 { return UInt64(st.st_ino) == id ? .inTrash : .notInTrash }
-        return errno == ENOENT || errno == ENOTDIR ? .notInTrash : .inTrash
+        let found = lstat(trashed, &st) == 0
+        if !found && (errno == ENOENT || errno == ENOTDIR) { return .notInTrash }
+        guard let id = r.fileID else { return .unknown }
+        return !found || UInt64(st.st_ino) == id ? .inTrash : .notInTrash
     }
 
     /// How many of a session's items Put back could still find.

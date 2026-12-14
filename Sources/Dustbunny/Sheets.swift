@@ -182,10 +182,17 @@ struct ResultSheet: View {
 enum Wording {
     static let trashPromise = "Nothing gets deleted. It all goes to the Trash, and you can put it back from History until the Trash is emptied (Finder or iCloud may empty it after 30 days)."
     static let spaceBack = "Your Mac gets the space back when you empty the Trash. Time Machine's local snapshots can hold some of it for a day or so after that."
+    static let trashIsEmpty = "The Trash is already empty."
     static let emptyTrashWarning = "This deletes everything in the Trash forever, including things you put there yourself, items in the Trash on other drives, and iCloud Drive items you deleted on this Mac. Nothing can be put back afterwards."
 }
 
 extension View {
+    /// Turns an Empty Trash button off when there's nothing to empty, and says so on hover. The tooltip is added
+    /// outside `disabled`, so it belongs to a view that's still on.
+    func offWhenTrashIsEmpty(_ trash: TrashContents) -> some View {
+        disabled(trash == .empty).help(trash == .empty ? Wording.trashIsEmpty : "")
+    }
+
     func emptyTrashAlert(isPresented: Binding<Bool>, perform: @escaping () -> Void) -> some View {
         alert("Empty the Trash for good?", isPresented: isPresented) {
             Button("Cancel", role: .cancel) {}
