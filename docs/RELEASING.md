@@ -32,7 +32,10 @@ Screenshots in `docs/screenshots/` come from a fake home folder, never a real on
 
 1. `scripts/demo-home.sh /tmp/screens/dusty` builds the folder (about 30 GB of clutter made of APFS clones, so it takes almost no real space).
 2. Start the app on it, in English: `CFFIXED_USER_HOME=/tmp/screens/dusty build/Dustbunny.app/Contents/MacOS/Dustbunny -AppleLocale en_US -AppleLanguages '(en)'`
-3. Capture one window at a time with `screencapture -x -l <window id>`, which keeps the window shadow and leaves out the pointer.
-4. Convert to WebP at 1600 px wide: `cwebp -q 88 -alpha_q 100 -resize 1600 0 shot.png -o docs/screenshots/<name>.webp`. Plain 256-colour PNGs band on the background gradient.
+   - Quit your own copy first. The demo copy shares its settings: save them before with `defaults export com.oguzsabitay.dustbunny <file>` and put them back after with `defaults import`.
+   - AI Clutter also looks in the real `/private/tmp/claude-<uid>`, whose folder names give away your projects. Hide them by passing every path in it: `-ignored '("/private/tmp/claude-501/…","…")'`.
+   - `-recentScreens '("area.junk","area.developer","area.aiClutter")'` sets the Recently used rows, `-updateChecks manual` and `-recordUsageHistory NO` keep it quiet.
+3. Capture one window at a time with `screencapture -x -l <window id>`, which keeps the window shadow and leaves out the pointer. Keep the pointer off the window, or the row under it shows its hover buttons.
+4. Convert to WebP at 1600 px wide: `cwebp -q 88 -alpha_q 100 -resize 1600 0 shot.png -o docs/screenshots/<name>.webp` (760 px for the menu bar window). Plain 256-colour PNGs band on the background gradient.
 
 Unused Apps lists the real apps in `/Applications`, so keep that screen out of shots.
