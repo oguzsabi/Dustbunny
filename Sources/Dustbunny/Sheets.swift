@@ -29,7 +29,7 @@ struct ConfirmSheet: View {
             Text("\(Bytes.format(Cleaner.totalBytes(picked))) in total")
                 .font(.rounded(14)).foregroundStyle(Theme.muted)
 
-            ScrollView {
+            SheetScroll(maxHeight: 220) {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(Area.allCases) { area in
                         let list = picked.filter { $0.area == area }
@@ -55,7 +55,6 @@ struct ConfirmSheet: View {
                 }
                 .padding(14)
             }
-            .frame(maxHeight: 220)
             .background(Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
 
             Callout(symbol: "arrow.uturn.backward.circle.fill", color: Theme.mint,
@@ -82,6 +81,19 @@ struct ConfirmSheet: View {
         .padding(26)
         .frame(width: 480)
         .background(Theme.card)
+    }
+}
+
+/// A scrolling box in a sheet: as tall as what's in it, up to `maxHeight`, then it scrolls. A plain `ScrollView`
+/// with only a `maxHeight` may be any smaller height, and a sheet that changes size squeezes it to nothing.
+struct SheetScroll<Content: View>: View {
+    let maxHeight: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ScrollView { content }
+            .frame(maxHeight: maxHeight)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

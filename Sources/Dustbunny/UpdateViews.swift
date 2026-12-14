@@ -47,12 +47,11 @@ struct UpdateSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let offer = updates.offer, !offer.notes.isEmpty, updates.state != .upToDate {
-                ScrollView {
+                SheetScroll(maxHeight: 180) {
                     Text(offer.notes).font(.rounded(12.5)).foregroundStyle(Theme.ink)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                 }
-                .frame(maxHeight: 180)
                 .padding(12)
                 .background(Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
