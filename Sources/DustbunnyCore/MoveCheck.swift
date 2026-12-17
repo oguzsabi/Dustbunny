@@ -54,6 +54,27 @@ public enum MoveCheck {
 
     public static func needsPassword(_ url: URL) -> Bool { facts(url).map(needsPassword) ?? false }
 
+    /// The facts for person `uid` in `groups`, from what `lstat` says of the item and `stat` of its folder, worked out
+    /// from owner and mode bits. For the root helper, which can't ask `access()`: for root everything is writable.
+    /// Access lists are left out: one that grants more only means the helper refuses what the person could move
+    /// alone; one that takes away means Finder's path is offered, as today.
+    public static func facts(item: stat, parent: stat, uid: uid_t, groups: Set<gid_t>) -> Facts {
+        Facts(me: uid, itemOwner: item.st_uid, parentOwner: parent.st_uid,
+              isFolder: item.st_mode & S_IFMT == S_IFDIR,
+              itemWritable: canWrite(item, uid: uid, groups: groups),
+              parentWritable: canWrite(parent, uid: uid, groups: groups),
+              parentSticky: parent.st_mode & S_ISVTX != 0,
+              systemLocked: item.st_flags & UInt32(SF_IMMUTABLE | SF_APPEND) != 0)
+    }
+
+    /// Whether the mode bits let `uid` write: the owner's bits for the owner, else the group's for a member, else
+    /// everyone's. Root isn't special here; the helper asks for the person.
+    static func canWrite(_ s: stat, uid: uid_t, groups: Set<gid_t>) -> Bool {
+        if s.st_uid == uid { return s.st_mode & S_IWUSR != 0 }
+        if groups.contains(s.st_gid) { return s.st_mode & S_IWGRP != 0 }
+        return s.st_mode & S_IWOTH != 0
+    }
+
     /// The file number of the item at `url` itself (not a link's target).
     public static func fileNumber(_ url: URL) -> UInt64? { Cleaner.fileID(url.path) }
 

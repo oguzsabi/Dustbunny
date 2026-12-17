@@ -120,4 +120,35 @@ final class MoveCheckTests: XCTestCase {
         XCTAssertEqual(MoveCheck.landed(fileID: id, in: trash)?.lastPathComponent, "iMovie 12.08.31.app")
         XCTAssertNil(MoveCheck.landed(fileID: id, in: root_.appendingPathComponent("no-trash")))
     }
+
+    // The root helper asks for the person, from owner and mode bits; root's own access never counts.
+    func testFactsForAnotherUserDontUseMyAccess() {
+        func st(_ owner: uid_t, _ group: gid_t, _ mode: mode_t) -> stat {
+            var s = stat(); s.st_uid = owner; s.st_gid = group; s.st_mode = mode; return s
+        }
+        let person: uid_t = 501, staff: gid_t = 20, admin: gid_t = 80
+        let app = st(0, 0, S_IFDIR | 0o755)
+        // /Applications: root's, group admin may write. An admin can move what's in it, a standard account can't.
+        let applications = st(0, admin, S_IFDIR | 0o775)
+        let asAdmin = MoveCheck.facts(item: app, parent: applications, uid: person, groups: [staff, admin])
+        XCTAssertTrue(asAdmin.parentWritable)
+        XCTAssertFalse(asAdmin.itemWritable)
+        XCTAssertTrue(MoveCheck.needsPassword(asAdmin), "a root-owned app folder can't move without writing to itself")
+        let asStandard = MoveCheck.facts(item: app, parent: applications, uid: person, groups: [staff])
+        XCTAssertFalse(asStandard.parentWritable)
+        XCTAssertTrue(MoveCheck.needsPassword(asStandard))
+        // The person's own folder: owner bits count, not the group's or everyone's.
+        let own = st(person, staff, S_IFDIR | 0o575)
+        XCTAssertFalse(MoveCheck.facts(item: app, parent: own, uid: person, groups: [staff]).parentWritable,
+                       "the owner may not write, though the group may")
+        let everyone = st(0, 0, S_IFDIR | 0o777 | S_ISVTX)
+        let inShared = MoveCheck.facts(item: st(0, 0, S_IFREG | 0o644), parent: everyone, uid: person, groups: [staff])
+        XCTAssertTrue(inShared.parentWritable && inShared.parentSticky)
+        XCTAssertTrue(MoveCheck.needsPassword(inShared), "someone else's file in a sticky folder")
+        // A root-owned file in the person's writable folder: they can move it alone.
+        let file = MoveCheck.facts(item: st(0, 0, S_IFREG | 0o644), parent: st(person, staff, S_IFDIR | 0o755),
+                                   uid: person, groups: [staff])
+        XCTAssertFalse(MoveCheck.needsPassword(file))
+        XCTAssertEqual(file.me, person)
+    }
 }

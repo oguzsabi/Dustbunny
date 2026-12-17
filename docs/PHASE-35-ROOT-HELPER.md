@@ -5,9 +5,10 @@ maintainer says go.** No code exists yet.
 
 ## Resume here
 
-- **Stage:** step 0 done on 2026-12-17. U3 is answered: every swap was refused (rerun below). Q2, Q3 and Q9 answered
-  (Decisions). The rerun found that recovery after a refused swap needs the app removed and installed again (Q10).
-- **Next:** the maintainer's go for step 1. (Q10 answered: A; the helper is named Dustbunny; see Decisions.)
+- **Stage:** step 1 done on 2026-12-17 (go given the same day): `DustbunnyHelperKit` and `HelperTests`, used by
+  nothing yet. Step 0 before it: every swap refused (rerun below); Q2, Q3, Q9 and Q10 answered (Decisions).
+- **Next:** step 2, the helper program, its build and signing. Choices step 1 made on its own are under Decisions,
+  marked as proposals, for the maintainer to confirm.
 - **Throwaway on the Mac now:** none. HelperProof and HelperProof2 are unregistered and removed. Left behind: a
   root-owned `/tmp/helperproof-control.txt` (gone at the next restart); five root-owned crash reports,
   `/Library/Logs/DiagnosticReports/HelperProofHelper-*.ips` (harmless; `sudo rm` them if wanted); launchd override
@@ -15,7 +16,7 @@ maintainer says go.** No code exists yet.
   approval on the Mac.
 - **Kit:** build and case scripts for HelperProof2 are in the 2026-12-17 session's scratchpad, cleared by a restart.
 - **Open questions:** none blocking.
-- **Working tree:** this file is new and `ROADMAP.md` has a Status log line; both uncommitted.
+- **Working tree:** clean after the step 1 commit.
 
 ## Proof results, rerun (step 0, U3), 2026-12-17
 
@@ -285,6 +286,7 @@ pill shows only while that is true.
 | `Sources/DustbunnyHelperKit/HelperPolicy.swift` | Checks 2 to 4 and 7, with person, home and folders passed in for tests | R2, R3, R6 |
 | `Sources/DustbunnyHelperKit/SafeMove.swift` | Checks 5 and 6 | R2, R3 |
 | `Sources/DustbunnyHelperKit/AdminTask.swift` | The fixed commands as program and arguments | R4 |
+| `Sources/DustbunnyHelperKit/VersionRatchet.swift` | Q9 A: the newest helper version that ran, in a root-only file; older helpers refuse | R6 |
 | `Sources/DustbunnyHelper/main.swift` | Listener, requirement, log, quit when idle | R1, R7, R8 |
 | `Sources/Dustbunny/Helper.swift` (new) | Register, unregister, status, calls, register again after an update | R1, R5, R9 |
 | `Sources/Dustbunny/AppModel.swift` | `HelperTrasher` when on, else `FinderTrasher`; Put back sends root-owned items to the helper | R2, R3, R9 |
@@ -362,7 +364,16 @@ as root.
 | `…testSwappedItemIsRefused`, `…testLinkInThePathIsRefused`, `…testTrashThatIsALinkIsRefused` | Check 5 |
 | `…testTakenNameIsNotOverwritten`, `…testOtherVolumeIsRefused` (opt-in, like `VolumeTests`) | R2 |
 | `PutBackPolicyTests.testEditedHistoryCantMoveOtherFiles`, `…testTakenPlaceIsRefused`, `…testNoFoldersAreMade` | R3 |
-| `AdminTaskTests.testFixedProgramsAndNoShell` | R4 |
+| `AdminTaskTests.testFixedProgramsAndNoShell`, `…testSnapshotsAreNotTheHelpers`, `…testTaskNumbersAreStable` | R4, Q2 |
+| `VersionRatchetTests` (6: first run, raise, older refused, untrustworthy record, not root's, folder a link) | Q9 |
+| `SigningRequirementTests` (the text parses, names the right code, Developer ID only; only a team ID gets in) | R7 |
+| `SafeMoveTests.testAnItemSwappedDuringTheMoveIsPutBackAndReported`, `…testMissingOrForeignTrashIsRefused`, `…testBadNamesAreRefused` | Check 5, 6 |
+
+Step 1 (2026-12-17): 37 tests in `HelperTests` (one opt-in, other volume) and
+`MoveCheckTests.testFactsForAnotherUserDontUseMyAccess`. Tests don't run as root, so in `HelperWorld` the test's own
+user stands for root and the person is a made-up user ID; the test folder is reached by its real path
+(`/private/var/…`), because the temporary folder's usual spelling goes through the `/var` link, which the moves
+refuse (that refusal has its own test). Each protection was broken once to see its test fail (list in the Status log).
 | `HelperClientTests.testOtherSignatureIsRefused` (anonymous listener in the test) | R7 |
 | `HelperClientTests.testStates`, `…testRegistersAgainAfterAnUpdate`, `…testNoFinderFallbackAfterASentRequest` | R5, R9 |
 | `CleanerFlowTests`: Put back uses the given mover, with the same checks before it | R3 |
@@ -402,6 +413,20 @@ the real, signed Dustbunny being accepted by the helper (test programs have no D
   `com.oguzsabitay.dustbunny.helper`. Activity Monitor then shows two "Dustbunny" processes, one run by root; Dustbunny's
   own lists (Quit buttons, "Part of Dustbunny") must treat the helper as part of Dustbunny and never offer to quit it.
   The look of the Login Items entry and the notification is checked in step 3.
+- 2026-12-17, maintainer: go for step 1.
+- 2026-12-17, **proposals from step 1, for the maintainer to confirm** (built this way; easy to change before step 4):
+  - The app names the item in the Trash (`trashName` in `moveToTrash`). The helper takes only one plain name (no
+    `/`, `.` or `..`), tries it, then once with the time added as Finder does, else refuses: it can't list the Trash.
+  - If what landed in the Trash isn't the item that was checked (something swapped it between check and rename),
+    the helper moves it straight back, never overwriting, and reports "it changed".
+  - Put back's destination follows the same place rule as removing: in an Applications folder only a whole app
+    directly inside, elsewhere only in the person's home under the guard. Its folder is opened before the checks,
+    which only reads.
+  - The person's write access is worked out from owner, group and mode bits (`MoveCheck.facts(item:parent:uid:groups:)`);
+    access lists are left out (see its comment). The app's own check is unchanged.
+  - Refusals are codes (`HelperRefusal`), with the app's text for each kept beside them.
+  - The ratchet compares a number the helper is given; which number (the app's build number, `CFBundleVersion`) is
+    settled in step 2. It fails closed: text that isn't a number, a link, or a file or folder others can write.
 
 ## Questions
 
