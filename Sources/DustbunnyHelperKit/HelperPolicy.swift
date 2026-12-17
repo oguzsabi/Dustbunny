@@ -23,20 +23,24 @@ public struct Person: Equatable, Sendable {
 
     /// From macOS's user database, or nil for a user ID it doesn't know or one without a usable home.
     public static func lookup(uid: uid_t) -> Person? {
-        var pw = passwd(), result: UnsafeMutablePointer<passwd>?
+        // The name and home point into `buffer`, so everything that reads them stays inside its lifetime.
         var buffer = [CChar](repeating: 0, count: 16_384)
-        guard getpwuid_r(uid, &pw, &buffer, buffer.count, &result) == 0, result != nil,
-              let namePtr = pw.pw_name, let homePtr = pw.pw_dir else { return nil }
-        guard let home = realPath(String(cString: homePtr)) else { return nil }
-        var count: Int32 = 64
-        var groups = [Int32](repeating: 0, count: Int(count))
-        while getgrouplist(namePtr, Int32(bitPattern: pw.pw_gid), &groups, &count) == -1 {
-            guard count < 4096 else { return nil }
-            count *= 2
-            groups = [Int32](repeating: 0, count: Int(count))
+        return buffer.withUnsafeMutableBufferPointer { raw -> Person? in
+            guard let base = raw.baseAddress else { return nil }
+            var pw = passwd(), result: UnsafeMutablePointer<passwd>?
+            guard getpwuid_r(uid, &pw, base, raw.count, &result) == 0, result != nil,
+                  let namePtr = pw.pw_name, let homePtr = pw.pw_dir,
+                  let home = realPath(String(cString: homePtr)) else { return nil }
+            var count: Int32 = 64
+            var groups = [Int32](repeating: 0, count: Int(count))
+            while getgrouplist(namePtr, Int32(bitPattern: pw.pw_gid), &groups, &count) == -1 {
+                guard count < 4096 else { return nil }
+                count *= 2
+                groups = [Int32](repeating: 0, count: Int(count))
+            }
+            return Person(uid: uid, groups: Set(groups.prefix(Int(count)).map { gid_t(bitPattern: $0) } + [pw.pw_gid]),
+                          home: URL(fileURLWithPath: home, isDirectory: true))
         }
-        return Person(uid: uid, groups: Set(groups.prefix(Int(count)).map { gid_t(bitPattern: $0) } + [pw.pw_gid]),
-                      home: URL(fileURLWithPath: home, isDirectory: true))
     }
 
     /// The path with every link resolved, `/private` kept (Foundation drops it, which the no-follow moves refuse).
@@ -57,10 +61,22 @@ public struct HelperPolicy: Sendable {
     public let protectedOwner: uid_t
     /// Who the Trash must belong to: the person. Tests, whose made-up person owns nothing, pass their own user ID.
     public let trashOwner: uid_t
+    /// The Dustbunny app the helper sits in, which it never removes. The helper reads it from its own bundle.
+    public let ownApp: FileID
 
-    public init(person: Person, applicationFolders: [URL], protectedOwner: uid_t = 0, trashOwner: uid_t? = nil) {
+    /// An item on disk: its device and file number.
+    public struct FileID: Equatable, Sendable {
+        public let device: Int64
+        public let fileNumber: UInt64
+        public init(device: Int64, fileNumber: UInt64) { self.device = device; self.fileNumber = fileNumber }
+        public init(_ s: stat) { self.init(device: Int64(s.st_dev), fileNumber: UInt64(s.st_ino)) }
+    }
+
+    public init(person: Person, applicationFolders: [URL], ownApp: FileID, protectedOwner: uid_t = 0,
+                trashOwner: uid_t? = nil) {
         self.person = person
         self.applicationFolders = applicationFolders
+        self.ownApp = ownApp
         self.protectedOwner = protectedOwner
         self.trashOwner = trashOwner ?? person.uid
     }
@@ -81,16 +97,16 @@ public struct HelperPolicy: Sendable {
     }
 
     /// May the item at `url` (read through handles: `item` with `lstat`, `parent` its folder) go to the Trash for
-    /// this person? `bundleID` is the app's, when it is one.
-    public func checkMove(_ url: URL, item: stat, parent: stat, bundleID: String?) -> HelperRefusal? {
+    /// this person?
+    public func checkMove(_ url: URL, item: stat, parent: stat) -> HelperRefusal? {
         guard person.isAdmin else { return .notAdmin }
+        if FileID(item) == ownApp { return .isDustbunny }
         if let refusal = checkPlace(url) { return refusal }
         if item.st_flags & UInt32(SF_RESTRICTED) != 0 { return .systemProtected }
         if item.st_flags & UInt32(SF_IMMUTABLE | SF_APPEND) != 0 { return .systemLocked }
         guard item.st_uid == protectedOwner else { return .notRootOwned }
         let facts = MoveCheck.facts(item: item, parent: parent, uid: person.uid, groups: person.groups)
         guard MoveCheck.needsPassword(facts) else { return .notProtected }
-        if bundleID == HelperNames.appBundleID { return .isDustbunny }
         return nil
     }
 

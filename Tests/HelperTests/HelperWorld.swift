@@ -18,6 +18,10 @@ struct HelperWorld {
 
     /// A user ID nobody on the Mac has.
     static let personUID: uid_t = 4_000_123
+    /// Stands for "the helper's own app" where no test needs it: no item has this file number.
+    static let noApp = HelperPolicy.FileID(device: -1, fileNumber: 0)
+    /// The app the helper sits in, which it never removes.
+    var ownApp = HelperWorld.noApp
 
     init(admin: Bool = true) throws {
         let base = fm.temporaryDirectory.appendingPathComponent("dustbunny-helper-\(UUID().uuidString)")
@@ -34,7 +38,7 @@ struct HelperWorld {
     }
 
     var policy: HelperPolicy {
-        HelperPolicy(person: person, applicationFolders: [apps], protectedOwner: me, trashOwner: me)
+        HelperPolicy(person: person, applicationFolders: [apps], ownApp: ownApp, protectedOwner: me, trashOwner: me)
     }
 
     var mover: SafeMove {

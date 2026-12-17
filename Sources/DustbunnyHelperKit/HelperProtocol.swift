@@ -82,6 +82,10 @@ public enum HelperRefusal: Int32, Error, Sendable, CaseIterable {
     case badName = 21
     /// The move itself failed (an error from macOS).
     case failed = 22
+    /// The path isn't spelled exactly as the folder that was opened (`..`, `.`, a doubled slash, other letter case).
+    case oddPath = 23
+    /// Something else took the item's place during the move, and it couldn't be moved back.
+    case swappedAndStuck = 24
 
     /// What the app says, in its own words.
     public var explanation: String {
@@ -109,6 +113,8 @@ public enum HelperRefusal: Int32, Error, Sendable, CaseIterable {
         case .versionFileUnsafe: return "Dustbunny's helper can't trust its own records, so it does nothing."
         case .badName: return "Dustbunny couldn't name it in the Trash."
         case .failed: return "macOS didn't allow the move."
+        case .oddPath: return "Dustbunny was given an unusual path for it, so it left it alone."
+        case .swappedAndStuck: return "Something else took its place while it moved and couldn't be moved back. Check your Trash and where it was."
         }
     }
 }

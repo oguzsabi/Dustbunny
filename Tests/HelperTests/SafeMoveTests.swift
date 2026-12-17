@@ -80,7 +80,7 @@ final class SafeMoveTests: XCTestCase {
 
     func testMissingOrForeignTrashIsRefused() throws {
         let app = try world.app("iMovie.app")
-        let someoneElses = SafeMove(policy: HelperPolicy(person: world.person, applicationFolders: [world.apps],
+        let someoneElses = SafeMove(policy: HelperPolicy(person: world.person, applicationFolders: [world.apps], ownApp: HelperWorld.noApp,
                                                      protectedOwner: world.me, trashOwner: 0))
         XCTAssertEqual(toTrash(app, mover: someoneElses), .failure(.trashUnusable), "a Trash that isn't the person's")
         try FileManager.default.removeItem(at: world.trash)
@@ -111,9 +111,56 @@ final class SafeMoveTests: XCTestCase {
         let gone = world.apps.appendingPathComponent("Gone.app")
         XCTAssertEqual(toTrash(gone, id: (1, 1)), .failure(.gone))
         let standard = SafeMove(policy: HelperPolicy(person: Person(uid: HelperWorld.personUID, groups: [20], home: world.home),
-                                                     applicationFolders: [world.apps], protectedOwner: world.me,
-                                                     trashOwner: world.me))
+                                                     applicationFolders: [world.apps], ownApp: HelperWorld.noApp,
+                                                     protectedOwner: world.me, trashOwner: world.me))
         XCTAssertEqual(toTrash(try world.app("Pages.app"), mover: standard), .failure(.notAdmin))
+    }
+
+    func testNeverDustbunnyItself() throws {
+        let own = try world.app("Dustbunny.app")
+        var w: HelperWorld = world
+        w.ownApp = try XCTUnwrap(world.id(own).map { HelperPolicy.FileID(device: $0.device, fileNumber: $0.fileNumber) })
+        XCTAssertEqual(toTrash(own, mover: w.mover), .failure(.isDustbunny))
+        // Renamed, it's still itself.
+        let renamed = world.apps.appendingPathComponent("Cleaner.app")
+        try FileManager.default.moveItem(at: own, to: renamed)
+        XCTAssertEqual(toTrash(renamed, mover: w.mover), .failure(.isDustbunny))
+        XCTAssertTrue(world.exists(renamed))
+    }
+
+    /// If what arrived can't be moved back either (its place was taken at once), the helper says so plainly.
+    func testASwapThatCantBeUndoneIsReported() throws {
+        let app = try world.app("iMovie.app")
+        let checked = try XCTUnwrap(world.id(app))
+        let w: HelperWorld = world
+        var mover = w.mover
+        mover.beforeRename = {
+            try? FileManager.default.moveItem(at: app, to: w.elsewhere.appendingPathComponent("moved.app"))
+            _ = try? w.app("iMovie.app")
+        }
+        mover.afterRename = { _ = try? w.app("iMovie.app") }
+        XCTAssertEqual(toTrash(app, id: (checked.device, checked.fileNumber), mover: mover), .failure(.swappedAndStuck))
+    }
+
+    /// The request is judged by the folder actually opened, so another spelling of a place can't slip past the
+    /// rules: `..` in the middle, `.`, a doubled slash or other letter case.
+    func testOnlyTheExactSpellingIsJudgedAndMoved() throws {
+        let nested = try world.app("Nested.app", in: world.apps.appendingPathComponent("Utilities"))
+        let plainFolder = world.apps.appendingPathComponent("Utilities")
+        let detour = world.home.path + "/../" + world.apps.lastPathComponent
+        let spellings = [detour + "/Utilities/Nested.app", detour + "/Utilities",
+                         world.apps.path + "/./Utilities/Nested.app", world.apps.path + "//Utilities/Nested.app",
+                         world.root.path + "/APPLICATIONS/Utilities/Nested.app"]
+        for spelling in spellings {
+            let target = spelling.hasSuffix("Utilities") ? plainFolder : nested
+            XCTAssertNotNil(toTrash(URL(fileURLWithPath: spelling), name: target.lastPathComponent, id: world.id(target)).refusal,
+                            spelling)
+            XCTAssertTrue(world.exists(target), spelling)
+        }
+        let app = try world.app("iMovie.app")
+        let odd = world.home.path + "/../" + world.apps.lastPathComponent + "/iMovie.app"
+        XCTAssertNotNil(toTrash(URL(fileURLWithPath: odd), name: "iMovie.app", id: world.id(app)).refusal)
+        XCTAssertTrue(world.exists(app), "even an allowed item, spelled another way")
     }
 
     func testBadNamesAreRefused() throws {
@@ -134,7 +181,7 @@ final class SafeMoveTests: XCTestCase {
         let folder = URL(fileURLWithPath: Person.realPath(volume)!).appendingPathComponent("helper-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         let app = try world.app("Far.app", in: folder)
-        let mover = SafeMove(policy: HelperPolicy(person: world.person, applicationFolders: [world.apps, folder],
+        let mover = SafeMove(policy: HelperPolicy(person: world.person, applicationFolders: [world.apps, folder], ownApp: HelperWorld.noApp,
                                                   protectedOwner: world.me, trashOwner: world.me))
         XCTAssertEqual(toTrash(app, mover: mover), .failure(.otherVolume))
         XCTAssertTrue(world.exists(app))

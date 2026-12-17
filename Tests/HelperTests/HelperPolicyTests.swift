@@ -12,62 +12,64 @@ final class HelperPolicyTests: XCTestCase {
     override func tearDown() { world.remove() }
 
     private func policy(_ person: Person? = nil) -> HelperPolicy {
-        HelperPolicy(person: person ?? world.person, applicationFolders: [world.apps], protectedOwner: 0)
+        HelperPolicy(person: person ?? world.person, applicationFolders: [world.apps], ownApp: HelperWorld.noApp, protectedOwner: 0)
     }
 
     private var appURL: URL { world.apps.appendingPathComponent("iMovie.app") }
 
     func testARootOwnedAppTheAdminCantMoveIsAccepted() {
-        XCTAssertNil(policy().checkMove(appURL, item: rootApp, parent: rootDir, bundleID: "com.apple.iMovieApp"))
+        XCTAssertNil(policy().checkMove(appURL, item: rootApp, parent: rootDir))
     }
 
     func testOnlyRootOwnedProtectedItems() {
         // Someone else's (not root's) item: refused, even where the person can't reach it.
         let someoneElses = madeUpStat(owner: 501, mode: S_IFDIR | 0o755)
-        XCTAssertEqual(policy().checkMove(appURL, item: someoneElses, parent: rootDir, bundleID: nil), .notRootOwned)
+        XCTAssertEqual(policy().checkMove(appURL, item: someoneElses, parent: rootDir), .notRootOwned)
         // The person's own: refused (Clean up moves it).
         let own = madeUpStat(owner: world.person.uid, mode: S_IFDIR | 0o755)
-        XCTAssertEqual(policy().checkMove(appURL, item: own, parent: rootDir, bundleID: nil), .notRootOwned)
+        XCTAssertEqual(policy().checkMove(appURL, item: own, parent: rootDir), .notRootOwned)
         // Root's file in a folder the person may write to: they can move it alone, so no helper.
         let file = world.home.appendingPathComponent("Downloads/made-with-sudo.log")
         let rootFile = madeUpStat(owner: 0, mode: S_IFREG | 0o644)
         let personsFolder = madeUpStat(owner: world.person.uid, mode: S_IFDIR | 0o755)
-        XCTAssertEqual(policy().checkMove(file, item: rootFile, parent: personsFolder, bundleID: nil), .notProtected)
+        XCTAssertEqual(policy().checkMove(file, item: rootFile, parent: personsFolder), .notProtected)
         // A root-owned folder there can't move without write access to itself (its ".." changes): accepted.
         let rootFolder = madeUpStat(owner: 0, mode: S_IFDIR | 0o755)
-        XCTAssertNil(policy().checkMove(file, item: rootFolder, parent: personsFolder, bundleID: nil))
+        XCTAssertNil(policy().checkMove(file, item: rootFolder, parent: personsFolder))
     }
 
     func testOnlyWholeAppsInApplications() {
         let p = policy()
         let inside = appURL.appendingPathComponent("Contents/MacOS/iMovie")
-        XCTAssertEqual(p.checkMove(inside, item: rootApp, parent: rootApp, bundleID: nil), .notWholeApp)
+        XCTAssertEqual(p.checkMove(inside, item: rootApp, parent: rootApp), .notWholeApp)
         let notAnApp = world.apps.appendingPathComponent("Utilities")
-        XCTAssertEqual(p.checkMove(notAnApp, item: rootApp, parent: rootDir, bundleID: nil), .notWholeApp)
+        XCTAssertEqual(p.checkMove(notAnApp, item: rootApp, parent: rootDir), .notWholeApp)
         let nested = world.apps.appendingPathComponent("Utilities/Thing.app")
-        XCTAssertEqual(p.checkMove(nested, item: rootApp, parent: rootDir, bundleID: nil), .notWholeApp)
+        XCTAssertEqual(p.checkMove(nested, item: rootApp, parent: rootDir), .notWholeApp)
         XCTAssertEqual(p.checkPlace(world.apps), .outsideGuard, "the Applications folder itself")
         XCTAssertNil(p.checkPlace(world.apps.appendingPathComponent("Pages.APP")))
     }
 
     func testNeverDustbunnyItself() {
         let own = world.apps.appendingPathComponent("Dustbunny.app")
-        XCTAssertEqual(policy().checkMove(own, item: rootApp, parent: rootDir, bundleID: HelperNames.appBundleID),
-                       .isDustbunny)
+        let itself = HelperPolicy(person: world.person, applicationFolders: [world.apps],
+                                  ownApp: HelperPolicy.FileID(rootApp), protectedOwner: 0)
+        XCTAssertEqual(itself.checkMove(own, item: rootApp, parent: rootDir), .isDustbunny)
+        XCTAssertNil(policy().checkMove(own, item: rootApp, parent: rootDir), "another app with that name")
     }
 
     func testLockedAndSystemItemsStay() {
         let locked = madeUpStat(owner: 0, mode: S_IFDIR | 0o755, flags: UInt32(SF_IMMUTABLE))
-        XCTAssertEqual(policy().checkMove(appURL, item: locked, parent: rootDir, bundleID: nil), .systemLocked)
+        XCTAssertEqual(policy().checkMove(appURL, item: locked, parent: rootDir), .systemLocked)
         let appendOnly = madeUpStat(owner: 0, mode: S_IFDIR | 0o755, flags: UInt32(SF_APPEND))
-        XCTAssertEqual(policy().checkMove(appURL, item: appendOnly, parent: rootDir, bundleID: nil), .systemLocked)
+        XCTAssertEqual(policy().checkMove(appURL, item: appendOnly, parent: rootDir), .systemLocked)
         let sip = madeUpStat(owner: 0, mode: S_IFDIR | 0o755, flags: UInt32(SF_RESTRICTED))
-        XCTAssertEqual(policy().checkMove(appURL, item: sip, parent: rootDir, bundleID: nil), .systemProtected)
+        XCTAssertEqual(policy().checkMove(appURL, item: sip, parent: rootDir), .systemProtected)
     }
 
     func testStandardAccountIsRefused() {
         let standard = Person(uid: world.person.uid, groups: [20], home: world.home)
-        XCTAssertEqual(policy(standard).checkMove(appURL, item: rootApp, parent: rootDir, bundleID: nil), .notAdmin)
+        XCTAssertEqual(policy(standard).checkMove(appURL, item: rootApp, parent: rootDir), .notAdmin)
         let trashed = world.trash.appendingPathComponent("iMovie.app")
         XCTAssertEqual(policy(standard).checkPutBack(trashed: trashed, item: rootApp, fileNumber: 1, destination: appURL),
                        .notAdmin)

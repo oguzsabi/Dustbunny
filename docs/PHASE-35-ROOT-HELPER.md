@@ -228,7 +228,7 @@ destination path and the helper checks that one path, never a listing.
 ### Requests the helper accepts
 
 1. `version` → a protocol number.
-2. `moveToTrash(path, device, fileNumber)` → where it landed, or a refusal code.
+2. `moveToTrash(path, device, fileNumber, trashName)` → where it landed, or a refusal code.
 3. `putBack(trashedPath, originalPath, fileNumber)` → done, or a refusal code.
 4. `run(task)`, where task is one of the fixed cases. No text, path or argument comes with it.
 
@@ -369,7 +369,7 @@ as root.
 | `SigningRequirementTests` (the text parses, names the right code, Developer ID only; only a team ID gets in) | R7 |
 | `SafeMoveTests.testAnItemSwappedDuringTheMoveIsPutBackAndReported`, `…testMissingOrForeignTrashIsRefused`, `…testBadNamesAreRefused` | Check 5, 6 |
 
-Step 1 (2026-12-17): 37 tests in `HelperTests` (one opt-in, other volume) and
+Step 1 (2026-12-17): 43 tests in `HelperTests` (one opt-in, other volume) and
 `MoveCheckTests.testFactsForAnotherUserDontUseMyAccess`. Tests don't run as root, so in `HelperWorld` the test's own
 user stands for root and the person is a made-up user ID; the test folder is reached by its real path
 (`/private/var/…`), because the temporary folder's usual spelling goes through the `/var` link, which the moves
@@ -425,8 +425,17 @@ the real, signed Dustbunny being accepted by the helper (test programs have no D
   - The person's write access is worked out from owner, group and mode bits (`MoveCheck.facts(item:parent:uid:groups:)`);
     access lists are left out (see its comment). The app's own check is unchanged.
   - Refusals are codes (`HelperRefusal`), with the app's text for each kept beside them.
-  - The ratchet compares a number the helper is given; which number (the app's build number, `CFBundleVersion`) is
-    settled in step 2. It fails closed: text that isn't a number, a link, or a file or folder others can write.
+  - The ratchet compares a number the helper is given. Step 2 must compile that number into the signed helper as a
+    constant: the app's `Info.plist` can be edited by the person, so reading it at run time would defeat Q9 A. It
+    fails closed: text that isn't a number, a link, or a file or folder others can write.
+  - A path must be spelled exactly as macOS names the folder that was opened (`F_GETPATH` on the handle, plus the
+    name); anything else (`..` or `.` inside, a doubled slash, other letter case) is refused as an unusual path,
+    for moving and for Put back. The app sends real paths, so nothing it does today is refused.
+  - "Never Dustbunny itself" compares the item's device and file number with the app the helper sits in, which
+    the helper reads from its own bundle in step 2; a renamed copy is still itself, another app named Dustbunny
+    is not.
+  - If something swapped in during a move can't be moved back either, the helper says so with its own code
+    (`swappedAndStuck`) instead of "it changed".
 
 ## Questions
 
