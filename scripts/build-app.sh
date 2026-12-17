@@ -17,6 +17,9 @@ BUNDLE_ID="com.oguzsabitay.dustbunny"
 HELPER_LABEL="${BUNDLE_ID}.helper"
 grep -q "\"$HELPER_LABEL\"" Sources/DustbunnyHelperKit/HelperProtocol.swift \
   || { echo "HelperProtocol.swift doesn't name $HELPER_LABEL"; exit 1; }
+# The helper's version (for its downgrade check) is compiled in and must be the app's.
+grep -q "currentVersion = \"$VERSION\"" Sources/DustbunnyHelperKit/VersionRatchet.swift \
+  || { echo "Set VersionRatchet.currentVersion to $VERSION (docs/RELEASING.md step 1)"; exit 1; }
 
 ARCH_ARGS=()
 if [[ "${UNIVERSAL:-0}" == "1" ]]; then ARCH_ARGS=(--arch arm64 --arch x86_64); fi
