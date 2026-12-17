@@ -28,6 +28,8 @@ public struct Failure: Codable, Hashable, Sendable {
     public let title: String
     public let path: String
     public let reason: String
+    /// Stayed because its app was open: quitting it and trying again can work. Missing in older history.
+    public var appWasOpen: Bool? = nil
 }
 
 public struct CleanupSession: Codable, Identifiable, Hashable, Sendable {
@@ -83,7 +85,8 @@ public struct Cleaner: Sendable {
                 continue
             }
             if let app = blockedBy(f) {
-                failures.append(Failure(title: f.title, path: f.url.path, reason: "\(app) is open. Quit it and try again."))
+                failures.append(Failure(title: f.title, path: f.url.path, reason: "\(app) is open. Quit it and try again.",
+                                        appWasOpen: true))
                 stayed.insert(PathGuard.resolveParent(f.url).path)
                 continue
             }

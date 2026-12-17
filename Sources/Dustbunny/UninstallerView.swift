@@ -143,12 +143,13 @@ struct AppRow: View {
         let picked = model.selected.contains(app.id)
         let traces = u.traces[app.id]
         // The same check the pick makes, so a row that can't be picked always says why.
-        let blocked = model.blockedBy(model.uninstallFinding(app))
-        let protected = blocked == nil && model.needsPassword(app.url)
+        let openApps = model.openApps(for: model.uninstallFinding(app))
+        let blocked = !openApps.isEmpty
+        let protected = !blocked && model.needsPassword(app.url)
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 PickButton(picked: picked, name: app.name, tint: Theme.sky, size: 20,
-                           disabled: traces == nil || blocked != nil || protected) {
+                           disabled: traces == nil || blocked || protected) {
                     if let traces { model.toggleUninstall(app, traces: traces) }
                 }
 
@@ -158,9 +159,8 @@ struct AppRow: View {
                         Text(app.name).font(.rounded(14, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
                         if let v = app.version { Text(v).font(.rounded(11)).foregroundStyle(Theme.muted) }
                     }
-                    if let blocked {
-                        Label("Quit \(blocked) first", systemImage: "hand.raised.fill")
-                            .font(.rounded(12, .semibold)).foregroundStyle(Theme.peach)
+                    if blocked {
+                        OpenAppNote(apps: openApps)
                     } else if protected {
                         ProtectedNote(finding: model.uninstallFinding(app), findData: { model.movableData(of: app, traces: traces ?? []) })
                     } else if let used = u.lastUsed[app.id] {

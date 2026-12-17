@@ -211,6 +211,8 @@ final class AppModel {
             if showConfirm && !oldValue { confirmShown = Set(selectedFindings.map(\.id)) }
             // The box is off again the next time: what it picked was for this confirm only.
             if !showConfirm && !pickedByBox.isEmpty { selected.subtract(pickedByBox); pickedByBox = [] }
+            // Picks whose app opened meanwhile were kept for the confirm's list only.
+            if !showConfirm && oldValue { setRunning(running) }
         }
     }
     /// What the confirm's "Also move its data" box picked, apart from files the person picked one by one.
@@ -229,6 +231,7 @@ final class AppModel {
     private let store: HistoryStore
     let spaceMap = SpaceMapModel()
     let uninstaller = UninstallerModel()
+    let closer = AppCloser()
     let duplicates = CopiesModel(kind: .duplicates, home: AppModel.home)
     let similar = CopiesModel(kind: .similar, home: AppModel.home)
     /// Home and the Applications folders don't change while the app runs, so one guard does.
@@ -262,12 +265,21 @@ final class AppModel {
         NSWorkspace.shared.runningApplications.compactMap { app in
             guard let bid = app.bundleIdentifier else { return nil }
             return RunningApp(bundleID: bid, name: app.localizedName ?? bid,
-                              isExtension: app.bundleURL?.pathExtension.lowercased() == "appex")
+                              isExtension: app.bundleURL?.pathExtension.lowercased() == "appex", pid: app.processIdentifier,
+                              canQuit: app.processIdentifier != getpid() && app.bundleURL?.path.hasPrefix("/System/Library/") != true)
         }
     }
 
     func refreshRunning() {
-        running = AppModel.runningApps()
+        setRunning(AppModel.runningApps())
+    }
+
+    func setRunning(_ apps: [RunningApp]) {
+        running = apps
+        closer.keep(apps)
+        // While the confirm or its result is up nothing leaves its list unseen: it says which app is open, with a
+        // button to quit it. What's still open when it's time to move stays; `Cleaner` asks macOS for each item.
+        guard !showConfirm else { return }
         // An app opened since it was picked can't be cleaned now.
         let byID = Dictionary(allFindings.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         selected = selected.filter { id in byID[id].map { pickLock($0) == nil } ?? false }
@@ -325,9 +337,24 @@ final class AppModel {
     /// and they can't be quit. The app itself and its menu bar helpers still have to be. For everything else
     /// (caches, logs, browser data) an extension counts as its app being open.
     nonisolated static func blockingApp(for f: Finding, running: [RunningApp]) -> String? {
+        RunningAppMatcher.blockingApp(for: f.ownerHints, running: thatCount(for: f, running))
+    }
+
+    private nonisolated static func thatCount(for f: Finding, _ running: [RunningApp]) -> [RunningApp] {
         let removesApp = f.url.pathExtension.lowercased() == "app"
             || [ManualRule.uninstall, ManualRule.removedApp, ManualRule.orphans].contains(f.ruleID)
-        return RunningAppMatcher.blockingApp(for: f.ownerHints, running: removesApp ? running.filter { !$0.isExtension } : running)
+        return removesApp ? running.filter { !$0.isExtension } : running
+    }
+
+    /// Every open app that keeps `f` from moving, for the row's Quit button.
+    func openApps(for f: Finding) -> [RunningApp] {
+        RunningAppMatcher.blockingApps(for: f.ownerHints, running: AppModel.thatCount(for: f, running))
+    }
+
+    /// The same for several finds, each app once.
+    func openApps(for list: [Finding]) -> [RunningApp] {
+        var seen = Set<RunningApp>()
+        return list.flatMap(openApps(for:)).filter { seen.insert($0).inserted }
     }
 
     /// The open app that blocks `f`, asked of macOS right now (right before each move), not the cached list.
@@ -404,13 +431,18 @@ final class AppModel {
         extra.removeAll { $0.area == area && ids.contains($0.id) }
     }
 
+    /// Something in the Space Map as a thing to move.
+    func spaceFinding(_ node: SpaceNode) -> Finding {
+        Finding(ruleID: ManualRule.spaceMap, area: .spaceMap, url: node.url, title: node.name,
+                detail: node.url.tildePath(home: home), bytes: node.bytes, safety: .review,
+                ownerHints: SpaceMapOwners.hints(for: node.url, home: home))
+    }
+
     /// Picks or unpicks something in the Space Map.
     func toggleSpaceItem(_ node: SpaceNode) {
         let id = node.url.path
         if selected.contains(id) { return unpick([id], in: .spaceMap) }
-        let finding = Finding(ruleID: ManualRule.spaceMap, area: .spaceMap, url: node.url, title: node.name,
-                              detail: node.url.tildePath(home: home), bytes: node.bytes, safety: .review,
-                              ownerHints: SpaceMapOwners.hints(for: node.url, home: home))
+        let finding = spaceFinding(node)
         // An open app's folder can't be picked; it would only be dropped again before Clean.
         guard trashRefusal(node.url) == nil, pickLock(finding) == nil else { return }
         // Picking a folder replaces anything already picked inside it.
@@ -498,10 +530,11 @@ final class AppModel {
         confirmPicks.filter { uninstallData[$0.id]?.isEmpty == false }
     }
 
-    /// The data of those apps that can move now (not locked, nor hidden with "never show").
+    /// The data of those apps that can move (not protected by macOS, nor hidden with "never show"). An open app
+    /// doesn't take it off: the confirm says so, and offers to quit it.
     var confirmData: [Finding] {
         let paths = confirmApps.reduce(into: Set<String>()) { $0.formUnion(uninstallData[$1.id] ?? []) }
-        return extra.filter { $0.area == .uninstall && paths.contains($0.id) && !ignored.contains($0.id) && pickLock($0) == nil }
+        return extra.filter { $0.area == .uninstall && paths.contains($0.id) && !ignored.contains($0.id) && !needsPassword($0.url) }
     }
 
     /// The confirm's "Also move its data" box: off until the person ticks it. What it adds or takes away shows in
@@ -792,6 +825,22 @@ final class AppModel {
         cleaning = false
         refreshDisk()
         showResult = true
+    }
+
+    /// What stayed in the last clean because an app was open (its data too, as that follows the app), still
+    /// picked, so it can be tried again.
+    var retryable: [Finding] {
+        guard let s = lastSession, s.failures.contains(where: { $0.appWasOpen == true }) else { return [] }
+        let stayed = Set(s.failures.map(\.path))
+        return confirmPicks.filter { stayed.contains($0.id) }
+    }
+
+    /// Back from the result to the confirm, with only what stayed: nothing moves until it's agreed to again.
+    func retryStayed() {
+        let ids = Set(retryable.map(\.id))
+        guard !ids.isEmpty else { return }
+        confirmShown = ids
+        showResult = false
     }
 
     func restore(_ session: CleanupSession) {

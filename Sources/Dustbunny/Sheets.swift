@@ -22,6 +22,8 @@ struct ConfirmSheet: View {
     var body: some View {
         let picked = model.confirmPicks
         let review = picked.filter { $0.safety == .review }
+        let openApps = model.openApps(for: picked)
+        let locked = openApps.isEmpty ? 0 : picked.filter { model.blockedBy($0) != nil }.count
         VStack(spacing: 16) {
             DustBunny(mood: .calm, size: 80)
             Text("Move \(picked.count) item\(picked.count == 1 ? "" : "s") to the Trash?")
@@ -63,6 +65,11 @@ struct ConfirmSheet: View {
             }
             .background(Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
 
+            if !openApps.isEmpty {
+                OpenAppBox(apps: openApps, text: locked == picked.count ? "Nothing here can move until \(openApps.count == 1 ? "it's" : "they're") closed."
+                    : "\(locked) of these will stay until \(openApps.count == 1 ? "it's" : "they're") closed.")
+            }
+
             if !model.confirmData.isEmpty { AppDataBox() }
 
             Callout(symbol: "arrow.uturn.backward.circle.fill", color: Theme.mint,
@@ -84,11 +91,28 @@ struct ConfirmSheet: View {
                 }
                 .buttonStyle(BubbleButtonStyle())
                 .keyboardShortcut(.defaultAction)
+                .disabled(picked.isEmpty || locked == picked.count)
             }
         }
         .padding(26)
         .frame(width: 480)
         .background(Theme.card)
+    }
+}
+
+/// An app in the way, in the confirm and the result, with the button to quit it.
+struct OpenAppBox: View {
+    let apps: [RunningApp]
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            OpenAppNote(apps: apps)
+            Text(text).font(.rounded(12)).foregroundStyle(Theme.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Theme.peach.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -192,6 +216,19 @@ struct ResultSheet: View {
                 .font(.rounded(13, .semibold))
                 .padding(12)
                 .background(Theme.peach.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+            }
+
+            let retry = model.retryable
+            if !retry.isEmpty {
+                let openApps = model.openApps(for: retry)
+                if openApps.isEmpty {
+                    Button { model.retryStayed() } label: {
+                        Label("Try the \(retry.count == 1 ? "one" : "\(retry.count)") that stayed again", systemImage: "arrow.clockwise")
+                    }
+                    .buttonStyle(SoftButtonStyle(tint: Theme.peach))
+                } else {
+                    OpenAppBox(apps: openApps, text: "Once \(openApps.count == 1 ? "it's" : "they're") closed you can try what stayed again.")
+                }
             }
 
             HStack {

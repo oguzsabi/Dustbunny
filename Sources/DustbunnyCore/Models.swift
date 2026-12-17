@@ -121,13 +121,19 @@ public struct RunningApp: Sendable, Hashable {
     /// A background extension (Finder, widget, share) that macOS runs on its own, not an app you opened. There's
     /// no way to quit one like an app, and it can keep running while its app is closed.
     public let isExtension: Bool
+    /// Its process, to ask it to quit.
+    public let pid: Int32?
+    /// Whether Dustbunny offers to quit it: not Dustbunny itself, an extension, or a part of macOS like Finder.
+    public let canQuit: Bool
     /// Lowercased once here: the matcher runs for every row on every redraw.
     let lowerBundleID: String
     let lowerName: String
-    public init(bundleID: String, name: String, isExtension: Bool = false) {
+    public init(bundleID: String, name: String, isExtension: Bool = false, pid: Int32? = nil, canQuit: Bool = false) {
         self.bundleID = bundleID
         self.name = name
         self.isExtension = isExtension
+        self.pid = pid
+        self.canQuit = canQuit && pid != nil && !isExtension
         lowerBundleID = bundleID.lowercased()
         lowerName = name.lowercased()
     }
@@ -138,22 +144,33 @@ public enum RunningAppMatcher {
     public static func blockingApp(for hints: [String], running: [RunningApp]) -> String? {
         for raw in hints {
             let hint = raw.lowercased()
-            guard hint.count >= 3 else { continue }
-            for app in running {
-                let bid = app.lowerBundleID
-                let name = app.lowerName
-                if bid == hint || bid.hasPrefix(hint + ".") || hint.hasPrefix(bid + ".") { return app.name }
-                // Short names ("Pen") only match whole words at the start ("pen-updater").
-                if name.count >= 3 && (name == hint || ["-", ".", " ", "_"].contains(where: { hint.hasPrefix(name + $0) })) {
-                    return app.name
-                }
-                // Longer names match inside each other only at a word start, so "Code" (VS Code) doesn't
-                // match "com.apple.dt.Xcode" while "Spotify" still matches "com.example.SpotifyHelper".
-                if hint.count >= 4 && name.count >= 4
-                    && (startsWord(app.name, in: raw) || startsWord(raw, in: app.name)) { return app.name }
-            }
+            if let app = running.first(where: { matches(raw, hint, $0) }) { return app.name }
         }
         return nil
+    }
+
+    /// Every running app that owns one of the hints, the one `blockingApp` names first: all of them have to quit.
+    public static func blockingApps(for hints: [String], running: [RunningApp]) -> [RunningApp] {
+        var out: [RunningApp] = []
+        for raw in hints {
+            let hint = raw.lowercased()
+            for app in running where matches(raw, hint, app) && !out.contains(app) { out.append(app) }
+        }
+        return out
+    }
+
+    /// `hint` is `raw` in lowercase.
+    private static func matches(_ raw: String, _ hint: String, _ app: RunningApp) -> Bool {
+        guard hint.count >= 3 else { return false }
+        let bid = app.lowerBundleID, name = app.lowerName
+        if bid == hint || bid.hasPrefix(hint + ".") || hint.hasPrefix(bid + ".") { return true }
+        // Short names ("Pen") only match whole words at the start ("pen-updater").
+        if name.count >= 3 && (name == hint || ["-", ".", " ", "_"].contains(where: { hint.hasPrefix(name + $0) })) {
+            return true
+        }
+        // Longer names match inside each other only at a word start, so "Code" (VS Code) doesn't
+        // match "com.apple.dt.Xcode" while "Spotify" still matches "com.example.SpotifyHelper".
+        return hint.count >= 4 && name.count >= 4 && (startsWord(app.name, in: raw) || startsWord(raw, in: app.name))
     }
 
     /// True when `needle` appears in `text`, ignoring case, at a word start: the beginning, after a character

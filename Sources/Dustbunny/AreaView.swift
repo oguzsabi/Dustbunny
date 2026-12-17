@@ -268,18 +268,19 @@ struct FindingRow: View {
     @State private var hover = false
 
     var body: some View {
-        let blocked = model.blockedBy(finding)
-        let protected = blocked == nil && model.needsPassword(finding.url)
+        let openApps = model.openApps(for: finding)
+        let blocked = !openApps.isEmpty
+        let protected = !blocked && model.needsPassword(finding.url)
         let on = model.selected.contains(finding.id)
         HStack(spacing: 12) {
             PickButton(picked: on, name: finding.title, tint: Theme.color(finding.area), size: 20,
-                       disabled: blocked != nil || protected) {
+                       disabled: blocked || protected) {
                 model.toggle(finding)
             }
 
             Image(nsImage: NSWorkspace.shared.icon(forFile: finding.url.path))
                 .resizable().frame(width: 30, height: 30)
-                .opacity(blocked != nil || protected ? 0.5 : 1)
+                .opacity(blocked || protected ? 0.5 : 1)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -288,10 +289,7 @@ struct FindingRow: View {
                 }
                 Text(finding.detail).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.muted)
                     .lineLimit(1).truncationMode(.middle)
-                if let blocked {
-                    Label("Quit \(blocked) first", systemImage: "hand.raised.fill")
-                        .font(.rounded(12, .semibold)).foregroundStyle(Theme.peach)
-                }
+                if blocked { OpenAppNote(apps: openApps) }
                 if protected { ProtectedNote(finding: finding) }
                 if let note = finding.note {
                     Text(note).font(.rounded(12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
