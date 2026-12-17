@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// Names shared by Dustbunny and its root helper. The helper carries the app's name, so people recognise it in
 /// Login Items, in macOS's notifications and in Activity Monitor.
@@ -86,6 +87,8 @@ public enum HelperRefusal: Int32, Error, Sendable, CaseIterable {
     case oddPath = 23
     /// Something else took the item's place during the move, and it couldn't be moved back.
     case swappedAndStuck = 24
+    /// The helper couldn't tell who asked: a user ID macOS doesn't know, or the system account itself.
+    case unknownPerson = 25
 
     /// What the app says, in its own words.
     public var explanation: String {
@@ -115,6 +118,7 @@ public enum HelperRefusal: Int32, Error, Sendable, CaseIterable {
         case .failed: return "macOS didn't allow the move."
         case .oddPath: return "Dustbunny was given an unusual path for it, so it left it alone."
         case .swappedAndStuck: return "Something else took its place while it moved and couldn't be moved back. Check your Trash and where it was."
+        case .unknownPerson: return "Dustbunny's helper couldn't tell who asked, so it did nothing."
         }
     }
 }
@@ -144,5 +148,30 @@ public enum SigningRequirement {
     private static func requirement(identifier: String, teamID: String) -> String? {
         guard isTeamID(teamID) else { return nil }
         return "identifier \"\(identifier)\" and " + developerIDTeam + "\"\(teamID)\""
+    }
+}
+
+/// The running program's own signature, which the helper builds its requirements from.
+public enum OwnSignature {
+    /// The team in this program's signature, if it has one and it passes macOS's check; else nil.
+    public static func teamID() -> String? {
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else { return nil }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info)
+                == errSecSuccess, let dict = info as? [String: Any] else { return nil }
+        return dict[kSecCodeInfoTeamIdentifier as String] as? String
+    }
+
+    /// Whether this running program meets `requirement` (the text of a code-signing requirement).
+    public static func satisfies(_ requirement: String) -> Bool {
+        var code: SecCode?, req: SecRequirement?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(requirement as CFString, [], &req) == errSecSuccess, let req else {
+            return false
+        }
+        return SecCodeCheckValidity(code, [], req) == errSecSuccess
     }
 }

@@ -13,7 +13,7 @@ One-time setup:
 
 Each release:
 
-1. Bump `VERSION`.
+1. Bump `VERSION`, and set `VersionRatchet.currentVersion` in `Sources/DustbunnyHelperKit/VersionRatchet.swift` to the same (the root helper's version; `swift test` fails until they match).
 2. `scripts/release.sh` builds a universal app, signs it with hardened runtime, notarizes and staples the app, makes the drag-to-Applications DMG (`scripts/make-dmg.sh`), then notarizes and staples that too: `build/Dustbunny-<version>.dmg`. The first run may ask you to let Terminal control Finder, which arranges the DMG window.
 3. Attach the DMG to a GitHub release (the script prints the `gh release create` command). The in-app updater depends on it, so keep to this exactly:
    - the tag is `v<version>` and the release is a normal one (not a draft or pre-release), so GitHub's "latest release" points at it;

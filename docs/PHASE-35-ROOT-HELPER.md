@@ -5,10 +5,11 @@ maintainer says go.** No code exists yet.
 
 ## Resume here
 
-- **Stage:** step 1 done on 2026-12-17 (go given the same day): `DustbunnyHelperKit` and `HelperTests`, used by
-  nothing yet. Step 0 before it: every swap refused (rerun below); Q2, Q3, Q9 and Q10 answered (Decisions).
-- **Next:** step 2, the helper program, its build and signing. Choices step 1 made on its own are under Decisions,
-  marked as proposals, for the maintainer to confirm.
+- **Stage:** step 2 done on 2026-12-17: the helper program (`Sources/DustbunnyHelper`, its requests in
+  `HelperService`) is built into the app as `Contents/Helpers/Dustbunny` with its launchd plist, signed. Nothing
+  registers it yet, so the app behaves as before. Steps 0 and 1 before it (Decisions, Status log).
+- **Next:** step 3, `Helper.swift` and the Settings card, which register the helper; the maintainer then approves it
+  and checks on, off and approval by hand. Proposals from steps 1 and 2 under Decisions wait for the maintainer.
 - **Throwaway on the Mac now:** none. HelperProof and HelperProof2 are unregistered and removed. Left behind: a
   root-owned `/tmp/helperproof-control.txt` (gone at the next restart); five root-owned crash reports,
   `/Library/Logs/DiagnosticReports/HelperProofHelper-*.ips` (harmless; `sudo rm` them if wanted); launchd override
@@ -287,7 +288,8 @@ pill shows only while that is true.
 | `Sources/DustbunnyHelperKit/SafeMove.swift` | Checks 5 and 6 | R2, R3 |
 | `Sources/DustbunnyHelperKit/AdminTask.swift` | The fixed commands as program and arguments | R4 |
 | `Sources/DustbunnyHelperKit/VersionRatchet.swift` | Q9 A: the newest helper version that ran, in a root-only file; older helpers refuse | R6 |
-| `Sources/DustbunnyHelper/main.swift` | Listener, requirement, log, quit when idle | R1, R7, R8 |
+| `Sources/DustbunnyHelper/main.swift` | Checks it runs as root, signed with a Developer ID, inside Dustbunny.app; the ratchet; then listens with the client requirement | R1, R7 |
+| `Sources/DustbunnyHelperKit/HelperService.swift` | The requests one at a time, caller from the connection, log, quit when idle, its own app | R6, R8 |
 | `Sources/Dustbunny/Helper.swift` (new) | Register, unregister, status, calls, register again after an update | R1, R5, R9 |
 | `Sources/Dustbunny/AppModel.swift` | `HelperTrasher` when on, else `FinderTrasher`; Put back sends root-owned items to the helper | R2, R3, R9 |
 | `Sources/DustbunnyCore/Cleaner.swift` | `restore` takes the mover as an argument; its checks stay | R3 |
@@ -374,7 +376,9 @@ Step 1 (2026-12-17): 43 tests in `HelperTests` (one opt-in, other volume) and
 user stands for root and the person is a made-up user ID; the test folder is reached by its real path
 (`/private/var/…`), because the temporary folder's usual spelling goes through the `/var` link, which the moves
 refuse (that refusal has its own test). Each protection was broken once to see its test fail (list in the Status log).
-| `HelperClientTests.testOtherSignatureIsRefused` (anonymous listener in the test) | R7 |
+| `HelperServiceTests.testOtherSignatureIsRefused` (anonymous listener in the test; done in step 2) | R7 |
+| `HelperServiceTests` (8, over XPC: move and put back, logged without paths; refused helper; unknown caller; tasks for admins only; no system account; own app; quit when idle) | R6, R8 |
+| `HelperVersionTests` (the helper's version equals `VERSION`; versions compare as numbers) | Q9 |
 | `HelperClientTests.testStates`, `…testRegistersAgainAfterAnUpdate`, `…testNoFinderFallbackAfterASentRequest` | R5, R9 |
 | `CleanerFlowTests`: Put back uses the given mover, with the same checks before it | R3 |
 
@@ -436,6 +440,23 @@ the real, signed Dustbunny being accepted by the helper (test programs have no D
     is not.
   - If something swapped in during a move can't be moved back either, the helper says so with its own code
     (`swappedAndStuck`) instead of "it changed".
+- 2026-12-17, maintainer: go for step 2.
+- 2026-12-17, **proposals from step 2, for the maintainer to confirm:**
+  - The ratchet's number is the app's version, written by hand in `VersionRatchet.currentVersion` and compiled into
+    the helper; `HelperVersionTests` fails until it equals `VERSION`, and RELEASING.md says to bump both. Not the
+    build number: it is a date, so each local build would raise the record and lock out the released build here.
+    The cost: a fix shipped without a version bump doesn't raise the record (every release bumps it).
+  - A refused helper (older, or a record it can't trust) keeps listening and answers every request with the reason,
+    so the app can say it; `version` still answers.
+  - The system account (user ID 0) and user IDs macOS doesn't know get "couldn't tell who asked" (`unknownPerson`):
+    Dustbunny never runs as root.
+  - Maintenance tasks are for administrators only, as moves are.
+  - Requests from all connections run one at a time. The helper quits 10 seconds after the last connection closes
+    and no request is running; launchd starts it again on the next one.
+  - The log has the request's name, the caller's user ID and the result code; never paths.
+  - It refuses to start (and logs why) if it isn't root, isn't signed with a Developer ID matching its own
+    identifier, or doesn't sit in an app as `Contents/Helpers/Dustbunny`. So test and ad-hoc builds carry a helper
+    that serves nobody.
 
 ## Questions
 

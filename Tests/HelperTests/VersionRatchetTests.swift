@@ -75,3 +75,24 @@ final class VersionRatchetTests: XCTestCase {
         XCTAssertEqual(ratchet.admit(version: -1), .versionFileUnsafe)
     }
 }
+
+final class HelperVersionTests: XCTestCase {
+    /// The version compiled into the helper is the app's. A release that bumps `VERSION` must bump it too.
+    func testCurrentVersionMatchesTheVERSIONFile() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../VERSION").standardizedFileURL
+        let version = try String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(VersionRatchet.currentVersion, version,
+                       "Set VersionRatchet.currentVersion to \(version) (docs/RELEASING.md)")
+        XCTAssertNotNil(VersionRatchet.number(VersionRatchet.currentVersion))
+    }
+
+    func testVersionsCompareAsNumbers() {
+        XCTAssertEqual(VersionRatchet.number("2.3.0"), 2_003_000)
+        XCTAssertGreaterThan(VersionRatchet.number("2.10.0")!, VersionRatchet.number("2.9.9")!)
+        XCTAssertGreaterThan(VersionRatchet.number("3.0.0")!, VersionRatchet.number("2.999.999")!)
+        for bad in ["", "2.3", "2.3.0.1", "2..0", "2.3.x", "-2.3.0", "2.3.1000", " 2.3.0", "２.3.0", "+2.3.0"] {
+            XCTAssertNil(VersionRatchet.number(bad), bad)
+        }
+    }
+}

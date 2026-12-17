@@ -15,6 +15,20 @@ final class SafeMoveTests: XCTestCase {
                                               trashName: name ?? url.lastPathComponent)
     }
 
+    /// Names beyond plain letters pass the spelling check in either Unicode form: macOS may report the folder's
+    /// name decomposed while the app sends it composed.
+    func testNamesWithAccentsAndSymbolsMove() throws {
+        let folder = try world.app("Caf\u{e9} Apps", in: world.home)
+        for (i, spelling) in ["Caf\u{e9} Apps", "Cafe\u{301} Apps"].enumerated() {
+            let item = try world.app("R\u{e9}sum\u{e9} \u{1F600} \(i).app", in: folder)
+            let id = try XCTUnwrap(world.id(item))
+            let path = world.home.path + "/" + spelling + "/" + item.lastPathComponent
+            XCTAssertEqual(world.mover.toTrash(path, device: id.device, fileNumber: id.fileNumber,
+                                               trashName: item.lastPathComponent).refusal, nil, spelling)
+            XCTAssertFalse(world.exists(item))
+        }
+    }
+
     func testMovesIntoTheTrashAndKeepsTheFileNumber() throws {
         let app = try world.app("iMovie.app")
         let before = try XCTUnwrap(world.id(app))

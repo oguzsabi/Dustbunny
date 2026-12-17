@@ -15,6 +15,24 @@ public struct VersionRatchet: Sendable {
     public static let standard = VersionRatchet(
         folder: URL(fileURLWithPath: "/Library/Application Support/Dustbunny", isDirectory: true), owner: 0)
 
+    /// This helper's version: the app's version, written here by hand so it is compiled into the signed helper. The
+    /// app's `Info.plist` can be edited by the person, so it can't be read at run time. A test keeps it equal to the
+    /// `VERSION` file, so a release that bumps one and not the other fails `swift test`. Not the build number: that
+    /// is a date, so every local build would raise the record and lock out the released build on that Mac.
+    public static let currentVersion = "2.3.0"
+
+    /// "2.3.0" as 2_003_000, so versions compare as numbers. Nil for anything else.
+    public static func number(_ version: String) -> Int? {
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 3 else { return nil }
+        var n = 0
+        for p in parts {
+            guard !p.isEmpty, p.count <= 3, p.allSatisfy({ $0.isASCII && $0.isNumber }), let v = Int(p) else { return nil }
+            n = n * 1_000 + v
+        }
+        return n
+    }
+
     public init(folder: URL, owner: uid_t) {
         self.folder = folder
         self.owner = owner

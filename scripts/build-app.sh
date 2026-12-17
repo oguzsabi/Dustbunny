@@ -13,17 +13,37 @@ cd "$(dirname "$0")/.."
 VERSION="$(cat VERSION)"
 BUILD_NUMBER="${BUILD_NUMBER:-$(date +%Y%m%d%H%M)}"
 BUNDLE_ID="com.oguzsabitay.dustbunny"
+# The root helper (phase 35): its launchd label is also its signing identifier and XPC name.
+HELPER_LABEL="${BUNDLE_ID}.helper"
+grep -q "\"$HELPER_LABEL\"" Sources/DustbunnyHelperKit/HelperProtocol.swift \
+  || { echo "HelperProtocol.swift doesn't name $HELPER_LABEL"; exit 1; }
 
 ARCH_ARGS=()
 if [[ "${UNIVERSAL:-0}" == "1" ]]; then ARCH_ARGS=(--arch arm64 --arch x86_64); fi
 
 swift build -c release ${ARCH_ARGS[@]+"${ARCH_ARGS[@]}"}
-BIN="$(swift build -c release ${ARCH_ARGS[@]+"${ARCH_ARGS[@]}"} --show-bin-path)/Dustbunny"
+BIN_DIR="$(swift build -c release ${ARCH_ARGS[@]+"${ARCH_ARGS[@]}"} --show-bin-path)"
+BIN="$BIN_DIR/Dustbunny"
 
 APP="build/Dustbunny.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Helpers" "$APP/Contents/Library/LaunchDaemons"
 cp "$BIN" "$APP/Contents/MacOS/Dustbunny"
+# The helper carries the app's name, so people recognise it in Login Items and Activity Monitor. Nothing starts it
+# until the app registers it and an administrator approves it in System Settings.
+cp "$BIN_DIR/DustbunnyHelper" "$APP/Contents/Helpers/Dustbunny"
+cat > "$APP/Contents/Library/LaunchDaemons/${HELPER_LABEL}.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${HELPER_LABEL}</string>
+  <key>BundleProgram</key><string>Contents/Helpers/Dustbunny</string>
+  <key>MachServices</key><dict><key>${HELPER_LABEL}</key><true/></dict>
+  <key>AssociatedBundleIdentifiers</key><string>${BUNDLE_ID}</string>
+</dict>
+</plist>
+PLIST
 
 # App icon, drawn by the app itself
 ICONSET="build/AppIcon.iconset"
@@ -72,16 +92,21 @@ pick_identity() {
 }
 IDENTITY="${SIGN_IDENTITY:-$(pick_identity)}"
 
+# The helper is signed first, on its own (identifier = its label, hardened runtime, no entitlements), then the app
+# around it. It serves only when both carry the same team's Developer ID.
+HELPER="$APP/Contents/Helpers/Dustbunny"
 if [[ "$IDENTITY" == "-" ]]; then
+  codesign --force --sign - --identifier "$HELPER_LABEL" "$HELPER"
   codesign --force --sign - "$APP"
   echo "Signed ad-hoc (no certificate). macOS will ask for folder access again after each rebuild."
 else
   TIMESTAMP=(--timestamp)
   # Apple Development builds don't need Apple's timestamp server; skip it so offline builds work.
   [[ "$IDENTITY" == Apple\ Development* ]] && TIMESTAMP=(--timestamp=none)
+  codesign --force --options runtime "${TIMESTAMP[@]}" --identifier "$HELPER_LABEL" --sign "$IDENTITY" "$HELPER"
   codesign --force --options runtime "${TIMESTAMP[@]}" \
     --entitlements Dustbunny.entitlements --sign "$IDENTITY" "$APP"
-  echo "Signed with: $IDENTITY"
+  echo "Signed with: ${IDENTITY%% (*}"
 fi
-codesign --verify --strict "$APP"
+codesign --verify --strict --deep "$APP"
 echo "Built $PWD/$APP (version $VERSION, build $BUILD_NUMBER)"
