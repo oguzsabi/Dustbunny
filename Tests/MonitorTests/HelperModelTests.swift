@@ -15,8 +15,14 @@ final class HelperModelTests: XCTestCase {
                        "waiting, and also turned off in System Settings")
         XCTAssertEqual(M.decide(unavailable: nil, status: .enabled, answer: nil), .checking)
         XCTAssertEqual(M.decide(unavailable: nil, status: .enabled, answer: ok), .on)
-        XCTAssertEqual(M.decide(unavailable: nil, status: .enabled, answer: .noAnswer), .notAnswering,
+        XCTAssertEqual(M.decide(unavailable: nil, status: .enabled, answer: .noAnswer), .stoppedByMacOS,
                        "allowed but silent: macOS stopped a changed helper (Q10)")
+        XCTAssertEqual(M.decide(unavailable: nil, status: .requiresApproval, answer: nil, stoppedBefore: true),
+                       .stoppedByMacOS, "macOS then takes the approval back; still what happened")
+        XCTAssertEqual(M.decide(unavailable: nil, status: .notRegistered, answer: nil, stoppedBefore: true), .off,
+                       "turned off: off")
+        XCTAssertEqual(M.decide(unavailable: nil, status: .enabled, answer: ok, stoppedBefore: true), .on,
+                       "answering again: on")
         XCTAssertEqual(M.decide(unavailable: nil, status: .enabled,
                                 answer: .answered(version: helperProtocolVersion, refusal: .newerHelperSeen)),
                        .refusing(.newerHelperSeen))
@@ -63,10 +69,13 @@ final class HelperModelTests: XCTestCase {
         XCTAssertNil(M.copyID(of: dir.appendingPathComponent("none.app").path))
     }
 
+    /// On only while macOS has it allowed and it isn't stopped (the maintainer, 2026-12-18: "if not on, it should be
+    /// off in Dustbunny too").
     func testTheSwitch() {
-        XCTAssertFalse(HelperSettingsCard.looksOn(.off))
-        XCTAssertFalse(HelperSettingsCard.looksOn(.unavailable("x")))
-        for state in [M.State.waitingForApproval, .checking, .on, .notAnswering, .refusing(.newerHelperSeen), .otherVersion] {
+        for state in [M.State.off, .unavailable("x"), .waitingForApproval, .stoppedByMacOS] {
+            XCTAssertFalse(HelperSettingsCard.looksOn(state), "\(state)")
+        }
+        for state in [M.State.checking, .on, .refusing(.newerHelperSeen), .otherVersion] {
             XCTAssertTrue(HelperSettingsCard.looksOn(state), "\(state)")
         }
     }

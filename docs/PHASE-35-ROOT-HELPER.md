@@ -21,6 +21,18 @@ maintainer says go.** No code exists yet.
 - **Open questions:** none blocking.
 - **Working tree:** clean after the step 1 commit.
 
+## Hand check (step 3), 2026-12-18
+
+| Check | Result |
+|---|---|
+| Turn on, allow in Login Items (approval 1, by the maintainer) | Card: "On. An administrator allowed it." The helper ran as root under launchd: its log says "serving version 2.3.0", two `version` requests from uid 501, result `none`, then "idle, quitting" 10 s later (launchd: not running, last exit code 0). `/Library/Application Support/Dustbunny/helper-version` made, root:admin, `-rw-r--r--`, `2003000`. No revoke or "disallowed" from Background Task Management |
+| Login Items entry and notification | Pending: the maintainer's look |
+| Off and on in the app (by the agent, through the card's switch) | Off: launchd dropped the helper. On again: straight to "On" with **no new approval** (macOS kept it), and the helper answered at once. "Open at login" unchanged (on) |
+| Off in System Settings, then on again there (the maintainer) | The card showed "Allow Dustbunny in Login Items to finish" with the switch still on. The maintainer: "if not on, it should be off in Dustbunny too." Changed: the switch is on only while macOS has the helper allowed and not stopped; "Not allowed in Login Items" and its button show below an off switch |
+| Login Items entry and notification (the maintainer) | No notification appeared when it was turned off or on after the first approval |
+| A new build installed the updater's way, still on with no new approval | Passed: build 202612180121 put in place with `FileManager.replaceItemAt`, as `UpdateInstaller` does, the old copy to the Trash. At launch the app registered the helper again (Background Task Management: `registerLaunchItem`, still `allowed`); launchd lists it with the new bundle version; Settings showed "On" and the helper answered as root. No approval asked |
+| Q10: swap the helper, follow the card, fresh copy, allow again (approval 2, separate yes) | Pending |
+
 ## Proof results, rerun (step 0, U3), 2026-12-17
 
 macOS 27.2.1. A new throwaway (`HelperProof2`, its own bundle ID and label) whose helper answers only "who am I" and
@@ -477,6 +489,12 @@ the real, signed Dustbunny being accepted by the helper (test programs have no D
   - At launch the app registers the helper again only when it was on and the build changed; it starts nothing.
     The helper is asked (which starts it for a moment) only while Settings is open, and later before each use.
   - Turning it on opens Login Items when macOS asks for approval.
+  - Changed after the hand check (maintainer, 2026-12-18): the switch shows on only while macOS has the helper
+    allowed and it isn't stopped. Once a copy of Dustbunny found its helper allowed but silent, the card keeps the
+    "macOS turned it off" help even after macOS takes the approval back (which otherwise looks like "not allowed
+    yet", where allowing again fails), until the helper answers, is turned off, or another copy is installed. If
+    nothing asked the helper in the seconds before macOS took the approval back, the card can't tell, and shows "Not
+    allowed in Login Items"; step 4 asks before each use, which narrows that.
 
 ## Questions
 

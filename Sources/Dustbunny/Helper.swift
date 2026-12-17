@@ -19,8 +19,9 @@ final class HelperModel {
         case waitingForApproval
         case checking
         case on
-        /// Allowed, but it doesn't answer. Most likely macOS turned it off because its program was changed.
-        case notAnswering
+        /// macOS stopped it: allowed but silent, or no longer allowed after it was seen silent. Most likely its program
+        /// was changed; only a fresh copy of Dustbunny brings it back (phase 35, Q10).
+        case stoppedByMacOS
         /// It answers, but refuses everything (an older helper after a newer one ran, or an unsafe record).
         case refusing(HelperRefusal)
         /// It answers with another protocol version, even after registering again.
@@ -48,11 +49,21 @@ final class HelperModel {
 
     /// The copy of Dustbunny that was running when its changed helper was turned off.
     static let reinstallKey = "helperReinstallFrom"
+    /// The copy of Dustbunny that found its helper allowed but silent. macOS then takes the approval back within
+    /// seconds, which looks like "not allowed yet"; this keeps the card on what really happened.
+    static let stoppedKey = "helperStoppedFrom"
 
     /// Starts from what macOS says, without asking the helper: "checking" only while it's allowed.
     private init() {
         state = .off
-        state = HelperModel.decide(unavailable: unavailable, status: service.status, answer: nil)
+        state = HelperModel.decide(unavailable: unavailable, status: service.status, answer: nil,
+                                   stoppedBefore: stoppedBefore)
+    }
+
+    private var thisCopy: String? { HelperModel.copyID(of: Bundle.main.bundlePath) }
+    private var stoppedBefore: Bool {
+        guard let seen = defaults.string(forKey: HelperModel.stoppedKey) else { return false }
+        return seen == thisCopy
     }
 
     private var currentBuild: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "" }
@@ -60,15 +71,17 @@ final class HelperModel {
     // MARK: State
 
     /// The state from what's known. Pure, for tests.
-    nonisolated static func decide(unavailable: String?, status: SMAppService.Status, answer: Answer?) -> State {
+    /// `stoppedBefore`: this copy already found the helper allowed but silent.
+    nonisolated static func decide(unavailable: String?, status: SMAppService.Status, answer: Answer?,
+                                   stoppedBefore: Bool = false) -> State {
         if let unavailable { return .unavailable(unavailable) }
         switch status {
         case .notRegistered, .notFound: return .off
-        case .requiresApproval: return .waitingForApproval
+        case .requiresApproval: return stoppedBefore ? .stoppedByMacOS : .waitingForApproval
         case .enabled:
             switch answer {
             case nil: return .checking
-            case .noAnswer: return .notAnswering
+            case .noAnswer: return .stoppedByMacOS
             case .answered(let version, let refusal):
                 if refusal != .none { return .refusing(refusal) }
                 return version == helperProtocolVersion ? .on : .otherVersion
@@ -89,8 +102,6 @@ final class HelperModel {
         return nil
     }
 
-    /// Registered by another build of Dustbunny (an update, or a build installed by hand): register again, so macOS
-    /// uses this build's helper and plist.
     /// The copy of Dustbunny on disk, by device and file number: a fresh install is a new one, even of the same build.
     nonisolated static func copyID(of path: String) -> String? {
         var st = stat()
@@ -98,6 +109,8 @@ final class HelperModel {
         return "\(st.st_dev):\(st.st_ino)"
     }
 
+    /// Registered by another build of Dustbunny (an update, or a build installed by hand): register again, so macOS
+    /// uses this build's helper and plist.
     nonisolated static func needsRegisteringAgain(status: SMAppService.Status, registeredBuild: String?,
                                                   currentBuild: String) -> Bool {
         (status == .enabled || status == .requiresApproval) && registeredBuild != currentBuild
@@ -131,23 +144,29 @@ final class HelperModel {
 
     private func refreshNow() async {
         let flagged = defaults.string(forKey: HelperModel.reinstallKey)
-        reinstallAdvised = flagged != nil && flagged == HelperModel.copyID(of: Bundle.main.bundlePath)
+        reinstallAdvised = flagged != nil && flagged == thisCopy
         if flagged != nil, !reinstallAdvised { defaults.removeObject(forKey: HelperModel.reinstallKey) }
+        if defaults.string(forKey: HelperModel.stoppedKey) != nil, !stoppedBefore {
+            defaults.removeObject(forKey: HelperModel.stoppedKey)
+        }
         let why = unavailable
         if why == nil, HelperModel.needsRegisteringAgain(status: service.status,
                                                          registeredBuild: defaults.string(forKey: HelperModel.registeredBuildKey),
                                                          currentBuild: currentBuild) {
             await registerAgain()
         }
-        let status = service.status
-        state = HelperModel.decide(unavailable: why, status: status, answer: nil)
+        state = HelperModel.decide(unavailable: why, status: service.status, answer: nil, stoppedBefore: stoppedBefore)
         guard state == .checking else { return }
         var answer = await HelperModel.ask()
         if case .answered(let version, _) = answer, version != helperProtocolVersion {
             await registerAgain()
             answer = await HelperModel.ask()
         }
-        state = HelperModel.decide(unavailable: why, status: service.status, answer: answer)
+        switch answer {
+        case .noAnswer: defaults.set(thisCopy, forKey: HelperModel.stoppedKey)
+        case .answered: defaults.removeObject(forKey: HelperModel.stoppedKey)
+        }
+        state = HelperModel.decide(unavailable: why, status: service.status, answer: answer, stoppedBefore: stoppedBefore)
     }
 
     // MARK: On and off
@@ -189,6 +208,7 @@ final class HelperModel {
         do {
             try await service.unregister()
             defaults.removeObject(forKey: HelperModel.registeredBuildKey)
+            defaults.removeObject(forKey: HelperModel.stoppedKey)
         } catch {
             problem = "macOS didn't turn it off: \(error.localizedDescription)"
         }
@@ -198,7 +218,7 @@ final class HelperModel {
     /// Q10 A: macOS stopped a changed helper. Turns it off and remembers this copy, so the card can ask for a fresh
     /// one: allowing again or registering again doesn't bring such a helper back.
     func turnOffChangedHelper() async {
-        defaults.set(HelperModel.copyID(of: Bundle.main.bundlePath), forKey: HelperModel.reinstallKey)
+        defaults.set(thisCopy, forKey: HelperModel.reinstallKey)
         await turnOff()
     }
 
