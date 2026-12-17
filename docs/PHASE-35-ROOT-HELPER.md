@@ -1,0 +1,466 @@
+# Phase 35 plan: the root helper
+
+Work doc for phase 35 of [ROADMAP.md](ROADMAP.md) (scope agreed 2026-12-10). **Everything here is a proposal until the
+maintainer says go.** No code exists yet.
+
+## Resume here
+
+- **Stage:** step 0 done on 2026-12-17. U3 is answered: every swap was refused (rerun below). Q2, Q3 and Q9 answered
+  (Decisions). The rerun found that recovery after a refused swap needs the app removed and installed again (Q10).
+- **Next:** the maintainer's go for step 1. (Q10 answered: A; the helper is named Dustbunny; see Decisions.)
+- **Throwaway on the Mac now:** none. HelperProof and HelperProof2 are unregistered and removed. Left behind: a
+  root-owned `/tmp/helperproof-control.txt` (gone at the next restart); five root-owned crash reports,
+  `/Library/Logs/DiagnosticReports/HelperProofHelper-*.ips` (harmless; `sudo rm` them if wanted); launchd override
+  entries and Background Task Management records for both labels. Leave those: `sfltool resetbtm` would wipe every
+  approval on the Mac.
+- **Kit:** build and case scripts for HelperProof2 are in the 2026-12-17 session's scratchpad, cleared by a restart.
+- **Open questions:** none blocking.
+- **Working tree:** this file is new and `ROADMAP.md` has a Status log line; both uncommitted.
+
+## Proof results, rerun (step 0, U3), 2026-12-17
+
+macOS 27.2.1. A new throwaway (`HelperProof2`, its own bundle ID and label) whose helper answers only "who am I" and
+the Q9 probe, and quits when its last client leaves. Each case: the helper stopped, the program in its slot replaced
+(or the whole app), one request to start it, 60 s for Background Task Management, then launchd's state, a marker file
+and the log. Four approvals in Login Items by the maintainer (one on HelperProof, three on HelperProof2).
+
+| Case | Result |
+|---|---|
+| Genuine helper (Developer ID, hardened runtime) | Runs as root (uid 0) |
+| Q9 probe: create, read back and remove a file in `/Library/Application Support/HelperProof/` as root | Works, no extra permission; the ratchet file can live there |
+| Control: a same-team marker program, same identifier, swapped in | **Runs as root**, approval kept. The marker method works; and any program signed by the same team with the helper's identifier is trusted (the downgrade risk, answered by Q9 A) |
+| A copy of Apple's `/usr/bin/true` swapped in | **Refused** by the kernel at the first start (AMFI "Launch Constraint Violation", spawn error 162); approval revoked 10 s later; every start after fails |
+| The whole app replaced by an ad-hoc bundle with the same bundle ID; then that app registers itself | **Refused** the same way; the marker was never written. Registering again from the ad-hoc app only gets `requiresApproval` |
+
+Not run: the "after a restart" leg (every refusal happened at the kernel's launch check before any of the program ran,
+so a restart is not expected to change it), and case 3 of the method below, a valid signature from another
+developer (no such certificate here; Apple's `true` is the nearest stand-in: validly signed, not our team).
+
+**Found: a refused swap leaves the record broken; removing the app and installing it again cleared it.** When macOS
+revokes the approval, Background Task Management likely records the swapped program as the item (its log says
+"executable doesn't have a Team ID" for the item; that reading rests on this one line). After the genuine helper is
+put back, byte for byte the registered build:
+
+- approving it again in Login Items: shown as on, but launchd never submits the job; every start fails (error 111);
+- the app's own unregister then register: the same record comes back ("found existing item"), and the genuine helper
+  is refused at launch (Launch Constraint Violation) and the approval revoked again, with another notification;
+- unregistering, deleting the app, waiting about 10 s, installing it again and registering: a **new** record; after
+  one approval the genuine helper runs as root.
+
+Not tested: an ordinary reinstall, a new copy dragged over the old one while it is still registered (or a Homebrew
+reinstall). The evidence leans against it: every time today a copy replaced the app in place without the unregister
+and delete (putting the genuine app back, and the first HelperProof install over the 12-14 one), the broken record
+stayed. Also not tested: the person switching the helper off and on again in Login Items with an untouched helper.
+
+This also explains the first try of the rerun: the record from 12-14, revoked then, was reused for HelperProof and
+refused a correctly signed helper. So the "Turned off in System Settings" row below needs a recovery step (Q10).
+
+## Proof results (step 0), 2026-12-14
+
+Run with a throwaway app (`HelperProof`), its root helper, and a root-owned dummy (a copy of Amphetamine), all now
+removed. The helper was limited to one fixed dummy and a few harmless reads; no Dustbunny code was written.
+
+- **U3 — the go/no-go — the ad-hoc case is answered, and macOS does more than refuse.** A program running as the
+  person (which owns the app bundle) swapped an ad-hoc-signed binary into the helper's slot. macOS's log, minute by
+  minute:
+  - 20:50:04, helper approved (`disposition=[enabled, allowed]`); stand-in in place.
+  - 20:50:14, launchd tries to start it; Background Task Management runs `invalidateLaunchItem` on HelperProof and the
+    spawn fails (`error=22`).
+  - 20:50:24, the approval is **revoked** and the person **notified** (`disposition=[enabled, disallowed, notified]`).
+  - From then on every start fails (`error=111`), the genuine helper's too, until an admin approves again with the
+    password.
+
+  The stand-in never ran: the marker the daemon would have written (`/tmp/helperproof-swap.txt`) was never created.
+  This also explains the "failed control": it wasn't the copying, it was macOS turning the item off. It is also the
+  "security" notification the maintainer saw. For the design: a tampered helper turns itself off and the app sees
+  `requiresApproval`, so Dustbunny falls back to Finder and offers "Allow" again, which the states table already covers.
+  (Contradicted by the 2026-12-17 rerun: allowing again doesn't bring a refused helper back; see Q10.)
+  The Apple Development stand-in was swapped in after the revocation, so it tested nothing.
+
+  **Still open, for the rerun (done 2026-12-17, see the rerun above):** Apple's own signed programs (a copy of `/usr/bin/true`, which needs no certificate)
+  and replacing the whole app with an ad-hoc bundle of the same bundle ID. Each such swap is expected to revoke the
+  approval, so each needs the maintainer to approve once more, at the Mac. A same-team stand-in goes first as the
+  check that the marker works. The throwaway app (helper answers "who am I" only) is installed and registered, waiting
+  for approval; the script is ready.
+- **U1 — move into `/Applications` works.** The helper opens `/Applications` with `O_DIRECTORY | O_NOFOLLOW_ANY` and
+  renames through that handle.
+- **U2 — the person's Trash, without Full Disk Access.** The helper **cannot** `opendir` or list `~/.Trash`
+  (sandbox: `deny file-read-data`), but it **can** rename an item into it **by path** with
+  `renameatx_np(…, RENAME_EXCL | RENAME_NOFOLLOW_ANY)`, and `lstat` that one item afterwards. Moved the dummy to the
+  Trash and back twice: same file number, owner kept, `RENAME_EXCL` means nothing is overwritten. So **branch A works
+  and Full Disk Access is not needed.** The design must name the exact destination path itself, since it can't read
+  the folder to find a landed item or to free a taken name (it reads one path at a time instead). FDA-on was not
+  tried, because it isn't needed.
+- **U4 — update.** Register right after unregister fails (`Operation not permitted`); after ~1 s it works. Approval
+  held across three builds swapped in and re-registered, with no new password prompt. So: on an update, unregister,
+  wait, register, one retry.
+- **U5 — Maintenance.** `dscacheutil -flushcache`, `killall -HUP mDNSResponder`, `purge`, `mdutil -s /` and
+  `tmutil listlocalsnapshots /` all ran as root, exit 0. (Only the reads; no rebuild or snapshot removal was run.)
+- **U6 — build.** An un-notarized Developer ID build registered and ran as root after one approval. So test builds
+  need no notarization; the shipped one still must be notarized (the SDK header requires it).
+- **Lowest version works, but doesn't stop a downgrade on its own.** A requirement with `info [CFBundleVersion] >= "N"`
+  refuses an older *client*. But in the "replaced only" run a same-team-signed older helper build *did* launch as root
+  with the old approval intact and no re-register. So dropping in an old signed Dustbunny would bring its own old
+  helper and its own old floor: a hole patched in the helper could be reopened. This is an open risk (Q9), not solved
+  here.
+- **Branch B (lend) was tried and is worse.** `fchown` of the item's folder to the person, then the normal Trash
+  call, then `fchown` back: the move worked, but giving the owner back failed once the item was in the Trash the
+  helper can't read. Branch A has none of that; drop branch B.
+
+## Sources reviewed
+
+ROADMAP items 6, 28 and 35 and the Status log; README (lines 84 and 88), SECURITY-AUDIT, FOR-AI-AGENTS, RELEASING and
+PHASE-28-TESTS; the code named under Current state; the build, release and DMG scripts and the Homebrew cask; Apple's
+SDK headers, `launchd.plist`, `renameatx_np` and `tmutil` manuals; the forum threads linked below.
+
+## Goal
+
+After one approval in System Settings, Dustbunny moves items macOS protects to the Trash, puts them back, and runs
+the admin Maintenance tasks without asking for the password each time. Until then, and whenever the helper is off,
+everything works as today.
+
+## Requirements
+
+| | Requirement | Done when |
+|---|---|---|
+| R1 | A helper runs as root through `SMAppService.daemon`, approved once by an admin in Login Items | `status` is `.enabled` after approval; no password dialog afterwards |
+| R2 | Protected items go to the **person's** Trash, never deleted, never overwritten | The item is in their Trash with the same file number; History lists it |
+| R3 | Put back in History returns such an item | It is back at its old path with the same owner, permissions and file number |
+| R4 | Admin Maintenance tasks run through the helper | The same commands as today, with no dialog (but see Q2) |
+| R5 | Offered when a protected item is removed, each time until allowed; Settings turns it on and off | Each state below has its text and button |
+| R6 | The helper takes a fixed list of requests and checks each one itself | Tests for every refusal below |
+| R7 | Only Dustbunny, signed by the same developer, can talk to it | A differently signed client is refused |
+| R8 | Every request is logged | Operation, caller's user ID and result are in macOS's log |
+| R9 | Today's password paths stay as the fallback | Helper off, not approved or failing: Finder and `osascript` work as now |
+| R10 | Docs say the truth about the helper | README, FOR-AI-AGENTS, SECURITY-AUDIT and ROADMAP updated |
+
+**Not in scope:** deleting anything as root, emptying the Trash, removing `/Library` launch items, stopping other
+people's processes, clearing system locks (`schg`), picking protected items in Clean up (see Q5), new clean-up rules.
+
+## Current state
+
+- **Protected items.** `MoveCheck.needsPassword` decides by owner, folder and lock
+  (`Sources/DustbunnyCore/MoveCheck.swift:36`). `ProtectedNote` shows "Remove with password…" and the confirm
+  (`Sources/Dustbunny/AreaView.swift:203`). `AppModel.removeWithPassword` checks the guard and open apps, then runs
+  `Cleaner` with `FinderTrasher` (`AppModel.swift:585`, `:33`). Finder shows the password dialog.
+- **Put back.** `Cleaner.restore` (`Cleaner.swift:236`) uses `moveItem` as the person, so it can't move a root-owned
+  folder; it points to Finder's Put Back.
+- **Maintenance.** Four fixed commands (`CareViews.swift:28`) go through `osascript … with administrator privileges`
+  (`:47`, `:51`), called at `:310` to `:313`. One of them is two commands joined with `;`, so a shell runs it.
+- **PathGuard** takes home and the Applications folders as arguments. `getuid()` is used only for temp folders
+  (`PathGuard.swift:50`, `:131`).
+- **MoveCheck answers for whoever runs it:** `facts` uses `getuid()` and `access()` (`MoveCheck.swift:49` to `:51`).
+  Inside the helper that is root, for whom everything is writable, so it can't be called there as it is.
+- **Login item.** `SMAppService.mainApp` is used already (`AppPresence.swift:46`), with the "needs approval" state in
+  Settings. No new framework is needed.
+- **Updates** replace the bundle in one rename (`UpdateInstaller.swift:43`) and check nested code. The developer is
+  read from the running app's own signature (`:120`, `:147`), so no team ID is written in the repo.
+- **Build** signs only the app (`scripts/build-app.sh`). An installed copy belongs to the person, not to root: on this
+  Mac `/Applications/Dustbunny.app` and its program are owned by the user.
+
+## What Apple says, and what is not known
+
+From the macOS SDK header `SMAppService.h`, unless another source is named:
+
+- The daemon's plist sits in `Contents/Library/LaunchDaemons`, with `BundleProgram` relative to the bundle.
+- "Apps that contain LaunchDaemons must be notarized", and the app should live in `/Applications`.
+- The daemon doesn't start until an admin approves it. Turned off, the status is `requiresApproval`.
+- After the program or plist changes it must be registered again; unregistering first is recommended, and registering
+  again is safe once the unregister completion handler has run.
+- `NSXPCListener.setConnectionCodeSigningRequirement` (macOS 13) refuses clients that don't match before any of our
+  code sees them (`NSXPCConnection.h`).
+- Apple support staff on the forums: a daemon generally does **not** inherit its app's privacy permissions
+  ([853725](https://developer.apple.com/forums/thread/853725)); another reply says Full Disk Access *may* carry over
+  when the daemon is embedded ([804548](https://developer.apple.com/forums/thread/804548)), and suggests
+  `Contents/Helpers` for the program. Registering again right after unregistering sometimes fails
+  ([783539](https://developer.apple.com/forums/thread/783539)); whether approval always survives isn't promised.
+
+Not read (the site refused): threads 762901, 800574 and 708765.
+
+**These were unknown before step 0; all are now answered above. Kept for the record:**
+
+| | Question | Answer (step 0, 2026-12-14) |
+|---|---|---|
+| U1 | Can the helper move a root-owned app out of `/Applications`? | Yes, through an open directory handle |
+| U2 | Can it move into `~/.Trash` without Full Disk Access? | Yes, by path; it can't list the folder, so the app names the destination |
+| U3 | Does macOS refuse to run a swapped helper binary as root? | **Yes** for an ad-hoc program, Apple's own `true` and a whole ad-hoc app (2026-12-17): refused at launch, approval revoked, person notified. A same-team program runs (Q9). After a refusal, only a reinstall gives a working record (Q10) |
+| U4 | Does approval survive an update? | Yes; unregister, wait ~1 s, register |
+| U5 | Do the Maintenance commands work from it? | Yes, all tried ran as root |
+| U6 | Does it register before notarization? | Yes; the shipped build must still be notarized |
+
+**How U3 is decided.** Step 0 replaces the helper inside the throwaway app with a program that only writes its user ID
+to the log, signed four ways, each tried with the helper stopped, then started by a request, and again after a restart:
+
+1. not signed, 2. signed ad-hoc, 3. signed with a different certificate (an Apple Development one, if the Mac has it;
+another team's Developer ID can't be tested here), 4. an older build signed by the same developer.
+
+**Stop** if 1, 2 or 3 ever runs as root. Number 4 needs a real old Dustbunny, so it is judged apart: no version before
+the helper has one, and later, a hole found in an old helper stays usable by putting that version back. Step 0 checks
+whether a lowest version can be required; if not, SECURITY-AUDIT lists it as an accepted risk.
+
+## Approach
+
+Step 0 proved U1 to U6 with a throwaway app (results above): branch A works without Full Disk Access, and the binary
+swap is refused. What follows is the build on that result.
+
+Recommended: **prove U1 to U6 first with a throwaway app, then build the smallest helper that passes.** The benefit is
+fewer password dialogs for rare actions; the cost is a root process in an app that has none today. So the
+proof step is a real go/no-go, and a bad answer to U3 ends the phase.
+
+### Branch A: the helper moves the item itself (chosen, proven in step 0)
+
+The helper renames the item between its folder and the person's Trash in one step, by the exact paths it is given.
+Ownership never changes, and no Full Disk Access is needed. It can't read the Trash folder, so Dustbunny names the
+destination path and the helper checks that one path, never a listing.
+
+### Rejected
+
+- **Branch B (lend the item):** proven worse in step 0 (giving the owner back failed once the item was in the Trash
+  the helper can't read). Dropped.
+- **Giving the helper its own Full Disk Access or App Management permission:** a second, broader grant, and step 0
+  showed it isn't needed.
+- **`/Library/PrivilegedHelperTools` (`SMJobBless`):** deprecated, and its program is root-owned so no user process
+  could swap it. Worth a second look only if the U3 rerun shows launchd does *not* protect the embedded helper from a
+  swap.
+- **Adding nothing:** today's paths work. Still the fallback whenever the helper is off or not approved.
+
+### Requests the helper accepts
+
+1. `version` → a protocol number.
+2. `moveToTrash(path, device, fileNumber)` → where it landed, or a refusal code.
+3. `putBack(trashedPath, originalPath, fileNumber)` → done, or a refusal code.
+4. `run(task)`, where task is one of the fixed cases. No text, path or argument comes with it.
+
+### Checks inside the helper
+
+1. **Who:** the client must match a requirement built at start from the helper's *own* signature: Dustbunny's bundle
+   ID, Developer ID, same team. No team ID in the repo. Without a Developer ID signature it refuses everyone. The app
+   checks the helper the same way.
+2. **Which person:** user ID from the XPC connection, home from macOS's user database. Never from the message.
+3. **Admins only.** The approval covers the whole Mac, so without this a standard account could remove apps without an
+   admin password. Others keep the Finder path.
+4. **Which item:** `PathGuard.check` with that person's home and no temp folders. On top of that, only an item that
+   root owns and that this person couldn't move, worked out from `stat` for their user ID (not `access()`); in `/Applications`, only a whole `.app` directly inside;
+   never Dustbunny itself, a system-locked item, or one protected by System Integrity Protection.
+5. **The same item:** as root, "check the path, then move the path" lets another program swap a folder in between. So
+   the helper opens the `/Applications` side with `O_DIRECTORY | O_NOFOLLOW_ANY` and renames through that handle, and
+   on the Trash side (which it can't open) renames by path with `renameatx_np` and `RENAME_EXCL | RENAME_NOFOLLOW_ANY`
+   (no symlink in the path, nothing overwritten), then `lstat`s the one destination path and checks device and file
+   number. Proven in step 0.
+6. **Trash:** named by the app as `~/.Trash/<name>`, on the same volume (checked by device number); a cross-volume
+   move is refused, since it would mean copy-and-delete. A taken name gets the time added. The helper can't list the
+   folder, so the app hands it the name to use.
+7. **Put back:** `history.json` can be edited by any program of the person's, so it's only a hint. The item must sit
+   directly in their Trash, be owned by root and match the file number; the destination passes
+   `PathGuard.checkDestination`, must be free, and its folder must exist (the helper never creates folders).
+8. **Commands:** fixed program path and argument list, fixed environment, no shell. Flush DNS becomes two runs.
+
+`PathGuard` itself doesn't change. One limit: its look for a media library inside a folder skips what it can't read,
+and root may be refused there too. The app runs the same check first as the person.
+
+The helper starts on demand, quits when its last client leaves, and keeps no files. If Dustbunny is driven by another
+program (Accessibility), that program could now remove a protected app without a password. The limit is what the
+helper can do: moves that can be undone, inside the guard.
+
+### What the person sees
+
+| State | Remove a protected item | Settings card "Without a password" |
+|---|---|---|
+| Never set up | Confirm offers **Move to Trash** (Finder asks, as now) and **Allow without a password…** | Off |
+| Waiting for approval | Same; the second button opens Login Items | "Allow Dustbunny in Login Items to finish." + button |
+| On | Confirm says Dustbunny moves it; History can put it back | On |
+| Turned off in System Settings | As waiting for approval | As waiting for approval |
+| Turned off by macOS after a changed helper (proposal, Q10) | As now (Finder asks), no offer | "macOS turned the helper off because its program was changed." Then the recovery Q10 settles |
+| Not in `/Applications`, or not signed by a Developer ID | As now, no offer | Off, with the reason |
+
+Allowing never moves anything by itself: the person presses Move to Trash again. Maintenance's "asks for your password"
+pill shows only while that is true.
+
+## Changes
+
+| File | Change | For |
+|---|---|---|
+| `Package.swift` | Targets `DustbunnyHelperKit` (logic), `DustbunnyHelper` (root program), `HelperTests`. No dependencies | R1 |
+| `Sources/DustbunnyHelperKit/HelperProtocol.swift` | XPC protocol, refusal codes, requirement text | R6, R7 |
+| `Sources/DustbunnyHelperKit/HelperPolicy.swift` | Checks 2 to 4 and 7, with person, home and folders passed in for tests | R2, R3, R6 |
+| `Sources/DustbunnyHelperKit/SafeMove.swift` | Checks 5 and 6 | R2, R3 |
+| `Sources/DustbunnyHelperKit/AdminTask.swift` | The fixed commands as program and arguments | R4 |
+| `Sources/DustbunnyHelper/main.swift` | Listener, requirement, log, quit when idle | R1, R7, R8 |
+| `Sources/Dustbunny/Helper.swift` (new) | Register, unregister, status, calls, register again after an update | R1, R5, R9 |
+| `Sources/Dustbunny/AppModel.swift` | `HelperTrasher` when on, else `FinderTrasher`; Put back sends root-owned items to the helper | R2, R3, R9 |
+| `Sources/DustbunnyCore/Cleaner.swift` | `restore` takes the mover as an argument; its checks stay | R3 |
+| `Sources/DustbunnyCore/MoveCheck.swift` | Facts for a given user ID and groups, from owner and mode bits, for the helper; the app's own check stays as it is | R6 |
+| `AreaView.swift`, `SettingsView.swift`, `CareViews.swift` | Offer, card, pill, helper first | R4, R5 |
+| `scripts/build-app.sh` | Put in the helper as `Contents/Helpers/Dustbunny` and its plist; sign the helper first (identifier `com.oguzsabitay.dustbunny.helper`, hardened runtime, no entitlements), then the app | R1 |
+| README, FOR-AI-AGENTS, SECURITY-AUDIT, RELEASING, ROADMAP | The helper, what it can do, how to remove it | R10 |
+| `homebrew-tap` cask | Check what uninstall and upgrade need (at release, separate yes) | R1 |
+
+**Stays as it is:** `PathGuard`, `PrivacyTests` (XPC names don't match its banned words; the test isn't touched),
+entitlements, the updater, `FinderTrasher`, `SmartTrasher`, the command line's output.
+
+## Order
+
+0. **Proof step** (needs Q1). A throwaway app outside the repo with its own bundle ID, answering U1 to U6 on a dummy
+   root-owned app. Write the results here, pick A, B or stop. Remove it afterwards. Then ask for a go.
+1. `DustbunnyHelperKit` and its tests. Nothing uses it yet. Check: `swift test`.
+2. Helper program, build and signing. Check: `codesign --verify --strict`; the app behaves as before.
+3. `Helper.swift` and the Settings card. Check: on, off, approval, by the maintainer.
+4. Moving and Put back. Check: tests, then a dummy app.
+5. Maintenance.
+6. Docs, `/deep-test`, `/code-review`, `/security-review` with an independent reviewer.
+7. Release: a rehearsal update from 2.2.0 to the new version, then from that to a later build. Each push, notarization
+   and release needs its own yes.
+
+Each step is its own commit on `v2` and leaves the app working.
+
+## Edge cases
+
+| Case | Handling |
+|---|---|
+| Item gone, or replaced since the scan | File number differs: refused, "It changed" or "It's already gone" |
+| Folder swapped for a link, before or during the move | Check 5 refuses; nothing moves |
+| Name taken in the Trash, or original place taken | Time added to the name; Put back refuses |
+| Trash missing, a link, on another volume, or owned by someone else | Refused; Finder path offered |
+| App open | The app checks right before each request, as now; the helper doesn't |
+| Two requests at once | The helper runs moves one at a time |
+| Dustbunny quits during a move | The rename is one step. History may miss it, as today |
+| Helper crashes or doesn't answer | Time limit, then the app looks for the item by file number before reporting. It never falls back to Finder by itself after a request was sent |
+| Standard account, several accounts, fast user switching | Admins only; each person gets their own home and Trash |
+| Full Disk Access off | Depends on U2; must work or fall back |
+| Approved, then turned off in System Settings | Status read again when the app becomes active and before each use |
+| App updated | At launch, a build number different from the registered one: unregister, wait for completion, register; one retry after a short wait, else show "Allow" |
+| Older version put back by hand | It knows nothing of the helper; Finder path. Old protocol number: refuse and register again |
+| Dustbunny moved to the Trash while the helper is on | What macOS does is checked in step 0; README says to turn it off first if needed |
+| Second copy (a build folder, the disk image) | Registers only from `/Applications/Dustbunny.app` |
+| Locally built copy | No Developer ID: no offer, today's paths |
+| Emptying the Trash afterwards | The item still belongs to root; Finder may ask for the password. Checked in step 0, said in the confirm |
+| Finder's Put Back | Won't know items the helper moved; the text points to History |
+| Space Map and Uninstaller | Space Map still has no button. An app moved by the helper is offered by Leftovers, as with the password today |
+| Very long or odd names, other languages | Passed as data, never as script text |
+| Languages, dates | N/A: the app is in English, and the helper sends codes, not text |
+| Offline, network | N/A: no network code |
+| Saved data | History's format doesn't change, so an older version still reads it |
+| Finding out what went wrong | Refusal codes in the result sheet; the helper's log in Console (Q6) |
+| Performance | One rename; media-library look as today. Nothing runs while idle |
+
+**Regressions to watch:** normal Clean up, Put back of the person's own items, "Open at login" (the same Login Items
+entry may cover both), updating from 2.2.0, notarization with a nested program, Homebrew upgrades.
+
+## Tests
+
+`swift test`, on the fake home and fake Trash. Owner and admin checks are given made-up facts, since tests don't run
+as root.
+
+| Test | Proves |
+|---|---|
+| `HelperPolicyTests.testOnlyRootOwnedProtectedItems` | R6: the person's own or another person's items are refused |
+| `…testOnlyWholeAppsInApplications`, `…testNeverDustbunnyItself`, `…testLockedAndSystemItemsStay` | R6 |
+| `MoveCheckTests.testFactsForAnotherUserDontUseMyAccess` | The facts are the caller's, not root's |
+| `…testGuardRunsWithTheCallersHome` | R6: another person's home is outside |
+| `…testStandardAccountIsRefused` | Admins only |
+| `SafeMoveTests.testMovesIntoTheTrashAndKeepsTheFileNumber` | R2 |
+| `…testSwappedItemIsRefused`, `…testLinkInThePathIsRefused`, `…testTrashThatIsALinkIsRefused` | Check 5 |
+| `…testTakenNameIsNotOverwritten`, `…testOtherVolumeIsRefused` (opt-in, like `VolumeTests`) | R2 |
+| `PutBackPolicyTests.testEditedHistoryCantMoveOtherFiles`, `…testTakenPlaceIsRefused`, `…testNoFoldersAreMade` | R3 |
+| `AdminTaskTests.testFixedProgramsAndNoShell` | R4 |
+| `HelperClientTests.testOtherSignatureIsRefused` (anonymous listener in the test) | R7 |
+| `HelperClientTests.testStates`, `…testRegistersAgainAfterAnUpdate`, `…testNoFinderFallbackAfterASentRequest` | R5, R9 |
+| `CleanerFlowTests`: Put back uses the given mover, with the same checks before it | R3 |
+
+`AuditAppTests.testAdminPromptsNameTheTask` stays, because the fallback stays. Each test is checked by breaking its
+code once. The app has no UI test setup, so these are **by hand, by the maintainer**: each state in the table above,
+the real, signed Dustbunny being accepted by the helper (test programs have no Developer ID), a dummy root-owned app there and back, every Maintenance task, an update, turning it off in both places, and a second
+(standard) account if there is one. Results go here and in the roadmap's Status log.
+
+## Assumptions
+
+- Everything under "Unknown" until step 0.
+- Checks on macOS 27 stand for 14 to 26 until someone runs them there.
+- The login item and the helper appear as one Dustbunny entry in Login Items; step 0 shows it.
+
+- What the throwaway app shows holds for Dustbunny too, although macOS ties permissions and approval to the bundle ID.
+
+## Out-of-scope observations
+
+- The roadmap says the README promises "runs as you, with no helper". The README doesn't have that sentence; it is in
+  a Status log entry. What changes is README lines 84 and 88.
+- "Helper" already means the menu bar helper in the README and Settings, so the new one needs another name in the app.
+  Proposed: "Without a password".
+
+## Decisions
+
+- 2026-12-10, maintainer: the phase and its scope, as written in the roadmap.
+- 2026-12-14, maintainer: proof step, yes, on this Mac (Q1).
+- 2026-12-17, maintainer: the recommended answers. Q2 A (removing Time Machine snapshots keeps the password dialog),
+  Q3 A (stop the phase if the rerun shows a swapped helper runs as root), Q9 A (version ratchet in the helper). Q4 to
+  Q7 as their defaults. Q8: 2.3.0 shipped without the helper, so it ships in the next minor version (2.4.0), off
+  until turned on.
+- 2026-12-17, maintainer: Q10 A, the guided reinstall, for the rare case it happens. The exact reinstall sequence is
+  checked with real Dustbunny builds in step 3, not with another throwaway.
+- 2026-12-17, maintainer: the helper carries the app's name, so people recognise it wherever macOS shows it (Login
+  Items, its notifications, Activity Monitor): the program is `Contents/Helpers/Dustbunny`, label and identifier
+  `com.oguzsabitay.dustbunny.helper`. Activity Monitor then shows two "Dustbunny" processes, one run by root; Dustbunny's
+  own lists (Quit buttons, "Part of Dustbunny") must treat the helper as part of Dustbunny and never offer to quit it.
+  The look of the Login Items entry and the notification is checked in step 3.
+
+## Questions
+
+**Blocking**
+
+- **Q1. Proof step.** May I build a throwaway app outside the repo, signed with your Developer ID, and run it on this Mac?
+  It registers a background program that runs as root until it is removed. You would:
+  create one dummy root-owned app with a command I give you; approve the program in Login Items; and, for the second
+  half of U1 and U2, turn on Full Disk Access and perhaps App Management for the throwaway app, since it doesn't share
+  Dustbunny's. Afterwards I unregister it, and you turn those permissions off and remove the dummy. If U6 fails,
+  notarizing it needs a separate yes.
+  - **A (Recommended):** yes, on this Mac. It decides everything else, and only the dummy is moved.
+  - **B:** yes, but in a macOS virtual machine. Cleaner, but slower, and privacy rules may differ from a real Mac.
+  - **C:** no. Then the phase stays on hold: I don't recommend building on guesses here.
+- **Q2. Time Machine snapshots.** Removing them is the only admin task that can't be undone.
+  - **A (Recommended):** it keeps the password dialog. Then the README can say the helper does nothing that loses data.
+  - **B:** it goes through the helper, with only Dustbunny's own confirm.
+- **Q3. If the U3 rerun shows macOS would run a swapped helper as root.**
+  - **A (Recommended):** stop the phase and keep today's password dialogs.
+  - **B:** plan again around a root-owned install location, with a password at each update.
+- **Q9. Downgrade (new, from step 0).** An old signed Dustbunny carries an old helper with an old lowest-version
+  floor, and step 0 showed an older same-team helper launches as root with the approval intact. So a patched hole
+  could be reopened by putting an old copy back.
+  - **A (Recommended): a version ratchet in the helper.** Each helper, as it starts, reads the highest helper version
+    that ever ran on this Mac from a file only root can write (in `/Library/Application Support/Dustbunny/`). Lower
+    than its own: it raises it. Higher: it refuses every request and says "a newer Dustbunny was here; reinstall it".
+    Since the very first helper release has this, no helper without it ever exists. No network, no team ID. Cost: one
+    small root-owned file that stays after an uninstall (the README says how to remove it). Assumption to check in
+    the rerun: a root daemon may write there without extra permissions.
+  - **B:** accept the risk, written in SECURITY-AUDIT (an attacker who can drop an old app in `/Applications` and get
+    it approved could already do a lot).
+  - **C:** stop the phase.
+- **Q10. Recovery after macOS turns a changed helper off (new, from the 2026-12-17 rerun; answered: A).** When it
+  can happen: something changes the program inside Dustbunny's bundle, which the person owns, so any program they
+  run can write there: malware or a tool tampering with it, a copy re-signed by someone else, or a build from source
+  (signed ad-hoc) copied over an installed copy whose helper was allowed. Dustbunny's own updates and our own
+  Developer ID builds don't cause it (same team: the control case ran). Allowing again and
+  registering again both fail on the broken record. What worked: unregister, delete the app, wait about 10 s, install
+  it again, register, allow. A plain reinstall over the old copy is untested and likely not enough (rerun above).
+  Telling the states apart: "`enabled` but the helper doesn't answer" is the only clear sign; "was `enabled`, now
+  `requiresApproval`" also fits the person switching it off themself.
+  - **A (Recommended): say so, and guide the sequence that worked.** The Settings card says macOS turned the helper
+    off because its program was changed, which can mean something tampered with Dustbunny. A button has Dustbunny
+    unregister the helper itself, then the card asks the person to move Dustbunny to the Trash, install a fresh copy
+    from the DMG or Homebrew, and allow it again. Until then, everything uses today's password paths. A changed
+    helper is rare and a warning sign, and a fresh copy from a trusted source is the right answer to it anyway.
+    Before building it: test this exact sequence with a Homebrew-style reinstall, and the plain replace-in-place,
+    with a throwaway (two approvals).
+  - **B:** ship a second helper label and switch to it when the first record is broken. Works without a reinstall, but
+    adds a second daemon plist, and a tampered copy would get a fresh approval prompt, which is the wrong reaction.
+  - **C:** say only "allow it again" (the current plan). Proven not to work.
+
+**Defaults I'll assume unless you object**
+
+- **Q4. Who may use it:** admin accounts only. Alternative: everyone on the Mac once approved.
+- **Q5. Picking:** protected items stay out of Clean up's picks and go one at a time, with their own confirm.
+  Alternative: pickable while the helper is on.
+- **Q6. Log:** operation, user ID and result are readable in Console; paths are hidden there, since History has them.
+  Alternative: paths too.
+- **Q7. Offer:** inside the remove confirm, as a second button. Maintenance only mentions Settings. Alternative: a
+  separate sheet first.
+- **Q8. Version:** ships as 2.3.0, off until turned on. (Answered 2026-12-17: 2.4.0, see Decisions.)
