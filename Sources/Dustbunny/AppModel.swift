@@ -83,6 +83,17 @@ struct FinderTrasher: Trasher {
     }
 }
 
+/// Finder for the one item macOS protects, the usual way for the files that go with it.
+struct OneByFinderTrasher: Trasher {
+    let finderPath: String
+    var finder: any Trasher = FinderTrasher()
+    var usual: any Trasher = SmartTrasher()
+
+    func trash(_ url: URL) async throws -> URL? {
+        try await (url.path == finderPath ? finder : usual).trash(url)
+    }
+}
+
 /// Rule ids for picks made outside a scan; they aren't in `Rules.all`.
 enum ManualRule {
     static let spaceMap = "space-map"
@@ -92,6 +103,8 @@ enum ManualRule {
     static let similarImages = "similar-images"
     /// Files a deleted app left behind, offered by `LeftoverWatcher`.
     static let removedApp = "removed-app"
+    /// The scan's rule for data whose app is gone; this one is in `Rules.all`.
+    static let orphans = "orphans"
 }
 
 @Observable
@@ -132,8 +145,10 @@ final class AppModel {
     var scannedAreas: Set<Area> = []
 
     var selected: Set<String> = [] { didSet { dropFilesOfUnpickedApps(was: oldValue) } }
-    /// For each app picked in the Uninstaller, the files picked along with it.
+    /// For each app picked in the Uninstaller, its files: they go only if the app goes, and are unpicked with it.
     var uninstallFiles: [String: Set<String>] = [:]
+    /// Of those, the ones that are surely no other app's: what "Also move its data" takes.
+    private(set) var uninstallData: [String: Set<String>] = [:]
     var ignored: Set<String> {
         didSet { UserDefaults.standard.set(Array(ignored), forKey: AppModel.ignoredKey) }
     }
@@ -192,8 +207,14 @@ final class AppModel {
     /// or a click elsewhere picks more while it's open.
     private(set) var confirmShown: Set<String> = []
     var showConfirm = false {
-        didSet { if showConfirm && !oldValue { confirmShown = Set(selectedFindings.map(\.id)) } }
+        didSet {
+            if showConfirm && !oldValue { confirmShown = Set(selectedFindings.map(\.id)) }
+            // The box is off again the next time: what it picked was for this confirm only.
+            if !showConfirm && !pickedByBox.isEmpty { selected.subtract(pickedByBox); pickedByBox = [] }
+        }
     }
+    /// What the confirm's "Also move its data" box picked, apart from files the person picked one by one.
+    private var pickedByBox: Set<String> = []
     /// What the confirm lists and what Clean moves.
     var confirmPicks: [Finding] { Cleaner.confirmed(selectedFindings, shown: confirmShown) }
     var cleaning = false
@@ -240,7 +261,8 @@ final class AppModel {
     nonisolated static func runningApps() -> [RunningApp] {
         NSWorkspace.shared.runningApplications.compactMap { app in
             guard let bid = app.bundleIdentifier else { return nil }
-            return RunningApp(bundleID: bid, name: app.localizedName ?? bid)
+            return RunningApp(bundleID: bid, name: app.localizedName ?? bid,
+                              isExtension: app.bundleURL?.pathExtension.lowercased() == "appex")
         }
     }
 
@@ -270,6 +292,12 @@ final class AppModel {
     var allFindings: [Finding] { findings + extra }
 
     func items(in area: Area) -> [Finding] {
+        guard area != .leftovers else {
+            // The deleted apps the watcher noticed, then what the scan found. A file both know shows once.
+            let noticed = extra.filter { $0.area == area }
+            let known = Set(noticed.map(\.id))
+            return (noticed + findings.filter { $0.area == area && !known.contains($0.id) }).filter { !ignored.contains($0.id) }
+        }
         let source = area.inSmartScan ? findings : extra
         return source.filter { $0.area == area && !ignored.contains($0.id) }
     }
@@ -289,12 +317,22 @@ final class AppModel {
     }
 
     func blockedBy(_ f: Finding) -> String? {
-        RunningAppMatcher.blockingApp(for: f.ownerHints, running: running)
+        AppModel.blockingApp(for: f, running: running)
+    }
+
+    /// The open app that keeps `f` from moving. Removing an app, or the data of one that's gone, isn't stopped by
+    /// its background extensions: macOS runs those on its own (a Finder extension stays up with its app closed)
+    /// and they can't be quit. The app itself and its menu bar helpers still have to be. For everything else
+    /// (caches, logs, browser data) an extension counts as its app being open.
+    nonisolated static func blockingApp(for f: Finding, running: [RunningApp]) -> String? {
+        let removesApp = f.url.pathExtension.lowercased() == "app"
+            || [ManualRule.uninstall, ManualRule.removedApp, ManualRule.orphans].contains(f.ruleID)
+        return RunningAppMatcher.blockingApp(for: f.ownerHints, running: removesApp ? running.filter { !$0.isExtension } : running)
     }
 
     /// The open app that blocks `f`, asked of macOS right now (right before each move), not the cached list.
     nonisolated static func openAppNow(_ f: Finding) -> String? {
-        RunningAppMatcher.blockingApp(for: f.ownerHints, running: runningApps())
+        blockingApp(for: f, running: runningApps())
     }
 
     /// Why a find can't be picked, the same in the app and the command line: its app is open, or only Finder
@@ -384,21 +422,23 @@ final class AppModel {
     /// or Clean would trash an app's data and keep the app.
     private func dropFilesOfUnpickedApps(was old: Set<String>) {
         for app in uninstallFiles.keys where old.contains(app) && !selected.contains(app) {
+            uninstallData[app] = nil
             guard let files = uninstallFiles.removeValue(forKey: app) else { continue }
             selected.subtract(files)
         }
     }
 
-    /// Picks an app and everything that surely belongs to it; unpicks it all again.
-    /// Whether an app's trace is picked with the app, and the note it carries. Containers hold what you
-    /// made in sandboxed apps (notes, journals, drafts), and without Full Disk Access their size reads as
-    /// zero; another copy of the app uses the same data. Those are listed, but never picked for you.
-    nonisolated static func tracePick(_ t: AppTrace, sharedWithAnotherCopy: Bool) -> (sure: Bool, note: String?) {
-        let folder = t.url.deletingLastPathComponent().lastPathComponent
-        let isContainer = folder == "Containers" || folder == "Group Containers"
-        let sure = t.exact && !isContainer && !sharedWithAnotherCopy
-        return (sure, sharedWithAnotherCopy ? "Another copy of this app on your Mac uses it too."
-                      : isContainer ? "Can hold documents you made in this app." : nil)
+    /// What to look at before moving an app's file, if anything. Containers hold what you made in sandboxed apps
+    /// (notes, journals, drafts); one named only like the app may be another's. Both notes when both apply.
+    nonisolated static func traceNote(_ t: AppTrace, of app: String, sharedWithAnotherCopy: Bool = false) -> String? {
+        if sharedWithAnotherCopy { return "Another copy of this app on your Mac uses it too." }
+        let notes = [isContainer(t.url) ? "Can hold documents you made in this app." : nil,
+                     t.exact ? nil : "Not named exactly after \(app)'s bundle ID, so it may belong to another app."].compactMap { $0 }
+        return notes.isEmpty ? nil : notes.joined(separator: " ")
+    }
+
+    nonisolated static func isContainer(_ url: URL) -> Bool {
+        ["Containers", "Group Containers"].contains(url.deletingLastPathComponent().lastPathComponent)
     }
 
     /// The app itself as something to move, in the Uninstaller.
@@ -408,37 +448,127 @@ final class AppModel {
                 safety: .review, ownerHints: [app.bundleID, app.name])
     }
 
-    func toggleUninstall(_ app: InstalledApp, traces: [AppTrace]) {
+    /// An app's files as things to move, and the paths among them that "Also move its data" takes: all but what
+    /// another installed app uses, and none for a bundle ID so short it matches other apps' files ("com.google").
+    /// An app's data doesn't rebuild itself, so every one is "Check first".
+    /// `refusal` is the guard's answer; tests give their own, as they can't make files in the real home.
+    func appFiles(_ app: InstalledApp, traces: [AppTrace], refusal: ((URL) -> String?)? = nil,
+                  copyElsewhere: (InstalledApp) -> Bool = LeftoverWatcher.hasAnotherCopy) -> (all: [Finding], data: Set<String>) {
+        let refusal = refusal ?? trashRefusal
+        let others = uninstaller.installed.filter { $0.url != app.url }
+        // Another copy of the same app (Xcode and Xcode-beta, an old copy elsewhere) uses the same data.
+        let shared = others.contains { $0.bundleID.lowercased() == app.bundleID.lowercased() } || copyElsewhere(app)
+        let allowed = traces.filter { refusal($0.url) == nil }
+        let data = shared || !RemovedApps.offerable(app.bundleID) ? [] : Set(RemovedApps.withoutOthers(allowed, others: others).map(\.url.path))
+        return (allowed.map { t in
+            Finding(ruleID: ManualRule.uninstall, area: .uninstall, url: t.url, title: t.url.lastPathComponent,
+                    detail: t.url.tildePath(home: home), bytes: uninstaller.sizes[t.url.path] ?? 0, safety: .review,
+                    ownerHints: [app.bundleID, app.name],
+                    note: AppModel.traceNote(t, of: app.name, sharedWithAnotherCopy: shared))
+        }, data)
+    }
+
+    /// The app's data that could go with it now, for an app only Finder can move: it's never picked, so its files
+    /// aren't listed anywhere else.
+    func movableData(of app: InstalledApp, traces: [AppTrace]) -> [Finding] {
+        let files = appFiles(app, traces: traces)
+        return files.all.filter { files.data.contains($0.id) && !ignored.contains($0.id) && pickLock($0) == nil }
+    }
+
+    /// Picks an app, or unpicks it with its files. Its files are listed, not picked: the confirm asks about them
+    /// with one box, and each can be picked on its own in the list.
+    func toggleUninstall(_ app: InstalledApp, traces: [AppTrace], refusal: ((URL) -> String?)? = nil) {
         let ids = [app.url.path] + traces.map(\.url.path)
         if selected.contains(app.url.path) { return unpick(ids, in: .uninstall) }
-        let hints = [app.bundleID, app.name]
         let appFinding = uninstallFinding(app)
         guard pickLock(appFinding) == nil else { return }
+        let files = appFiles(app, traces: traces, refusal: refusal)
         extra.removeAll { $0.area == .uninstall && ids.contains($0.id) }
         pick(appFinding)
-        var files: Set<String> = []
-        // Another copy of the same app (Xcode and Xcode-beta, an old copy elsewhere) uses the same data.
-        let sharedWithAnotherCopy = uninstaller.apps.contains { $0.bundleID == app.bundleID && $0.url != app.url }
-        for t in traces where trashRefusal(t.url) == nil {
-            let (sure, note) = AppModel.tracePick(t, sharedWithAnotherCopy: sharedWithAnotherCopy)
-            pick(Finding(ruleID: ManualRule.uninstall, area: .uninstall, url: t.url, title: t.url.lastPathComponent,
-                         detail: t.url.tildePath(home: home), bytes: uninstaller.sizes[t.url.path] ?? 0,
-                         safety: sure ? .safe : .review, ownerHints: hints, note: note),
-                 select: sure)
-            files.insert(t.url.path)
+        for f in files.all { pick(f, select: false) }
+        uninstallFiles[app.url.path] = Set(files.all.map(\.id))
+        uninstallData[app.url.path] = files.data
+    }
+
+    /// The apps the confirm shows that the Uninstaller picked and that have data to take along.
+    var confirmApps: [Finding] {
+        // By path, not area: an app Unused Apps lists too shows up as that find.
+        confirmPicks.filter { uninstallData[$0.id]?.isEmpty == false }
+    }
+
+    /// The data of those apps that can move now (not locked, nor hidden with "never show").
+    var confirmData: [Finding] {
+        let paths = confirmApps.reduce(into: Set<String>()) { $0.formUnion(uninstallData[$1.id] ?? []) }
+        return extra.filter { $0.area == .uninstall && paths.contains($0.id) && !ignored.contains($0.id) && pickLock($0) == nil }
+    }
+
+    /// The confirm's "Also move its data" box: off until the person ticks it. What it adds or takes away shows in
+    /// the confirm's list at once, so what's agreed to is still only what's shown.
+    var movesAppData: Bool {
+        get {
+            let data = confirmData
+            return !data.isEmpty && data.allSatisfy { selected.contains($0.id) && confirmShown.contains($0.id) }
         }
-        uninstallFiles[app.url.path] = files
+        set {
+            let ids = Set(confirmData.map(\.id))
+            if newValue {
+                pickedByBox.formUnion(ids.subtracting(selected))
+                selected.formUnion(ids)
+                confirmShown.formUnion(ids)
+            } else {
+                // Files picked one by one stay picked, unless they're all there is to untick.
+                let off = pickedByBox.isEmpty ? ids : pickedByBox
+                pickedByBox = []
+                selected.subtract(off)
+                confirmShown.subtract(off)
+            }
+        }
+    }
+
+    /// The moved apps whose data all went with them, so there's nothing left to offer. One whose data stayed, all
+    /// or part of it, is left out: the leftovers note gives the second chance.
+    nonisolated static func appsWithTheirData(moved: Set<String>, data: [String: Set<String>]) -> Set<String> {
+        func went(_ path: String) -> Bool {
+            Cleaner.isGone(PathGuard.resolveParent(URL(fileURLWithPath: path)).path, in: moved)
+        }
+        return Set(data.filter { app, files in !files.isEmpty && went(app) && files.allSatisfy(went) }.keys)
     }
 
     /// Lists the files deleted apps left behind on the Leftovers screen, unpicked: an app's data doesn't
     /// rebuild itself, so it's "Check first" and only the person picks it. Files already listed keep their pick.
     /// `refusal` is the guard's answer; tests give their own, as they can't make files in the real home.
+    /// One no longer offered (its app is back, or it was dismissed) goes from the list and loses its pick.
     func listLeftovers(refusal: ((URL) -> String?)? = nil) {
         let listed = Set(extra.filter { $0.ruleID == ManualRule.removedApp }.map(\.id))
-        for f in AppModel.leftoverFindings(LeftoverWatcher.shared.offers, home: home, refusal: refusal ?? trashRefusal)
-        where !listed.contains(f.id) {
-            pick(f, select: false)
+        let offered = AppModel.leftoverFindings(LeftoverWatcher.shared.offers, home: home, refusal: refusal ?? trashRefusal)
+        let stale = listed.subtracting(offered.map(\.id))
+        if !stale.isEmpty { unpick(stale, in: .leftovers) }
+        for f in offered where !listed.contains(f.id) { pick(f, select: false) }
+    }
+
+    /// `offers` with only the files Leftovers lists, without the ones that have none.
+    func listed(_ offers: [LeftoverOffer]) -> [LeftoverOffer] {
+        let shown = Set(items(in: .leftovers).map(\.id))
+        return offers.compactMap { o in
+            let traces = o.traces.filter { shown.contains($0.url.path) }
+            return traces.isEmpty ? nil : LeftoverOffer(app: o.app, traces: traces, sizes: o.sizes, date: o.date)
         }
+    }
+
+    /// Takes files listed as left behind off the list, and out of the picks, when an app that uses them is
+    /// installed again (put back from the Trash, or reinstalled). Returns the ones that were picked.
+    @discardableResult
+    func dropLeftovers(ofInstalled apps: [InstalledApp]) -> Set<String> {
+        let rules: Set = [ManualRule.orphans, ManualRule.removedApp]
+        let left = allFindings.filter { rules.contains($0.ruleID) }
+        let traces = left.map { AppTrace(url: $0.url, exact: true) }
+        let back = Set(left.map(\.id)).subtracting(RemovedApps.withoutOthers(traces, others: apps).map(\.url.path))
+        guard !back.isEmpty else { return [] }
+        let picked = selected.intersection(back)
+        findings.removeAll { rules.contains($0.ruleID) && back.contains($0.id) }
+        extra.removeAll { rules.contains($0.ruleID) && back.contains($0.id) }
+        selected.subtract(back)
+        return picked
     }
 
     /// Review in the note or the notification: the list, on its screen.
@@ -451,13 +581,10 @@ final class AppModel {
                                              refusal: (URL) -> String?) -> [Finding] {
         offers.flatMap { offer in
             offer.traces.filter { refusal($0.url) == nil }.map { t in
-                // Both notes when both apply: a container named only like the app may hold another app's documents.
-                let note = [tracePick(t, sharedWithAnotherCopy: false).note,
-                            t.exact ? nil : "Not named exactly after \(offer.app.name)'s bundle ID, so it may belong to another app."]
-                    .compactMap { $0 }.joined(separator: " ")
-                return Finding(ruleID: ManualRule.removedApp, area: .leftovers, url: t.url, title: t.url.lastPathComponent,
+                Finding(ruleID: ManualRule.removedApp, area: .leftovers, url: t.url, title: t.url.lastPathComponent,
                                detail: t.url.tildePath(home: home), bytes: offer.sizes[t.url.path] ?? 0,
-                               safety: .review, ownerHints: [offer.app.bundleID, offer.app.name], note: note.isEmpty ? nil : note)
+                               safety: .review, ownerHints: [offer.app.bundleID, offer.app.name],
+                               note: traceNote(t, of: offer.app.name))
             }
         }
     }
@@ -501,6 +628,26 @@ final class AppModel {
         withAnimation(.spring) { phase = .scanned }
     }
 
+    /// Whether Leftovers has been looked through without a Smart Scan.
+    private(set) var lookedForLeftovers = false
+    private var lookingForLeftovers = false
+
+    /// Looks for deleted apps' data when the Uninstaller or Leftovers opens, so it's there without a Smart Scan.
+    /// Only reads, and picks nothing. A Smart Scan covers it, so there's nothing to do after or during one.
+    func lookForLeftovers() async {
+        guard phase == .idle, !lookedForLeftovers, !lookingForLeftovers else { return }
+        lookingForLeftovers = true
+        defer { lookingForLeftovers = false }
+        let scanner = Scanner(env: environment())
+        let found = await Task.detached(priority: .utility) {
+            AppModel.stillThere(await scanner.scan(Rules.all.filter { $0.area == .leftovers }))
+        }.value
+        // A Smart Scan started meanwhile has its own answer.
+        guard phase == .idle else { return }
+        findings = findings.filter { $0.area != .leftovers } + found
+        lookedForLeftovers = true
+    }
+
     /// Runs the rules of an area that has its own scan button.
     func scanArea(_ area: Area) async {
         guard !scanningAreas.contains(area) else { return }
@@ -537,11 +684,23 @@ final class AppModel {
     func clean() async {
         guard !cleaning else { return }
         refreshRunning()
-        let all = confirmPicks
-        let picked = Cleaner.withoutNested(all)
-        guard !picked.isEmpty else { return }
+        guard !confirmPicks.isEmpty else { return }
         // Set before the first await, so a second click during the checks below can't start a second clean.
         cleaning = true
+        // An app put back since its data was listed as left behind uses it again.
+        if confirmPicks.contains(where: { [ManualRule.orphans, ManualRule.removedApp].contains($0.ruleID) }) {
+            let folders = applicationFolders
+            let now = await Task.detached { AppTraces.installedApps(in: folders) }.value
+            if !dropLeftovers(ofInstalled: now).isEmpty {
+                notice = "An app is back on this Mac, so its data isn't left behind any more. Look at your picks again."
+                showConfirm = false
+                cleaning = false
+                return
+            }
+        }
+        let all = confirmPicks
+        let picked = Cleaner.withoutNested(all)
+        guard !picked.isEmpty else { cleaning = false; return }
         // Last line of defence: never every copy of a group, also when a picked folder holds the last one.
         // Checked on every pick, before nested ones are folded into their folder.
         let groups = (duplicates.groups + similar.groups).map(\.files)
@@ -577,22 +736,26 @@ final class AppModel {
                                           recorded: { so_far in store.save([so_far] + before) }) { i in
             Task { @MainActor in self.cleanProgress = Double(i) / count }
         }
-        finishClean(session)
+        finishClean(session, appData: uninstallData)
     }
 
     /// Moves one item macOS protects to the Trash through Finder, which asks for the password. The same
     /// guard, open-app check and History as Clean up; Put back may then need Finder too.
-    func removeWithPassword(_ f: Finding) async {
+    /// `data` is what else goes with it, the app's files when the person ticked the box: they go the usual way,
+    /// after the app, and only if it went.
+    func removeWithPassword(_ f: Finding, data: [Finding] = []) async {
         guard !cleaning else { return }
         if let refusal = trashRefusal(f.url) { notice = refusal; return }
         refreshRunning()
         if let app = blockedBy(f) { notice = "\(app) is open. Quit it and try again."; return }
         startPasswordRemoval()
         let store = self.store, before = history
-        let session = await Cleaner(pathGuard: pathGuard, trasher: FinderTrasher())
-            .clean([f], blockedBy: { AppModel.openAppNow($0) },
+        let trasher = OneByFinderTrasher(finderPath: PathGuard.resolveParent(f.url).path)
+        let session = await Cleaner(pathGuard: pathGuard, trasher: trasher)
+            .clean([f] + data, dependsOn: Dictionary(data.map { ($0.id, f.id) }, uniquingKeysWith: { a, _ in a }),
+                   blockedBy: { AppModel.openAppNow($0) },
                    recorded: { so_far in store.save([so_far] + before) })
-        finishClean(session)
+        finishClean(session, appData: [f.id: Set(data.map(\.id))])
     }
 
     /// Opens the clean sheet for the wait, then the result (a cancelled password included). Without it the
@@ -605,9 +768,10 @@ final class AppModel {
     }
 
     /// What every clean does at the end: forget what moved, save History, show the result.
-    private func finishClean(_ session: CleanupSession) {
+    /// `appData` is each removed app's data, moved or not.
+    private func finishClean(_ session: CleanupSession, appData: [String: Set<String>]) {
         let gone = Set(session.records.map(\.originalPath))
-        LeftoverWatcher.shared.noteMoved(gone, appsWithTheirFiles: gone.intersection(uninstallFiles.keys))
+        LeftoverWatcher.shared.noteMoved(gone, appsWithTheirFiles: AppModel.appsWithTheirData(moved: gone, data: appData))
         spaceMap.removeTrashed(gone)
         uninstaller.removeTrashed(gone)
         duplicates.removeTrashed(gone)

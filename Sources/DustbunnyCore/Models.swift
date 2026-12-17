@@ -118,12 +118,16 @@ public struct Finding: Identifiable, Hashable, Sendable {
 public struct RunningApp: Sendable, Hashable {
     public let bundleID: String
     public let name: String
+    /// A background extension (Finder, widget, share) that macOS runs on its own, not an app you opened. There's
+    /// no way to quit one like an app, and it can keep running while its app is closed.
+    public let isExtension: Bool
     /// Lowercased once here: the matcher runs for every row on every redraw.
     let lowerBundleID: String
     let lowerName: String
-    public init(bundleID: String, name: String) {
+    public init(bundleID: String, name: String, isExtension: Bool = false) {
         self.bundleID = bundleID
         self.name = name
+        self.isExtension = isExtension
         lowerBundleID = bundleID.lowercased()
         lowerName = name.lowercased()
     }

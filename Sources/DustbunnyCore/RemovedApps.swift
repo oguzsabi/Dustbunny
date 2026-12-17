@@ -60,20 +60,30 @@ public enum RemovedApps {
     /// anything that belongs to an app still installed: an entry named after its bundle ID (or a helper or
     /// parent of it, as the leftovers rule reads them) or, for a match by name, after its name.
     public static func leftovers(of app: KnownApp, home: URL, installed: [InstalledApp]) -> [AppTrace] {
-        let ids = installed.map { $0.bundleID.lowercased() }
-        let names = Set(installed.map { $0.name.lowercased() })
-        return AppTraces.traces(of: InstalledApp(url: URL(fileURLWithPath: app.path), name: app.name,
-                                                 bundleID: app.bundleID, version: nil), home: home)
-            .filter { t in
-                let name = t.url.lastPathComponent
-                let folder = t.url.deletingLastPathComponent().path
-                let place = AppTraces.places.map(\.folder).first { folder.hasSuffix("/" + $0) }
-                    ?? (folder.hasSuffix("/Library/Group Containers") ? "Library/Group Containers" : "")
-                if let entry = AppTraces.bundleID(fromEntry: name, folder: place)?.lowercased(),
-                   ids.contains(where: { entry == $0 || entry.hasPrefix($0 + ".") || $0.hasPrefix(entry + ".") }) {
-                    return false
-                }
-                return t.exact || !names.contains(name.lowercased())
+        withoutOthers(AppTraces.traces(of: InstalledApp(url: URL(fileURLWithPath: app.path), name: app.name,
+                                                        bundleID: app.bundleID, version: nil), home: home),
+                      others: installed)
+    }
+
+    /// `traces` without the ones that belong to an app in `others`. The Uninstaller asks it with the apps that
+    /// stay, so "also move its data" takes what would be offered once the app is gone, and no more.
+    /// Also asked about files already listed as left behind, when an app comes back.
+    public static func withoutOthers(_ traces: [AppTrace], others: [InstalledApp]) -> [AppTrace] {
+        let ids = others.map { $0.bundleID.lowercased() }
+        return traces.filter { t in
+            let name = t.url.lastPathComponent
+            let folder = t.url.deletingLastPathComponent().path
+            let place = AppTraces.places.map(\.folder).first { folder.hasSuffix("/" + $0) }
+                ?? (folder.hasSuffix("/Library/Group Containers") ? "Library/Group Containers" : "")
+            if let entry = AppTraces.bundleID(fromEntry: name, folder: place)?.lowercased(),
+               ids.contains(where: { entry == $0 || entry.hasPrefix($0 + ".") || $0.hasPrefix(entry + ".") }) {
+                return false
             }
+            // A folder named only like the app may be one its editions share: every Firefox keeps its profiles in
+            // "Firefox". Another app with that word in its name or bundle ID keeps it.
+            return t.exact || !others.contains {
+                RunningAppMatcher.startsWord(name, in: $0.name) || RunningAppMatcher.startsWord(name, in: $0.bundleID)
+            }
+        }
     }
 }

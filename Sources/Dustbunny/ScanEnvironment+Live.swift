@@ -11,7 +11,8 @@ extension ScanEnvironment {
             appLastUsed: { url in NSMetadataItem(url: url)?.value(forAttribute: "kMDItemLastUsedDate") as? Date },
             appAdded: { url in NSMetadataItem(url: url)?.value(forAttribute: "kMDItemDateAdded") as? Date }
         )
-        e.appExists = { id in NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) != nil }
+        // An app in the Trash is deleted: its data counts as left behind before the Trash is emptied too.
+        e.appExists = { LeftoverWatcher.copyOutsideTrash($0) }
         e.fullDiskAccess = fullDiskAccess
         e.tempRoot = tempRoot
         return e

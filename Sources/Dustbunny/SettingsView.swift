@@ -82,7 +82,7 @@ struct SettingsView: View {
 
     private var deletedApps: some View {
         SettingsCard(symbol: "puzzlepiece.fill", color: Theme.peach, title: "When you delete an app",
-                     note: "Dustbunny notices an app leaving the Applications folder, however you delete it, while it runs in the menu bar or with a window open, and at its next start otherwise. It then offers to look at what the app left in your Library: a note under the menu bar icon, or a macOS notification when the icon is hidden. Nothing moves until you pick and confirm.") {
+                     note: "Dustbunny notices an app leaving the Applications folder, however you delete it, while it runs in the menu bar or with a window open, and at its next start otherwise. It then offers to look at what the app left in your Library: a note under the menu bar icon, or a macOS notification when the icon is hidden. Nothing moves until you pick and confirm. With this off there's no note, and the files are still listed in Leftovers.") {
             Toggle("Offer to clean up what deleted apps leave behind", isOn: $offerLeftovers)
         }
     }

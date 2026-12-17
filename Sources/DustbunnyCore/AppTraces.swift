@@ -15,6 +15,11 @@ public struct AppTrace: Hashable, Sendable {
     /// Named exactly after the bundle ID, so it surely belongs to the app. Helper names
     /// ("com.app.id.helper") and name matches are only likely: a sibling app (Chrome and Chrome Canary) shares the prefix.
     public let exact: Bool
+
+    public init(url: URL, exact: Bool) {
+        self.url = url
+        self.exact = exact
+    }
 }
 
 /// Finds the files an app spreads around ~/Library, and files left by apps that are gone.

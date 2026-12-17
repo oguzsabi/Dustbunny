@@ -159,7 +159,7 @@ enum CLI {
                                        projectRoots: roots, fullDiskAccess: fullDiskAccess, tempRoot: tempRoot)
         let rules = Rules.all.filter { areas.contains($0.area) }
         let found = AppModel.stillThere(wait { await Scanner(env: env).scan(rules) })
-        let lockedBy = { (f: Finding) in RunningAppMatcher.blockingApp(for: f.ownerHints, running: running) }
+        let lockedBy = { (f: Finding) in AppModel.blockingApp(for: f, running: running) }
         // Each path asked once, for the pre-picks and the report.
         let isProtected = Dictionary(found.map { ($0.url.path, protected($0.url)) }, uniquingKeysWith: { a, _ in a })
         let needsPassword = { (f: Finding) in isProtected[f.url.path] ?? false }

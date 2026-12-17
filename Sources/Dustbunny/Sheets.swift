@@ -42,13 +42,19 @@ struct ConfirmSheet: View {
                             }
                             ForEach(list) { f in
                                 HStack {
-                                    Text(f.title).lineLimit(1).truncationMode(.middle)
+                                    Text(Wording.confirmTitle(f)).lineLimit(1).truncationMode(.middle)
                                     if f.safety == .review { SafetyPill(safety: .review) }
                                     Spacer()
                                     Text(Bytes.format(f.bytes)).monospacedDigit()
                                 }
                                 .font(.rounded(12)).foregroundStyle(Theme.muted)
                                 .padding(.leading, 30)
+                                // Why an app's file needs a look: it may hold documents, or be another app's.
+                                if f.area == .uninstall, let note = f.note {
+                                    Text(note).font(.rounded(11)).foregroundStyle(Theme.peach)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .padding(.leading, 30)
+                                }
                             }
                         }
                     }
@@ -56,6 +62,8 @@ struct ConfirmSheet: View {
                 .padding(14)
             }
             .background(Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
+
+            if !model.confirmData.isEmpty { AppDataBox() }
 
             Callout(symbol: "arrow.uturn.backward.circle.fill", color: Theme.mint,
                     text: Wording.trashPromise)
@@ -81,6 +89,28 @@ struct ConfirmSheet: View {
         .padding(26)
         .frame(width: 480)
         .background(Theme.card)
+    }
+}
+
+/// Asks whether the data of the apps being uninstalled goes too. Off until ticked.
+struct AppDataBox: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        let data = model.confirmData
+        Toggle(isOn: $model.movesAppData) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(Wording.alsoMoveData(of: model.confirmApps.map(\.title)))
+                    .font(.rounded(14, .semibold)).foregroundStyle(Theme.ink)
+                Text(Wording.appData(data)).font(.rounded(12)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .toggleStyle(.checkbox)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Theme.sky.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -194,6 +224,25 @@ struct ResultSheet: View {
 enum Wording {
     static let trashPromise = "Nothing gets deleted. It all goes to the Trash, and you can put it back from History until the Trash is emptied (Finder or iCloud may empty it after 30 days)."
     static let spaceBack = "Your Mac gets the space back when you empty the Trash. Time Machine's local snapshots can hold some of it for a day or so after that."
+    /// An app's files often share one name, its bundle ID; the folder tells a cache from a container with documents.
+    static func confirmTitle(_ f: Finding) -> String {
+        guard [ManualRule.uninstall, ManualRule.removedApp].contains(f.ruleID), f.url.pathExtension.lowercased() != "app" else { return f.title }
+        return "\(f.url.deletingLastPathComponent().lastPathComponent): \(f.title)"
+    }
+    /// Every file, for a dialog with no list of its own.
+    static func fileList(_ data: [Finding]) -> String {
+        data.map { f in f.detail + (f.note.map { " (\($0))" } ?? "") }.joined(separator: "\n")
+    }
+    static func alsoMoveData(of apps: [String]) -> String {
+        apps.count == 1 ? "Also move \(apps[0])'s data to the Trash" : "Also move these \(apps.count) apps' data to the Trash"
+    }
+    /// What the box takes, with a word of care when some of it may be the person's own work.
+    static func appData(_ data: [Finding]) -> String {
+        let size = data.reduce(0) { $0 + $1.bytes }
+        let count = "\(data.count) item\(data.count == 1 ? "" : "s")\(size > 0 ? ", \(Bytes.format(size))" : "") in your Library."
+        let care = data.contains { AppModel.isContainer($0.url) } ? " Can include documents you made in the app." : ""
+        return count + care + " If you leave it, you can still remove it later from Leftovers."
+    }
     static let trashIsEmpty = "The Trash is already empty."
     static let emptyTrashWarning = "This deletes everything in the Trash forever, including things you put there yourself, items in the Trash on other drives, and iCloud Drive items you deleted on this Mac. Nothing can be put back afterwards."
 }

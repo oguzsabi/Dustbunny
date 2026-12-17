@@ -67,24 +67,28 @@ final class AuditAppTests: XCTestCase {
 
     // MARK: Uninstaller
 
-    // A-M3: an app's containers can hold documents made in it: listed, never picked for you.
-    func testContainersAreNeverPickedForYou() {
+    // A-M3: an app's containers can hold documents made in it: they say so, and nothing of an app's data is picked
+    // until the person ticks the box (UninstallDataTests.testPickingAnAppPicksOnlyTheApp).
+    func testContainersSayTheyCanHoldDocuments() {
         for folder in ["Containers", "Group Containers"] {
             let t = AppTrace(url: URL(fileURLWithPath: "/u/Library/\(folder)/com.example.Notes"), exact: true)
-            let r = AppModel.tracePick(t, sharedWithAnotherCopy: false)
-            XCTAssertFalse(r.sure, folder)
-            XCTAssertEqual(r.note, "Can hold documents you made in this app.")
+            XCTAssertEqual(AppModel.traceNote(t, of: "Notes"), "Can hold documents you made in this app.", folder)
+            let f = Finding(ruleID: ManualRule.uninstall, area: .uninstall, url: t.url, title: "", detail: "", bytes: 0, safety: .review)
+            XCTAssertTrue(Wording.appData([f]).contains("documents you made"), "the box says so too")
         }
         let support = AppTrace(url: URL(fileURLWithPath: "/u/Library/Application Support/com.example.Notes"), exact: true)
-        XCTAssertTrue(AppModel.tracePick(support, sharedWithAnotherCopy: false).sure)
+        XCTAssertNil(AppModel.traceNote(support, of: "Notes"))
     }
 
-    // A-M4: with another copy of the app installed (Xcode and Xcode-beta), its data isn't picked.
+    // A-M4: with another copy of the app installed (Xcode and Xcode-beta), its data isn't in the box.
     func testDataSharedWithAnotherCopyIsNotPicked() {
-        let t = AppTrace(url: URL(fileURLWithPath: "/u/Library/Caches/com.apple.dt.Xcode"), exact: true)
-        let r = AppModel.tracePick(t, sharedWithAnotherCopy: true)
-        XCTAssertFalse(r.sure)
-        XCTAssertEqual(r.note, "Another copy of this app on your Mac uses it too.")
+        let one = InstalledApp(url: URL(fileURLWithPath: "/Applications/Tool.app"), name: "Tool", bundleID: "com.example.tool", version: nil)
+        let two = InstalledApp(url: URL(fileURLWithPath: "/Applications/Tool-beta.app"), name: "Tool-beta", bundleID: "com.example.Tool", version: nil)
+        let byName = AppTrace(url: URL(fileURLWithPath: "/u/Library/Application Support/Tool"), exact: false)
+        model.uninstaller.installed = [one, two]
+        let files = model.appFiles(one, traces: [byName], refusal: { _ in nil })
+        XCTAssertTrue(files.data.isEmpty)
+        XCTAssertEqual(files.all.first?.note, "Another copy of this app on your Mac uses it too.")
     }
 
     // A-L2: Finder's map can name the item by another spelling; Put back still learns where it went.

@@ -23,7 +23,8 @@ final class LeftoverWatcher {
     static let shared = LeftoverWatcher()
     /// The apps seen last time, as JSON.
     static let knownKey = "knownApps"
-    /// Settings: offer to clean up after a deleted app (on by default).
+    /// Settings: tell the person when a deleted app left files (on by default). Off, they're still listed in
+    /// Leftovers, only without the note or notification.
     static let offerKey = "offerLeftovers"
     /// The deleted apps still on offer, so a click on the notification after a restart still finds them.
     static let pendingKey = "leftoverOffers"
@@ -47,7 +48,7 @@ final class LeftoverWatcher {
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var checking = false
     @ObservationIgnored private var checkAgain = false
-    /// Apps Dustbunny moved itself: the person already chose what to remove with them.
+    /// Apps Dustbunny moved itself together with all their data.
     @ObservationIgnored private var movedByDustbunny: Set<String> = []
 
     static var offering: Bool { UserDefaults.standard.object(forKey: offerKey) as? Bool ?? true }
@@ -68,7 +69,6 @@ final class LeftoverWatcher {
     private func restorePending() async {
         let pending = Self.loadPending()
         guard !pending.isEmpty else { return }
-        guard Self.offering else { offers = []; return }
         let home = self.home, fda = fullDiskAccess, folders = self.folders
         offers = await Task.detached(priority: .utility) {
             let now = AppTraces.installedApps(in: folders)
@@ -88,9 +88,9 @@ final class LeftoverWatcher {
         return offers.filter { gone.contains($0.app.bundleID) }
     }
 
-    /// Paths Clean up just moved, and among them the apps the Uninstaller moved with their files: those
-    /// aren't offered (the person already chose). An app moved on its own, like a protected one removed with
-    /// the password, still is. Offered files among the paths are done.
+    /// Paths Clean up just moved, and among them the apps whose data all went too: those aren't offered, there's
+    /// nothing left. An app moved without its data, or with only part of it, still is: a second chance to clean
+    /// it up. Offered files among the paths are done.
     func noteMoved(_ paths: Set<String>, appsWithTheirFiles: Set<String>) {
         movedByDustbunny.formUnion(appsWithTheirFiles)
         offers = offers.compactMap { offer in
@@ -129,6 +129,7 @@ final class LeftoverWatcher {
         var now = await Task.detached(priority: .utility) { AppTraces.installedApps(in: folders) }.value
         let kept = Self.stillGone(offers, now: now, copyElsewhere: Self.copyOutsideTrash)
         if kept != offers { offers = kept }
+        AppModel.shared?.dropLeftovers(ofInstalled: now)
         guard let known = Self.loadKnown() else {
             // First run: nothing to compare with yet.
             Self.saveKnown(RemovedApps.snapshot(now))
@@ -145,7 +146,7 @@ final class LeftoverWatcher {
         Self.saveKnown(RemovedApps.snapshot(now))
         movedByDustbunny.removeAll()
         watch()
-        guard !gone.isEmpty, Self.offering else { return }
+        guard !gone.isEmpty else { return }
 
         let home = self.home, fda = fullDiskAccess, installed = now
         let found = await Task.detached(priority: .utility) {
@@ -154,7 +155,9 @@ final class LeftoverWatcher {
         guard !found.isEmpty else { return }
         let ids = Set(found.map(\.id))
         offers = found + offers.filter { !ids.contains($0.id) }
-        LeftoverAlert.show(found)
+        // Only what Leftovers lists: files you chose never to see, or the guard refuses, aren't worth a note.
+        let shown = AppModel.shared.map { $0.listed(found) } ?? found
+        if Self.offering, !shown.isEmpty { LeftoverAlert.show(shown) }
     }
 
     /// What `app` left in the Library, measured; nil when it left nothing.
@@ -212,6 +215,15 @@ final class LeftoverWatcher {
     nonisolated static func copyOutsideTrash(_ bundleID: String) -> Bool {
         NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID).contains {
             !RemovedApps.isInTrash($0.path) && FileManager.default.fileExists(atPath: $0.path)
+        }
+    }
+
+    /// Whether macOS knows another copy of `app`, outside a Trash: one on another drive, say, using the same data.
+    nonisolated static func hasAnotherCopy(_ app: InstalledApp) -> Bool {
+        let own = app.url.resolvingSymlinksInPath().path
+        return NSWorkspace.shared.urlsForApplications(withBundleIdentifier: app.bundleID).contains {
+            $0.resolvingSymlinksInPath().path != own && !RemovedApps.isInTrash($0.path)
+                && FileManager.default.fileExists(atPath: $0.path)
         }
     }
 

@@ -14,21 +14,35 @@ struct AreaView: View {
                 if area == .leftovers {
                     ForEach(LeftoverWatcher.shared.offers) { RemovedAppSection(offer: $0) }
                 }
-                if !area.inSmartScan && !model.scannedAreas.contains(area) {
+                if area == .leftovers && model.phase == .idle {
+                    // Looked through on opening, without a Smart Scan.
+                    if !model.lookedForLeftovers {
+                        EmptyState(mood: .busy, title: "Looking…", text: "") { ProgressView().controlSize(.small) }
+                    } else if items.isEmpty {
+                        allTidy
+                    } else {
+                        sections(items)
+                    }
+                } else if !area.inSmartScan && !model.scannedAreas.contains(area) {
                     onDemandIntro
                 } else if area.inSmartScan && model.phase != .scanned {
                     notScanned
                 } else if items.isEmpty {
                     allTidy
                 } else {
-                    ForEach(groups(items), id: \.rule.id) { group in
-                        RuleSection(rule: group.rule, items: group.items)
-                    }
+                    sections(items)
                 }
             }
             .padding(28)
             .frame(maxWidth: 820)
             .frame(maxWidth: .infinity)
+        }
+        .task(id: area) { if area == .leftovers { await model.lookForLeftovers() } }
+    }
+
+    private func sections(_ items: [Finding]) -> some View {
+        ForEach(groups(items), id: \.rule.id) { group in
+            RuleSection(rule: group.rule, items: group.items)
         }
     }
 
@@ -158,7 +172,12 @@ struct RemovedAppSection: View {
 
     var body: some View {
         let paths = Set(offer.traces.map(\.url.path))
-        let items = model.extra.filter { $0.ruleID == ManualRule.removedApp && paths.contains($0.id) }
+        let items = model.items(in: .leftovers).filter { $0.ruleID == ManualRule.removedApp && paths.contains($0.id) }
+        // Nothing to show when every file is one you chose never to see.
+        if !items.isEmpty { card(items) }
+    }
+
+    private func card(_ items: [Finding]) -> some View {
         Card(padding: 0) {
             LazyVStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .top, spacing: 10) {
@@ -203,25 +222,41 @@ struct SafetyPill: View {
 struct ProtectedNote: View {
     @Environment(AppModel.self) private var model
     let finding: Finding
+    /// For an app in the Uninstaller: its data, offered with a box that starts off. Asked when the button is
+    /// pressed, not on every redraw, as it looks at the disk.
+    var findData: () -> [Finding] = { [] }
+    @State private var data: [Finding] = []
     @State private var asking = false
+    @State private var withData = false
 
     var body: some View {
         HStack(spacing: 10) {
             Label(MoveCheck.protectedReason, systemImage: "lock.fill")
                 .font(.rounded(12, .semibold)).foregroundStyle(Theme.peach)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Remove with password…") { asking = true }
+            Button("Remove with password…") { data = findData(); withData = false; asking = true }
                 .buttonStyle(.borderless).font(.rounded(12, .semibold))
                 .disabled(model.cleaning)
                 .help("Finder moves it to the Trash and asks for your Mac's password. Dustbunny never sees it.")
         }
         // Finder's password prompt doesn't name the item, so Dustbunny's confirm does.
         .confirmationDialog("Move \(finding.title) to the Trash?", isPresented: $asking) {
-            Button("Move to Trash") { Task { await model.removeWithPassword(finding) } }
+            Button("Move to Trash") { Task { await model.removeWithPassword(finding, data: withData ? data : []) } }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("\(finding.detail)\n\nFinder moves it and asks for your Mac's password; Dustbunny never sees the password. It stays in the Trash until you empty it. To bring it back, use Put Back in Finder's Trash: it needs the password too.")
+            Text("\(finding.detail)\n\nFinder moves it and asks for your Mac's password; Dustbunny never sees the password. It stays in the Trash until you empty it. To bring it back, use Put Back in Finder's Trash: it needs the password too.\(data.isEmpty ? "" : "\n\nIts data: \(Wording.appData(data))\n\(Wording.fileList(data))")")
         }
+        .modifier(AppDataDialogBox(title: data.isEmpty ? nil : Wording.alsoMoveData(of: [finding.title]), isOn: $withData))
+    }
+}
+
+/// A box in a system dialog, when there's something to ask: macOS's own "don't ask again" box with our words.
+private struct AppDataDialogBox: ViewModifier {
+    let title: String?
+    @Binding var isOn: Bool
+
+    func body(content: Content) -> some View {
+        if let title { content.dialogSuppressionToggle(Text(title), isSuppressed: $isOn) } else { content }
     }
 }
 

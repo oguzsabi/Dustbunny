@@ -6,6 +6,8 @@ import DustbunnyCore
 @MainActor
 final class UninstallerModel {
     var apps: [InstalledApp] = []
+    /// Every app found, macOS's and Dustbunny too: what they use is never another app's data.
+    var installed: [InstalledApp] = []
     var sizes: [String: Int64] = [:]
     var lastUsed: [String: Date] = [:]
     var traces: [String: [AppTrace]] = [:]
@@ -20,12 +22,12 @@ final class UninstallerModel {
         loading = true
         measured = false
         Task {
-            let found = await Task.detached(priority: .userInitiated) {
-                AppTraces.installedApps(in: folders).filter {
-                    let id = $0.bundleID.lowercased()
-                    return (!AppTraces.isApple(id) || AppTraces.removableApple.contains($0.bundleID)) && !id.contains("dustbunny")
-                }
-            }.value
+            let all = await Task.detached(priority: .userInitiated) { AppTraces.installedApps(in: folders) }.value
+            let found = all.filter {
+                let id = $0.bundleID.lowercased()
+                return (!AppTraces.isApple(id) || AppTraces.removableApple.contains($0.bundleID)) && !id.contains("dustbunny")
+            }
+            installed = all
             apps = found
             loading = false
             loaded = true
@@ -57,6 +59,7 @@ final class UninstallerModel {
 
     func removeTrashed(_ paths: Set<String>) {
         apps.removeAll { Cleaner.isGone(PathGuard.resolveParent($0.url).path, in: paths) }
+        installed.removeAll { Cleaner.isGone(PathGuard.resolveParent($0.url).path, in: paths) }
         for (k, list) in traces { traces[k] = list.filter { !Cleaner.isGone(PathGuard.resolveParent($0.url).path, in: paths) } }
     }
 }
@@ -74,12 +77,13 @@ struct UninstallerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             ScreenHeader(screen: .uninstaller,
-                         subtitle: "Remove an app and the files it keeps around your Mac. Everything goes to the Trash.") {
+                         subtitle: "Remove an app and, if you like, the files it keeps around your Mac. Everything goes to the Trash.") {
                 if u.measured {
                     Button("Look again") { u.load(folders: model.applicationFolders, home: model.home, fullDiskAccess: model.hasFullDiskAccess) }
                         .buttonStyle(SoftButtonStyle())
                 }
             }
+            OldAppDataNote()
             if !u.loaded {
                 EmptyState(mood: u.loading ? .busy : .calm, title: u.loading ? "Finding your apps…" : "Your apps",
                            text: "") { if u.loading { ProgressView().controlSize(.small) } }
@@ -138,7 +142,8 @@ struct AppRow: View {
         let u = model.uninstaller
         let picked = model.selected.contains(app.id)
         let traces = u.traces[app.id]
-        let blocked = model.running.contains { $0.bundleID == app.bundleID } ? app.name : nil
+        // The same check the pick makes, so a row that can't be picked always says why.
+        let blocked = model.blockedBy(model.uninstallFinding(app))
         let protected = blocked == nil && model.needsPassword(app.url)
         VStack(spacing: 0) {
             HStack(spacing: 12) {
@@ -157,8 +162,7 @@ struct AppRow: View {
                         Label("Quit \(blocked) first", systemImage: "hand.raised.fill")
                             .font(.rounded(12, .semibold)).foregroundStyle(Theme.peach)
                     } else if protected {
-                        // The app goes on its own; its files show up in Leftovers afterwards.
-                        ProtectedNote(finding: model.uninstallFinding(app))
+                        ProtectedNote(finding: model.uninstallFinding(app), findData: { model.movableData(of: app, traces: traces ?? []) })
                     } else if let used = u.lastUsed[app.id] {
                         Text("Last opened \(used.formatted(.relative(presentation: .named)))")
                             .font(.rounded(12)).foregroundStyle(Theme.muted)
@@ -202,6 +206,35 @@ struct AppRow: View {
                 .background(Theme.wash.opacity(0.35))
             }
         }
+    }
+}
+
+/// Data of apps deleted earlier, with the way to it: the list itself is on the Leftovers screen.
+struct OldAppDataNote: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let items = model.items(in: .leftovers)
+        Group {
+            if !items.isEmpty {
+                let bytes = items.reduce(0) { $0 + $1.bytes }
+                Card(padding: 14) {
+                    HStack(spacing: 12) {
+                        IconBlob(symbol: Theme.symbol(.leftovers), color: Theme.color(.leftovers), size: 30)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Data from apps you deleted").font(.rounded(14, .semibold)).foregroundStyle(Theme.ink)
+                            Text("\(items.count) item\(items.count == 1 ? "" : "s"), \(Bytes.format(bytes)), still on your Mac")
+                                .font(.rounded(12)).foregroundStyle(Theme.muted)
+                        }
+                        Spacer()
+                        Button("Show") { model.go(.area(.leftovers)) }
+                            .buttonStyle(SoftButtonStyle(tint: Theme.color(.leftovers)))
+                            .accessibilityLabel("Show data from apps you deleted")
+                    }
+                }
+            }
+        }
+        .task { await model.lookForLeftovers() }
     }
 }
 
