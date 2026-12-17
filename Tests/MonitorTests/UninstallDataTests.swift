@@ -193,6 +193,20 @@ final class UninstallDataTests: XCTestCase {
         XCTAssertEqual(Set(model.confirmData.map(\.id)), data)
     }
 
+    /// Uninstalled without its data: the Uninstaller forgets the files, so picking one in Leftovers is a Leftovers
+    /// pick, with its check that the app isn't back.
+    func testDataLeftByAnUninstallBelongsToLeftovers() {
+        let (notes, data) = pickNotes()
+        // What a clean that moved only the app does.
+        model.extra.removeAll { $0.id == notes.id }
+        model.selected.remove(notes.id)
+        let path = data.sorted()[0]
+        LeftoverWatcher.shared.offers = [offer(AppTrace(url: URL(fileURLWithPath: path), exact: true))]
+        model.listLeftovers(refusal: { _ in nil })
+        model.selected.insert(path)
+        XCTAssertEqual(model.selectedFindings.map(\.ruleID), [ManualRule.removedApp])
+    }
+
     /// The note counts only what Leftovers lists, and doesn't come up for nothing.
     func testTheNoteSkipsHiddenFiles() {
         let hidden = trace("Library/WebKit/com.example.gone"), shown = trace("Library/Caches/com.example.gone")

@@ -425,6 +425,8 @@ final class AppModel {
             uninstallData[app] = nil
             guard let files = uninstallFiles.removeValue(forKey: app) else { continue }
             selected.subtract(files)
+            // Off the Uninstaller's list too: what a removed app leaves is for Leftovers to list.
+            extra.removeAll { $0.area == .uninstall && files.contains($0.id) }
         }
     }
 
