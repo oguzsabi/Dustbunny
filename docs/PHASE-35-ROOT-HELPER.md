@@ -5,11 +5,13 @@ maintainer says go.** No code exists yet.
 
 ## Resume here
 
-- **Stage:** step 2 done on 2026-12-17: the helper program (`Sources/DustbunnyHelper`, its requests in
-  `HelperService`) is built into the app as `Contents/Helpers/Dustbunny` with its launchd plist, signed. Nothing
-  registers it yet, so the app behaves as before. Steps 0 and 1 before it (Decisions, Status log).
-- **Next:** step 3, `Helper.swift` and the Settings card, which register the helper; the maintainer then approves it
-  and checks on, off and approval by hand. Proposals from steps 1 and 2 under Decisions wait for the maintainer.
+- **Stage:** step 3 code done on 2026-12-17 (go and the step 1 and 2 proposals confirmed the same day): `Helper.swift`
+  (register, unregister, state, asking the helper, registering again after an update) and the "Without a password"
+  card in Settings. The switch does nothing useful yet: moving is step 4, Maintenance step 5.
+- **Next:** the maintainer's check by hand, in this order: turn on and allow (approval 1); the Login Items entry and
+  the notification; off and on in the app, off in System Settings; install a new build the updater's way, still on
+  with no new approval; then, after a separate yes, the Q10 check (swap the helper, follow the card, install a
+  fresh copy, allow again: approval 2). Results go below and in the Status log.
 - **Throwaway on the Mac now:** none. HelperProof and HelperProof2 are unregistered and removed. Left behind: a
   root-owned `/tmp/helperproof-control.txt` (gone at the next restart); five root-owned crash reports,
   `/Library/Logs/DiagnosticReports/HelperProofHelper-*.ips` (harmless; `sudo rm` them if wanted); launchd override
@@ -291,6 +293,8 @@ pill shows only while that is true.
 | `Sources/DustbunnyHelper/main.swift` | Checks it runs as root, signed with a Developer ID, inside Dustbunny.app; the ratchet; then listens with the client requirement | R1, R7 |
 | `Sources/DustbunnyHelperKit/HelperService.swift` | The requests one at a time, caller from the connection, log, quit when idle, its own app | R6, R8 |
 | `Sources/Dustbunny/Helper.swift` (new) | Register, unregister, status, calls, register again after an update | R1, R5, R9 |
+| `Sources/Dustbunny/HelperViews.swift` (new) | The "Without a password" card, one look per state, Q10's guided reinstall | R5 |
+| `Sources/Dustbunny/Monitor/ProcessOrigin.swift` | The root helper is "Part of Dustbunny" in the process lists; never a Quit button (it already had none) | Decisions |
 | `Sources/Dustbunny/AppModel.swift` | `HelperTrasher` when on, else `FinderTrasher`; Put back sends root-owned items to the helper | R2, R3, R9 |
 | `Sources/DustbunnyCore/Cleaner.swift` | `restore` takes the mover as an argument; its checks stay | R3 |
 | `Sources/DustbunnyCore/MoveCheck.swift` | Facts for a given user ID and groups, from owner and mode bits, for the helper; the app's own check stays as it is | R6 |
@@ -379,7 +383,9 @@ refuse (that refusal has its own test). Each protection was broken once to see i
 | `HelperServiceTests.testOtherSignatureIsRefused` (anonymous listener in the test; done in step 2) | R7 |
 | `HelperServiceTests` (8, over XPC: move and put back, logged without paths; refused helper; unknown caller; tasks for admins only; no system account; own app; quit when idle) | R6, R8 |
 | `HelperVersionTests` (the helper's version equals `VERSION`; versions compare as numbers) | Q9 |
-| `HelperClientTests.testStates`, `…testRegistersAgainAfterAnUpdate`, `…testNoFinderFallbackAfterASentRequest` | R5, R9 |
+| `HelperModelTests.testStates`, `…testRegistersAgainAfterAnUpdate`, `…testOnlyTheSignedCopyInApplications`, `…testAFreshCopyIsAnotherCopy`, `…testTheSwitch`, `…testAnUnsignedCopyGetsNoAnswer` (step 3) | R5 |
+| `ProcessOriginTests.testTheRootHelperIsPartOfDustbunny` (step 3) | Decisions |
+| `…testNoFinderFallbackAfterASentRequest` (step 4) | R9 |
 | `CleanerFlowTests`: Put back uses the given mover, with the same checks before it | R3 |
 
 `AuditAppTests.testAdminPromptsNameTheTask` stays, because the fallback stays. Each test is checked by breaking its
@@ -457,6 +463,20 @@ the real, signed Dustbunny being accepted by the helper (test programs have no D
   - It refuses to start (and logs why) if it isn't root, isn't signed with a Developer ID matching its own
     identifier, or doesn't sit in an app as `Contents/Helpers/Dustbunny`. So test and ad-hoc builds carry a helper
     that serves nobody.
+- 2026-12-17, maintainer: the proposals from steps 1 and 2 confirmed ("all good"), and go for step 3.
+- 2026-12-17, **proposals from step 3, for the maintainer to confirm:**
+  - The card is called "Without a password", in Settings after "Starting up"; its switch reads "Remove protected
+    items without a password". It stays on from the moment it's turned on until the person (or macOS) turns it off.
+  - The helper is offered only to the copy at exactly `/Applications/Dustbunny.app`, signed with a Developer ID of
+    the team the helper expects; any other copy shows why, with the switch off and greyed.
+  - "Allowed, but no answer within 5 seconds" is read as macOS having turned off a changed helper (Q10), with "Check
+    again" next to "Turn the helper off". After turning it off from there, the card asks for a fresh copy until the
+    app on disk is another item (a new file number), because a reinstall of the same build has the same build number.
+  - `version` now also returns the refusal the helper gives every request, so the card can show "a newer Dustbunny
+    was on this Mac" without trying a move.
+  - At launch the app registers the helper again only when it was on and the build changed; it starts nothing.
+    The helper is asked (which starts it for a moment) only while Settings is open, and later before each use.
+  - Turning it on opens Login Items when macOS asks for approval.
 
 ## Questions
 

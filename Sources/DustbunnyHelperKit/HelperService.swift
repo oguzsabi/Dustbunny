@@ -66,9 +66,9 @@ public final class HelperService: NSObject, DustbunnyHelperProtocol, @unchecked 
         return (result, value)
     }
 
-    public func version(withReply reply: @escaping (Int) -> Void) {
+    public func version(withReply reply: @escaping (Int, Int32) -> Void) {
         _ = serve("version") { (HelperRefusal.none, ()) }
-        reply(helperProtocolVersion)
+        reply(helperProtocolVersion, (setup.refusal ?? .none).rawValue)
     }
 
     public func moveToTrash(_ path: String, device: Int64, fileNumber: UInt64, trashName: String,

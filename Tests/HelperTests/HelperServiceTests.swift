@@ -52,9 +52,10 @@ final class HelperServiceTests: XCTestCase {
         defer { c.invalidate(); l.invalidate(); _ = d }
         let h = helper(c)
 
-        var version = 0
-        h.version { version = $0 }
+        var version = 0, standing: Int32 = -1
+        h.version { version = $0; standing = $1 }
         XCTAssertEqual(version, helperProtocolVersion)
+        XCTAssertEqual(standing, HelperRefusal.none.rawValue)
 
         var code: Int32 = -1, landed: String?
         h.moveToTrash(app.path, device: id.device, fileNumber: id.fileNumber, trashName: "iMovie.app") { code = $0; landed = $1 }
@@ -97,8 +98,9 @@ final class HelperServiceTests: XCTestCase {
         defer { c.invalidate(); l.invalidate(); _ = d }
         let h = helper(c)
         var version = 0, code: Int32 = -1
-        h.version { version = $0 }
+        h.version { version = $0; code = $1 }
         XCTAssertEqual(version, helperProtocolVersion)
+        XCTAssertEqual(code, HelperRefusal.newerHelperSeen.rawValue, "it says why before anything is asked")
         h.moveToTrash(app.path, device: id.device, fileNumber: id.fileNumber, trashName: "iMovie.app") { code = $0; _ = $1 }
         XCTAssertEqual(code, HelperRefusal.newerHelperSeen.rawValue)
         h.putBack(world.trash.appendingPathComponent("x.app").path, to: app.path, fileNumber: 1) { code = $0 }

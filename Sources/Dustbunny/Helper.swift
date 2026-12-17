@@ -1,0 +1,267 @@
+import Foundation
+import AppKit
+import Observation
+import ServiceManagement
+import DustbunnyHelperKit
+
+/// Dustbunny's root helper, seen from the app (phase 35): turning it on and off, its state, and talking to it.
+/// After one approval by an administrator in Login Items, it moves items macOS protects to the Trash and runs the
+/// Maintenance tasks without a password. Whenever it's off or can't be used, the password paths work as before.
+@Observable
+@MainActor
+final class HelperModel {
+    static let shared = HelperModel()
+
+    enum State: Equatable {
+        /// This copy can't use it: the reason.
+        case unavailable(String)
+        case off
+        case waitingForApproval
+        case checking
+        case on
+        /// Allowed, but it doesn't answer. Most likely macOS turned it off because its program was changed.
+        case notAnswering
+        /// It answers, but refuses everything (an older helper after a newer one ran, or an unsafe record).
+        case refusing(HelperRefusal)
+        /// It answers with another protocol version, even after registering again.
+        case otherVersion
+    }
+
+    /// What the helper said when asked.
+    enum Answer: Equatable, Sendable {
+        case answered(version: Int, refusal: HelperRefusal)
+        case noAnswer
+    }
+
+    private(set) var state: State
+    private(set) var busy = false
+    /// macOS's reason when turning it on or off failed.
+    private(set) var problem: String?
+    /// Turned off after macOS stopped a changed helper, and this is still the same copy of Dustbunny: only a fresh
+    /// copy gets a working helper again (phase 35, Q10).
+    private(set) var reinstallAdvised = false
+
+    private let service = SMAppService.daemon(plistName: HelperNames.plistName)
+    private let defaults = UserDefaults.standard
+    /// The build that last registered the helper. Another build here means an update: register again.
+    static let registeredBuildKey = "helperRegisteredBuild"
+
+    /// The copy of Dustbunny that was running when its changed helper was turned off.
+    static let reinstallKey = "helperReinstallFrom"
+
+    /// Starts from what macOS says, without asking the helper: "checking" only while it's allowed.
+    private init() {
+        state = .off
+        state = HelperModel.decide(unavailable: unavailable, status: service.status, answer: nil)
+    }
+
+    private var currentBuild: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "" }
+
+    // MARK: State
+
+    /// The state from what's known. Pure, for tests.
+    nonisolated static func decide(unavailable: String?, status: SMAppService.Status, answer: Answer?) -> State {
+        if let unavailable { return .unavailable(unavailable) }
+        switch status {
+        case .notRegistered, .notFound: return .off
+        case .requiresApproval: return .waitingForApproval
+        case .enabled:
+            switch answer {
+            case nil: return .checking
+            case .noAnswer: return .notAnswering
+            case .answered(let version, let refusal):
+                if refusal != .none { return .refusing(refusal) }
+                return version == helperProtocolVersion ? .on : .otherVersion
+            }
+        @unknown default: return .off
+        }
+    }
+
+    /// Why this copy can't use the helper, or nil. macOS only runs it from an app in `/Applications`, and the helper
+    /// only serves a Dustbunny signed with a Developer ID by its own team.
+    nonisolated static func unavailableReason(appPath: String, signedForHelper: Bool) -> String? {
+        if appPath != "/Applications/Dustbunny.app" {
+            return "Dustbunny has to be in the Applications folder, named Dustbunny, for this."
+        }
+        if !signedForHelper {
+            return "This copy of Dustbunny wasn't signed by its developer (it was built on this Mac), so it can't use the helper."
+        }
+        return nil
+    }
+
+    /// Registered by another build of Dustbunny (an update, or a build installed by hand): register again, so macOS
+    /// uses this build's helper and plist.
+    /// The copy of Dustbunny on disk, by device and file number: a fresh install is a new one, even of the same build.
+    nonisolated static func copyID(of path: String) -> String? {
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return nil }
+        return "\(st.st_dev):\(st.st_ino)"
+    }
+
+    nonisolated static func needsRegisteringAgain(status: SMAppService.Status, registeredBuild: String?,
+                                                  currentBuild: String) -> Bool {
+        (status == .enabled || status == .requiresApproval) && registeredBuild != currentBuild
+    }
+
+    private var unavailable: String? {
+        let path = Person.realPath(Bundle.main.bundlePath) ?? Bundle.main.bundlePath
+        let signed = OwnSignature.teamID().flatMap(SigningRequirement.client(teamID:)).map(OwnSignature.satisfies) ?? false
+        return HelperModel.unavailableReason(appPath: path, signedForHelper: signed)
+    }
+
+    /// At launch: only registers again after an update. Starts nothing (the helper starts on the first request).
+    func launched() {
+        guard !busy, unavailable == nil,
+              HelperModel.needsRegisteringAgain(status: service.status, registeredBuild: defaults.string(forKey: HelperModel.registeredBuildKey),
+                                                currentBuild: currentBuild) else { return }
+        busy = true
+        Task {
+            await registerAgain()
+            busy = false
+        }
+    }
+
+    /// Reads the state again, asking the helper when it's allowed (which starts it for a moment).
+    func refresh() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        await refreshNow()
+    }
+
+    private func refreshNow() async {
+        let flagged = defaults.string(forKey: HelperModel.reinstallKey)
+        reinstallAdvised = flagged != nil && flagged == HelperModel.copyID(of: Bundle.main.bundlePath)
+        if flagged != nil, !reinstallAdvised { defaults.removeObject(forKey: HelperModel.reinstallKey) }
+        let why = unavailable
+        if why == nil, HelperModel.needsRegisteringAgain(status: service.status,
+                                                         registeredBuild: defaults.string(forKey: HelperModel.registeredBuildKey),
+                                                         currentBuild: currentBuild) {
+            await registerAgain()
+        }
+        let status = service.status
+        state = HelperModel.decide(unavailable: why, status: status, answer: nil)
+        guard state == .checking else { return }
+        var answer = await HelperModel.ask()
+        if case .answered(let version, _) = answer, version != helperProtocolVersion {
+            await registerAgain()
+            answer = await HelperModel.ask()
+        }
+        state = HelperModel.decide(unavailable: why, status: service.status, answer: answer)
+    }
+
+    // MARK: On and off
+
+    /// Registers the helper. macOS then lists it in Login Items, waiting for an administrator to allow it.
+    func turnOn() async {
+        guard !busy, unavailable == nil else { return }
+        busy = true
+        defer { busy = false }
+        problem = nil
+        // Right after turning it off macOS may refuse for a moment (phase 35, step 0): wait, and try once more.
+        var failure: Error?
+        for wait in [0.0, 1.5] {
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            do {
+                try service.register()
+                failure = nil
+            } catch {
+                failure = error
+            }
+            // Registering a daemon that still needs approval can report an error while it worked; the status says.
+            if service.status == .requiresApproval || service.status == .enabled { failure = nil; break }
+        }
+        if let failure {
+            problem = "macOS didn't allow it: \(failure.localizedDescription)"
+        } else {
+            defaults.set(currentBuild, forKey: HelperModel.registeredBuildKey)
+        }
+        await refreshNow()
+        if state == .waitingForApproval { SMAppService.openSystemSettingsLoginItems() }
+    }
+
+    /// Unregisters the helper: macOS stops it and removes it from Login Items.
+    func turnOff() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        problem = nil
+        do {
+            try await service.unregister()
+            defaults.removeObject(forKey: HelperModel.registeredBuildKey)
+        } catch {
+            problem = "macOS didn't turn it off: \(error.localizedDescription)"
+        }
+        await refreshNow()
+    }
+
+    /// Q10 A: macOS stopped a changed helper. Turns it off and remembers this copy, so the card can ask for a fresh
+    /// one: allowing again or registering again doesn't bring such a helper back.
+    func turnOffChangedHelper() async {
+        defaults.set(HelperModel.copyID(of: Bundle.main.bundlePath), forKey: HelperModel.reinstallKey)
+        await turnOff()
+    }
+
+    /// After an update: unregister, then register (right after unregistering it can fail, so wait, and try once
+    /// more). The approval stays. Step 0 of phase 35 showed it.
+    private func registerAgain() async {
+        _ = try? await service.unregister()
+        for wait in [1.0, 3.0] {
+            try? await Task.sleep(for: .seconds(wait))
+            if (try? service.register()) != nil || service.status == .enabled || service.status == .requiresApproval {
+                defaults.set(currentBuild, forKey: HelperModel.registeredBuildKey)
+                return
+            }
+        }
+        defaults.removeObject(forKey: HelperModel.registeredBuildKey)
+    }
+
+    func openLoginItems() { SMAppService.openSystemSettingsLoginItems() }
+
+    // MARK: Talking to it
+
+    /// Asks the helper for its version, holding it to Dustbunny's own team and Developer ID. No answer within
+    /// `timeout` seconds counts as none.
+    nonisolated static func ask(timeout: TimeInterval = 5) async -> Answer {
+        guard let team = OwnSignature.teamID(), let requirement = SigningRequirement.helper(teamID: team) else {
+            return .noAnswer
+        }
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Answer, Never>) in
+            let connection = NSXPCConnection(machServiceName: HelperNames.label, options: .privileged)
+            let once = Once(continuation, connection: connection)
+            connection.remoteObjectInterface = NSXPCInterface(with: DustbunnyHelperProtocol.self)
+            connection.setCodeSigningRequirement(requirement)
+            connection.invalidationHandler = { once.finish(.noAnswer) }
+            connection.interruptionHandler = { once.finish(.noAnswer) }
+            connection.resume()
+            let proxy = connection.remoteObjectProxyWithErrorHandler { _ in once.finish(.noAnswer) }
+            guard let helper = proxy as? DustbunnyHelperProtocol else { return once.finish(.noAnswer) }
+            helper.version { version, refusal in
+                once.finish(.answered(version: version, refusal: HelperRefusal(rawValue: refusal) ?? .failed))
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { once.finish(.noAnswer) }
+        }
+    }
+
+    /// Resumes the continuation the first time only, then closes the connection.
+    private final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Answer, Never>?
+        private let connection: NSXPCConnection
+
+        init(_ continuation: CheckedContinuation<Answer, Never>, connection: NSXPCConnection) {
+            self.continuation = continuation
+            self.connection = connection
+        }
+
+        func finish(_ answer: Answer) {
+            let c: CheckedContinuation<Answer, Never>? = lock.withLock {
+                defer { continuation = nil }
+                return continuation
+            }
+            guard let c else { return }
+            c.resume(returning: answer)
+            connection.invalidate()
+        }
+    }
+}

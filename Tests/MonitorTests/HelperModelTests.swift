@@ -1,0 +1,81 @@
+import XCTest
+import ServiceManagement
+import DustbunnyHelperKit
+@testable import Dustbunny
+
+/// The root helper's states as the Settings card shows them (phase 35, "What the person sees").
+final class HelperModelTests: XCTestCase {
+    typealias M = HelperModel
+    let ok = M.Answer.answered(version: helperProtocolVersion, refusal: .none)
+
+    func testStates() {
+        XCTAssertEqual(M.decide(unavailable: nil, status: .notRegistered, answer: nil), .off)
+        XCTAssertEqual(M.decide(unavailable: nil, status: .notFound, answer: nil), .off)
+        XCTAssertEqual(M.decide(unavailable: nil, status: .requiresApproval, answer: nil), .waitingForApproval,
+                       "waiting, and also turned off in System Settings")
+        XCTAssertEqual(M.decide(unavailable: nil, status: .enabled, answer: nil), .checking)
+        XCTAssertEqual(M.decide(unavailable: nil, status: .enabled, answer: ok), .on)
+        XCTAssertEqual(M.decide(unavailable: nil, status: .enabled, answer: .noAnswer), .notAnswering,
+                       "allowed but silent: macOS stopped a changed helper (Q10)")
+        XCTAssertEqual(M.decide(unavailable: nil, status: .enabled,
+                                answer: .answered(version: helperProtocolVersion, refusal: .newerHelperSeen)),
+                       .refusing(.newerHelperSeen))
+        XCTAssertEqual(M.decide(unavailable: nil, status: .enabled,
+                                answer: .answered(version: helperProtocolVersion + 1, refusal: .none)), .otherVersion)
+        // A copy that can't use it says why, whatever macOS has registered.
+        for status in [SMAppService.Status.enabled, .requiresApproval, .notRegistered] {
+            XCTAssertEqual(M.decide(unavailable: "why", status: status, answer: ok), .unavailable("why"))
+        }
+    }
+
+    func testOnlyTheSignedCopyInApplications() {
+        XCTAssertNil(M.unavailableReason(appPath: "/Applications/Dustbunny.app", signedForHelper: true))
+        XCTAssertNotNil(M.unavailableReason(appPath: "/Applications/Dustbunny.app", signedForHelper: false),
+                        "built on this Mac, ad-hoc or development signed")
+        for elsewhere in ["/Users/me/Downloads/Dustbunny.app", "/Volumes/Dustbunny/Dustbunny.app",
+                          "/Applications/Dustbunny 2.app", "/Applications/Utilities/Dustbunny.app", "/Applications/dustbunny.app"] {
+            XCTAssertNotNil(M.unavailableReason(appPath: elsewhere, signedForHelper: true), elsewhere)
+        }
+    }
+
+    /// U4: after an update the helper is registered again, so macOS uses the new build's program; nothing is
+    /// registered that the person didn't turn on.
+    func testRegistersAgainAfterAnUpdate() {
+        XCTAssertTrue(M.needsRegisteringAgain(status: .enabled, registeredBuild: "1", currentBuild: "2"))
+        XCTAssertTrue(M.needsRegisteringAgain(status: .requiresApproval, registeredBuild: "1", currentBuild: "2"))
+        XCTAssertTrue(M.needsRegisteringAgain(status: .enabled, registeredBuild: nil, currentBuild: "2"))
+        XCTAssertFalse(M.needsRegisteringAgain(status: .enabled, registeredBuild: "2", currentBuild: "2"))
+        XCTAssertFalse(M.needsRegisteringAgain(status: .notRegistered, registeredBuild: "1", currentBuild: "2"))
+        XCTAssertFalse(M.needsRegisteringAgain(status: .notFound, registeredBuild: nil, currentBuild: "2"))
+    }
+
+    /// A fresh copy is a new item on disk, even of the same build: that's what ends the reinstall advice.
+    func testAFreshCopyIsAnotherCopy() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("helper-copy-\(UUID().uuidString)")
+        let app = dir.appendingPathComponent("Dustbunny.app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = try XCTUnwrap(M.copyID(of: app.path))
+        XCTAssertEqual(M.copyID(of: app.path), first)
+        try FileManager.default.moveItem(at: app, to: dir.appendingPathComponent("old.app"))
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        XCTAssertNotEqual(M.copyID(of: app.path), first)
+        XCTAssertNil(M.copyID(of: dir.appendingPathComponent("none.app").path))
+    }
+
+    func testTheSwitch() {
+        XCTAssertFalse(HelperSettingsCard.looksOn(.off))
+        XCTAssertFalse(HelperSettingsCard.looksOn(.unavailable("x")))
+        for state in [M.State.waitingForApproval, .checking, .on, .notAnswering, .refusing(.newerHelperSeen), .otherVersion] {
+            XCTAssertTrue(HelperSettingsCard.looksOn(state), "\(state)")
+        }
+    }
+
+    /// This test copy isn't Dustbunny signed with a Developer ID, so asking gets no answer, quickly.
+    func testAnUnsignedCopyGetsNoAnswer() async {
+        let start = Date()
+        let answer = await M.ask(timeout: 2)
+        XCTAssertEqual(answer, .noAnswer)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+    }
+}

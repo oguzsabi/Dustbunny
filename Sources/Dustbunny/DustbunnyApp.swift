@@ -96,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             AppPresence.finishLaunching(asLoginItem: asLoginItem || AppPresence.launchedAsLoginItem)
             UsageHistoryModel.shared.update()
             UpdateModel.shared.start()
+            HelperModel.shared.launched()
             LeftoverAlert.listenForClicks()
             LeftoverWatcher.shared.start(folders: AppModel.applicationFolders(home: AppModel.home), home: AppModel.home,
                                          fullDiskAccess: FullDiskAccess.isGranted(home: AppModel.home))

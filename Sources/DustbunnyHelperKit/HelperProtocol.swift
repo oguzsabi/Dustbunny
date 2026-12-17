@@ -19,8 +19,9 @@ public let helperProtocolVersion = 1
 /// The helper's requests: a fixed list. Paths are only ever data; nothing in a request becomes a command.
 /// Replies carry a `HelperRefusal` raw value (0 when it worked).
 @objc public protocol DustbunnyHelperProtocol {
-    /// The helper's `helperProtocolVersion`.
-    func version(withReply reply: @escaping (Int) -> Void)
+    /// The helper's `helperProtocolVersion`, and the `HelperRefusal` it gives every request (0 when it serves), so
+    /// the app can tell an older helper after a newer one ran from a working one before asking anything.
+    func version(withReply reply: @escaping (Int, Int32) -> Void)
 
     /// Moves the protected item at `path` to the person's Trash as `trashName`, if it is still the item with
     /// `device` and `fileNumber`. Replies with a refusal code and, when it moved, where it landed.

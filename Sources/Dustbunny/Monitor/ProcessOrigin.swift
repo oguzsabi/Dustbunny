@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import DustbunnyHelperKit
 
 /// Where a process comes from, shown under its name in the monitor's lists.
 enum ProcessOrigin: Equatable {
@@ -56,6 +57,12 @@ enum ProcessOrigin: Equatable {
         }
         if let starter { return .startedBy(app: starter.name, pid: starter.pid) }
         if let path = p.path, ProcessPaths.isSystem(path) { return .macOS }
+        // Dustbunny's root helper (phase 35) carries the app's name, so it is said to be part of it. Like every
+        // process of another account, it never gets a Quit button.
+        if p.uid == 0, let path = p.path, path.hasSuffix("/" + HelperNames.bundleProgram),
+           let bundle = ProcessPaths.outermostApp(path), path == bundle + "/" + HelperNames.bundleProgram {
+            return .partOf(app: c.bundleName(bundle), bundle: bundle)
+        }
         if p.uid != c.me { return .otherAccount(root: p.uid == 0) }
         return .background
     }

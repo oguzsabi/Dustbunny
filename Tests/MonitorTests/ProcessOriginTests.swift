@@ -49,6 +49,20 @@ final class ProcessOriginTests: XCTestCase {
         XCTAssertFalse(ProcessPaths.isSystem("/Users/me/bin/tool"))
     }
 
+    /// Dustbunny's root helper is named as part of Dustbunny, and is never offered for quitting.
+    func testTheRootHelperIsPartOfDustbunny() {
+        let own = "/Applications/Dustbunny.app"
+        let helper = sample(900, uid: 0, path: own + "/Contents/Helpers/Dustbunny", name: "Dustbunny")
+        let origin = ProcessOrigin.of(helper, in: context())
+        XCTAssertEqual(origin.label, "Part of Dustbunny")
+        XCTAssertNil(QuitAction.of(helper, origin: origin, me: me, selfPID: 1, ownBundle: own, appPID: { _ in 2 }))
+        // Run as the person, or elsewhere in a bundle, it's not the helper.
+        let other = sample(901, uid: 0, path: own + "/Contents/MacOS/Dustbunny")
+        XCTAssertEqual(ProcessOrigin.of(other, in: context()), .otherAccount(root: true))
+        let deeper = sample(902, uid: 0, path: own + "/Contents/Helpers/x/Contents/Helpers/Dustbunny")
+        XCTAssertEqual(ProcessOrigin.of(deeper, in: context()), .otherAccount(root: true))
+    }
+
     // MARK: Origin
 
     func testOrigins() {

@@ -20,6 +20,7 @@ struct SettingsView: View {
                 header
                 UpdatesSettingsCard()
                 startingUp
+                HelperSettingsCard()
                 menuBar
                 deletedApps
                 usageHistory
