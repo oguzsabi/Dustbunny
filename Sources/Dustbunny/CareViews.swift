@@ -354,14 +354,20 @@ struct MaintenanceView: View {
     private func refreshCounts() async {
         snapshots = Self.snapshots(from: await SystemTool.run("/usr/bin/tmutil", ["listlocalsnapshots", "/"]))
         if Self.hasDevTools {
-            // Only reads Xcode's state; never starts the setup or asks for anything.
-            let hasXcode = FileManager.default.fileExists(atPath: "/Applications/Xcode.app")
-            let setUp = hasXcode ? await SystemTool.run("/usr/bin/xcrun", ["xcodebuild", "-checkFirstLaunchStatus"]).ok : true
-            xcodeNeedsSetup = !setUp
-            guard !xcodeNeedsSetup else { unavailableSims = nil; return }
-            let sims = await SystemTool.run("/usr/bin/xcrun", ["simctl", "list", "devices", "unavailable", "-j"])
-            unavailableSims = sims.ok ? Simulators.unavailable(fromJSON: Data(sims.output.utf8)) : nil
+            let r = await Self.countSimulators(hasXcode: FileManager.default.fileExists(atPath: "/Applications/Xcode.app"),
+                                               run: SystemTool.run)
+            xcodeNeedsSetup = r.xcodeNeedsSetup
+            unavailableSims = r.sims
         }
+    }
+
+    /// Unavailable simulators, from `simctl`. With Xcode's first-launch setup not done, `simctl` would start it and
+    /// macOS would ask for a password, so it isn't run then: `-checkFirstLaunchStatus` only reads Xcode's state.
+    static func countSimulators(hasXcode: Bool, run: (String, [String]) async -> SystemTool.Result)
+        async -> (xcodeNeedsSetup: Bool, sims: [Simulators.Device]?) {
+        if hasXcode, !(await run("/usr/bin/xcrun", ["xcodebuild", "-checkFirstLaunchStatus"])).ok { return (true, nil) }
+        let sims = await run("/usr/bin/xcrun", ["simctl", "list", "devices", "unavailable", "-j"])
+        return (false, sims.ok ? Simulators.unavailable(fromJSON: Data(sims.output.utf8)) : nil)
     }
 
     private func run(_ t: Task_) async {

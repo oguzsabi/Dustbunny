@@ -54,6 +54,30 @@ final class MaintenanceHelperTests: XCTestCase {
         }
     }
 
+    /// Bug, 2026-12-18: opening Maintenance ran `simctl` while Xcode's setup wasn't done, and macOS asked for a
+    /// password ("xcodebuild is trying to install Apple software"). `simctl` must not run then.
+    func testSimulatorsArentCountedWhileXcodeNeedsSetup() async {
+        let ran = Ran()
+        let notSetUp = await MaintenanceView.countSimulators(hasXcode: true) { p, a in
+            ran.add(a.first ?? p)
+            return .init(ok: a == ["xcodebuild", "-checkFirstLaunchStatus"] ? false : true, output: "{}")
+        }
+        XCTAssertTrue(notSetUp.xcodeNeedsSetup)
+        XCTAssertNil(notSetUp.sims)
+        XCTAssertEqual(ran.all, ["xcodebuild"], "simctl never runs")
+
+        let setUp = await MaintenanceView.countSimulators(hasXcode: true) { p, a in ran.add(a.first ?? p); return .init(ok: true, output: #"{"devices":{}}"#) }
+        XCTAssertFalse(setUp.xcodeNeedsSetup)
+        XCTAssertEqual(setUp.sims?.count, 0)
+        XCTAssertEqual(ran.all, ["xcodebuild", "xcodebuild", "simctl"])
+
+        // Command Line Tools only: no Xcode to set up, so no check.
+        let tools = await MaintenanceView.countSimulators(hasXcode: false) { p, a in ran.add(a.first ?? p); return .init(ok: false, output: "") }
+        XCTAssertFalse(tools.xcodeNeedsSetup)
+        XCTAssertNil(tools.sims, "a failed list is unknown, never none")
+        XCTAssertEqual(ran.all.last, "simctl")
+    }
+
     func testWhatTheHelpersAnswerMeans() {
         XCTAssertFalse(MaintenanceView.helperResult(nil).ok)
         XCTAssertTrue(MaintenanceView.helperResult(nil).output.contains("didn't answer"))
@@ -74,4 +98,11 @@ private final class Asked: @unchecked Sendable {
     private var list: [AdminTask] = []
     func add(_ t: AdminTask) { lock.withLock { list.append(t) } }
     var all: [AdminTask] { lock.withLock { list } }
+}
+
+private final class Ran: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [String] = []
+    func add(_ s: String) { lock.withLock { list.append(s) } }
+    var all: [String] { lock.withLock { list } }
 }
