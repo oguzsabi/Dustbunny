@@ -98,4 +98,29 @@ final class HelperModelTests: XCTestCase {
         XCTAssertEqual(answer, .noAnswer)
         XCTAssertLessThan(Date().timeIntervalSince(start), 3)
     }
+
+    /// A helper starting cold can miss the first wait; only a second silence counts as stopped (deep-test E5).
+    func testOneSilenceIsAskedAgain() async {
+        let answers = Answers([.noAnswer, .answered(version: helperProtocolVersion, refusal: .none)])
+        let a = await HelperModel.askAllowingAColdStart { answers.next() }
+        XCTAssertEqual(a, .answered(version: helperProtocolVersion, refusal: .none))
+        XCTAssertEqual(answers.asked, 2)
+
+        let silent = Answers([.noAnswer, .noAnswer, .noAnswer])
+        let b = await HelperModel.askAllowingAColdStart { silent.next() }
+        XCTAssertEqual(b, .noAnswer)
+        XCTAssertEqual(silent.asked, 2, "asked twice, not more")
+
+        let first = Answers([.answered(version: helperProtocolVersion, refusal: .notAdmin)])
+        _ = await HelperModel.askAllowingAColdStart { first.next() }
+        XCTAssertEqual(first.asked, 1, "an answer isn't asked again")
+    }
+}
+
+private final class Answers: @unchecked Sendable {
+    private let lock = NSLock()
+    private var list: [HelperModel.Answer]
+    private(set) var asked = 0
+    init(_ list: [HelperModel.Answer]) { self.list = list }
+    func next() -> HelperModel.Answer { lock.withLock { asked += 1; return list.removeFirst() } }
 }

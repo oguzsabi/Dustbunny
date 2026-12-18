@@ -142,9 +142,10 @@ final class HelperModel {
         }
     }
 
-    /// Reads the state again, asking the helper when it's allowed (which starts it for a moment).
+    /// Reads the state again, asking the helper when it's allowed (which starts it for a moment). If a check, or
+    /// turning it on or off, is under way, it waits for that first, so callers never act on a state about to change.
     func refresh() async {
-        guard !busy else { return }
+        while busy { try? await Task.sleep(for: .milliseconds(100)) }
         busy = true
         defer { busy = false }
         await refreshNow()
@@ -164,10 +165,10 @@ final class HelperModel {
         }
         state = HelperModel.decide(unavailable: why, status: service.status, answer: nil, stoppedBefore: stoppedBefore)
         guard state == .checking else { return }
-        var answer = await HelperModel.ask()
+        var answer = await HelperModel.askAllowingAColdStart { await HelperModel.ask() }
         if case .answered(let version, _) = answer, version != helperProtocolVersion {
             await registerAgain()
-            answer = await HelperModel.ask()
+            answer = await HelperModel.askAllowingAColdStart { await HelperModel.ask() }
         }
         switch answer {
         case .noAnswer: defaults.set(thisCopy, forKey: HelperModel.stoppedKey)
@@ -251,6 +252,14 @@ final class HelperModel {
 
     /// Asks the helper for its version, holding it to Dustbunny's own team and Developer ID. No answer within
     /// `timeout` seconds counts as none.
+    /// Asks again once when there's no answer: a helper starting for the first time after an update or a restart
+    /// can take longer than one wait while macOS checks it. Only a second silence counts as stopped.
+    nonisolated static func askAllowingAColdStart(_ ask: () async -> Answer) async -> Answer {
+        let first = await ask()
+        if case .noAnswer = first { return await ask() }
+        return first
+    }
+
     nonisolated static func ask(timeout: TimeInterval = 5) async -> Answer {
         let reply: (Int, Int32)? = await HelperClient.call(timeout: timeout) { helper, done in
             helper.version { version, refusal in done((version, refusal)) }

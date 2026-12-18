@@ -57,18 +57,25 @@ public final class HelperService: NSObject, DustbunnyHelperProtocol, @unchecked 
         self.activity = activity
     }
 
-    /// Runs one request in turn, counted as activity, and logs its result.
-    private func serve<T>(_ name: String, _ work: () -> (HelperRefusal, T)) -> (HelperRefusal, T) {
+    /// Runs one request, counted as activity, and logs its result. Requests that change something run one at a
+    /// time; `inTurn: false` is for those that only read, so they never wait behind a long task.
+    private func serve<T>(_ name: String, inTurn: Bool = true, _ work: () -> (HelperRefusal, T)) -> (HelperRefusal, T) {
         activity.begin()
         defer { activity.end() }
-        let (result, value) = HelperService.requests.sync(execute: work)
+        let (result, value) = inTurn ? HelperService.requests.sync(execute: work) : work()
         setup.log(name, uid, result)
         return (result, value)
     }
 
+    /// The protocol version, and whether the helper serves this caller: its own refusal, or the caller's (not an
+    /// administrator, not a known person). The app then keeps its password paths for a caller it won't serve.
     public func version(withReply reply: @escaping (Int, Int32) -> Void) {
-        _ = serve("version") { (HelperRefusal.none, ()) }
-        reply(helperProtocolVersion, (setup.refusal ?? .none).rawValue)
+        let (standing, _) = serve("version", inTurn: false) { () -> (HelperRefusal, Void) in
+            if let refusal = setup.refusal { return (refusal, ()) }
+            guard let mover = setup.mover(uid) else { return (.unknownPerson, ()) }
+            return (mover.policy.person.isAdmin ? .none : .notAdmin, ())
+        }
+        reply(helperProtocolVersion, standing.rawValue)
     }
 
     public func moveToTrash(_ path: String, device: Int64, fileNumber: UInt64, trashName: String,
@@ -134,8 +141,9 @@ public final class HelperActivity: @unchecked Sendable {
         }
         guard let quiet else { return }
         DispatchQueue.global().asyncAfter(deadline: .now() + grace) { [self] in
-            let still = lock.withLock { generation == quiet && connections == 0 && requests == 0 }
-            if still { idle() }
+            // Quits under the lock, so a connection that arrives meanwhile waits for the exit instead of being
+            // accepted and then cut mid-request.
+            lock.withLock { if generation == quiet && connections == 0 && requests == 0 { idle() } }
         }
     }
 }

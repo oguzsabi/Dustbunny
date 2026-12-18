@@ -154,6 +154,47 @@ final class HelperServiceTests: XCTestCase {
         XCTAssertEqual(output, "output of purge", "what the tool said comes back")
     }
 
+    /// `version` says whether the helper serves this caller, so the app keeps the password paths for a standard
+    /// account or a caller it doesn't know (deep-test E4).
+    func testVersionSaysWhetherTheCallerIsServed() throws {
+        let standard = try HelperWorld(admin: false)
+        defer { standard.remove() }
+        let cases: [(SafeMove?, HelperRefusal?, HelperRefusal)] = [
+            (world.mover, nil, .none), (standard.mover, nil, .notAdmin), (nil, nil, .unknownPerson),
+            (world.mover, .newerHelperSeen, .newerHelperSeen),
+        ]
+        for (mover, own, expected) in cases {
+            let (c, l, d) = connect(setup(mover: mover, refusal: own))
+            defer { c.invalidate(); l.invalidate(); _ = d }
+            var version = 0, standing: Int32 = -1
+            helper(c).version { version = $0; standing = $1 }
+            XCTAssertEqual(version, helperProtocolVersion)
+            XCTAssertEqual(standing, expected.rawValue, "\(expected)")
+        }
+    }
+
+    /// `version` answers at once while a long task runs; it used to wait behind it, and the app took the silence for
+    /// macOS having stopped the helper (deep-test E1).
+    func testVersionDoesntWaitBehindALongTask() throws {
+        let release = DispatchSemaphore(value: 0), started = DispatchSemaphore(value: 0), record = self.record
+        let slow = HelperSetup(mover: { [world] _ in world!.mover }, runTask: { t in
+            record.ran(t); started.signal(); release.wait(); return (true, "")
+        }, refusal: nil, log: { _, _, _ in })
+        let (c, l, d) = connect(slow)
+        defer { release.signal(); c.invalidate(); l.invalidate(); _ = d }
+        let taskDone = expectation(description: "task")
+        (c.remoteObjectProxy as! DustbunnyHelperProtocol).runTask(AdminTask.purge.rawValue) { _, _ in taskDone.fulfill() }
+        XCTAssertEqual(started.wait(timeout: .now() + 5), .success)
+
+        let (c2, l2, d2) = connect(slow)
+        defer { c2.invalidate(); l2.invalidate(); _ = d2 }
+        let answered = expectation(description: "version")
+        (c2.remoteObjectProxy as! DustbunnyHelperProtocol).version { _, _ in answered.fulfill() }
+        wait(for: [answered], timeout: 3)
+        release.signal()
+        wait(for: [taskDone], timeout: 5)
+    }
+
     /// The real setup never serves the system account, and finds the person's home in macOS's user database.
     func testTheSystemAccountIsNotAPerson() throws {
         XCTAssertNil(HelperSetup.standardPolicy(uid: 0, ownApp: HelperWorld.noApp))
