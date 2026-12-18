@@ -8,9 +8,8 @@ maintainer says go.** No code exists yet.
 - **Stage:** step 4 code done on 2026-12-18 (go the same day): a protected item goes to the Trash through the helper
   when it's on and takes the item, else through Finder as before; Put back sends items that belong to the system
   account to the helper. The step 3 hand check, Q10 included, passed (results below).
-- **Next:** the maintainer's check by hand with a dummy root-owned app (commands in the session, one `sudo` to make
-  it, one to remove it): move it to the Trash through the helper, put it back from History; then step 5
-  (Maintenance) after a go. Install new builds the updater's way, which keeps the approval.
+- **Next:** step 5 (Maintenance) after the maintainer's go. Step 4's hand check passed (below). Install new builds
+  the updater's way, which keeps the approval.
 - **Throwaway on the Mac now:** none. HelperProof and HelperProof2 are unregistered and removed. Left behind: a
   root-owned `/tmp/helperproof-control.txt` (gone at the next restart); five root-owned crash reports,
   `/Library/Logs/DiagnosticReports/HelperProofHelper-*.ips` (harmless; `sudo rm` them if wanted); launchd override
@@ -33,6 +32,22 @@ maintainer says go.** No code exists yet.
 | Q10: a fresh copy put in place the updater's way, turn on, allow (approval 2) | **Not enough.** Turned on: a new registration, but the same Background Task Management item (same UUID, still no team ID). After the allow, launchd spawned the genuine helper every 10 s and it failed each time ("Could not find and/or execute program… No such process", exit 78). The card showed the stopped help again. Changed: the fresh-copy advice no longer ends when the copy on disk changes; it stays until the helper answers, and both texts say to wait a few seconds after the Trash |
 | Q10: the card's own sequence: turn off, quit, Dustbunny to the Trash, wait 15 s, copy in, turn on, allow (approval 3) | **Passed.** A new item (new UUID). After the allow the helper ran as root and answered ("serving version 2.3.0", `version` from uid 501: `none`); the card showed "On. An administrator allowed it." So the Q10 text is right, and an in-place replacement (updater, drag-over, likely `brew upgrade`) fixes nothing once macOS has stopped a changed helper. Untested: `brew reinstall`, which removes the app first |
 | An open Settings window after a change in System Settings | Checks again when Dustbunny becomes active (proven from the helper's log). Earlier it seemed not to, but Dustbunny was already frontmost then, so no activation happened |
+
+## Hand check (step 4), 2026-12-18
+
+A dummy app made by the maintainer with `sudo`: `/Applications/Cleanup Test.app`, only an `Info.plist`, owned by
+root:wheel, mode 755. Build 202612181040, helper on.
+
+| Check | Result |
+|---|---|
+| Listed in the Uninstaller as protected | Yes: "macOS protects this…" with "Remove with password…" (the helper's state isn't known before the first press in a launch, so the label is the old one until then) |
+| Move to Trash through the helper | Pressing the button asked the helper (`version`); the confirm's Move to Trash asked again and sent `moveToTrash`: the helper logged "moveToTrash from uid 501: none". No password dialog. The result sheet: "Moved 4 KB to the Trash". The item left `/Applications` |
+| Put back (the result's Undo, the same `restore` as History) | The helper logged "putBack from uid 501: none". Back at `/Applications/Cleanup Test.app` with the same owner (root:wheel), mode (755) and file number (R3) |
+| Removed afterwards by the maintainer | `sudo rm -rf` |
+
+Found on the way (not step 4's): the Uninstaller hides every app whose bundle ID contains "dustbunny", and the
+open-app check matched an app named "Dustbunny Test" with the running Dustbunny, so the dummy got its own name and
+ID. The Uninstaller keeps showing an app that was put back as gone until "Look again" (as before).
 
 ## Proof results, rerun (step 0, U3), 2026-12-17
 
