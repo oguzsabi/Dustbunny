@@ -12,7 +12,11 @@ maintainer says go.** No code exists yet.
   helper when it's on, with no password pill; snapshots keep the password dialog (Q2 A). Tests and mutations pass.
 - **Next:** the maintainer's hand check of the Maintenance tasks through the helper (it runs them on the real Mac,
   so each needs his yes), then step 6 after a go. Install new builds the updater's way, which keeps the approval.
-- **Step 6:** docs done; `/deep-test` done (above, Q11 to Q13 open); next `/code-review`, `/simplify`, `/security-review`.
+- **Step 6:** docs done; `/deep-test` done (above, Q11 to Q13 open); `/code-review` done (4 fixed in b8c2f68; Q11,
+  Q12, the AGENTS.md admin-task rule and the Uninstaller's name match left for the maintainer); `/simplify` done
+  (81a1a87); `/security-review` found one: a linked `~/Applications` made any folder an Applications folder for the
+  helper. Fixed (see SECURITY-AUDIT). Q14 (Put back's check by path) open. Next: install, then step 7 on the
+  maintainer's go.
 - **Incident, 2026-12-18:** a mutation check made the code skip the helper while a test hadn't stubbed the password
   dialog, so macOS's real dialog came up three times ("a script started by xctest") and, with the password typed,
   ran Flush DNS, `mdutil -E /` and `purge` on the maintainer's Mac. Snapshots were not touched (no `tmutil` run).

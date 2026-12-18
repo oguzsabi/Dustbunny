@@ -143,6 +143,15 @@ protected items move without a password, so it's held to these rules, each with 
 - **History is only a hint.** Any program of the person's can edit `history.json`, so Put back checks owner, file
   number, guard and a free place again. An edited record can still send a root-owned item in the Trash to another
   allowed place: no new right, since the person could do that with the password.
+- **The person's own Applications folder is never followed** (security review, 2026-12-18). The helper took
+  `realpath` of `~/Applications`, which the person owns: a link there to a folder only the system account can
+  change made that folder an Applications folder, so the helper would move root-owned apps out of it and, with a
+  race on the person's own Trash during Put back, could leave the person's item in it. That's root without the
+  password. Now `~/Applications` counts only when it opens as a real folder with no link on the way and macOS spells
+  it exactly `home/Applications`. Test: `HelperServiceTests.testALinkedOwnApplicationsFolderIsLeftOut` (fails
+  without the fix). Still open (Q14): Put back checks the Trash item by path before the rename, so a swap in the
+  person's own Trash can put another item at the destination; without the link that's only places the person can
+  already write.
 - **Its own logs.** Every request is logged with its operation, the caller's user ID and the result.
 - **Incident, 2026-12-18:** during step 5 a mutation check reached macOS's real admin password dialog through a test
   that hadn't stubbed it; with the password typed, Flush DNS, a Spotlight rebuild and `purge` ran on the

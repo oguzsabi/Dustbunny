@@ -37,9 +37,21 @@ public struct HelperSetup: Sendable {
     /// runs as root, so a root caller is something else.
     public static func standardPolicy(uid: uid_t, ownApp: HelperPolicy.FileID) -> HelperPolicy? {
         guard uid != 0, let person = Person.lookup(uid: uid) else { return nil }
-        let folders = ["/Applications", person.home.path + "/Applications"]
-            .compactMap(Person.realPath).map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let folders = ([Person.realPath("/Applications"), ownApplications(home: person.home.path)].compactMap { $0 })
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
         return HelperPolicy(person: person, applicationFolders: folders, ownApp: ownApp)
+    }
+
+    /// The person's own Applications folder, only when it's a real folder at exactly `home/Applications`. The person
+    /// owns it, so it could be a link to a folder only the system account can change; following it would make that
+    /// folder an Applications folder for the helper (security review, 2026-12-18). Opened without following links
+    /// and spelled by macOS, so a link anywhere on the way leaves it out.
+    static func ownApplications(home: String) -> String? {
+        let wanted = home + "/Applications"
+        let fd = open(wanted, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        return SafeMove.path(of: fd) == wanted ? wanted : nil
     }
 }
 

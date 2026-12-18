@@ -9,6 +9,29 @@ final class HelperServiceTests: XCTestCase {
     override func setUpWithError() throws { world = try HelperWorld() }
     override func tearDown() { world.remove() }
 
+    /// A person's ~/Applications that's a link (here to a folder standing for one only the system account can change)
+    /// is never an Applications folder for the helper; a real folder is (security review, 2026-12-18).
+    func testALinkedOwnApplicationsFolderIsLeftOut() throws {
+        let fm = FileManager.default
+        let made = fm.temporaryDirectory.appendingPathComponent("dustbunny-apps-\(UUID().uuidString)")
+        try fm.createDirectory(at: made, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: made) }
+        let base = try XCTUnwrap(Person.realPath(made.path))
+        let home = base + "/home", elsewhere = base + "/LaunchDaemons"
+        try fm.createDirectory(atPath: home, withIntermediateDirectories: true)
+        try fm.createDirectory(atPath: elsewhere, withIntermediateDirectories: true)
+
+        XCTAssertNil(HelperSetup.ownApplications(home: home), "none there")
+        try fm.createSymbolicLink(atPath: home + "/Applications", withDestinationPath: elsewhere)
+        XCTAssertNil(HelperSetup.ownApplications(home: home), "a link is never followed")
+        try fm.removeItem(atPath: home + "/Applications")
+        try fm.createDirectory(atPath: home + "/Applications", withIntermediateDirectories: false)
+        XCTAssertEqual(HelperSetup.ownApplications(home: home), home + "/Applications")
+
+        try fm.createSymbolicLink(atPath: base + "/linkedHome", withDestinationPath: home)
+        XCTAssertNil(HelperSetup.ownApplications(home: base + "/linkedHome"), "nor a link on the way")
+    }
+
     final class Record: @unchecked Sendable {
         private let lock = NSLock()
         private var _log: [(String, uid_t, HelperRefusal)] = []
