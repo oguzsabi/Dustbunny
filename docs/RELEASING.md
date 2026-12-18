@@ -24,6 +24,28 @@ Each release:
    Every version must keep accepting `--wait-for-exit <pid>` at launch: the previous version opens the new one with it.
 4. Update the Homebrew cask in [oguzsabi/homebrew-tap](https://github.com/oguzsabi/homebrew-tap): set `version` and `sha256` in `Casks/dustbunny.rb` (the script prints both), check with `brew style oguzsabi/tap` and `brew audit --cask --online oguzsabi/tap/dustbunny`, then push.
 
+### First release with the root helper (phase 35)
+
+Before `release.sh`, check the local universal build (done for build 202612181149 on 2026-12-18, all passed): `UNIVERSAL=1 scripts/build-app.sh`, then `lipo -archs` gives `x86_64 arm64` for both `Contents/MacOS/Dustbunny` and `Contents/Helpers/Dustbunny`; `codesign -dvv` shows `flags=0x10000(runtime)` and a `Timestamp` on both; `codesign --verify --strict --deep` passes; `Contents/Library/LaunchDaemons/com.oguzsabitay.dustbunny.helper.plist` names `Contents/Helpers/Dustbunny`. (Don't paste `codesign -dvv` output anywhere: it shows the team ID.)
+
+The cask gets two more lines in step 4, so removing the app through Homebrew also stops the helper and `zap` takes its root folder:
+
+```ruby
+  uninstall launchctl: "com.oguzsabitay.dustbunny.helper"
+
+  zap trash: [
+    "/Library/Application Support/Dustbunny",
+    "~/Library/Application Support/Dustbunny",
+    "~/Library/Preferences/com.oguzsabitay.dustbunny.plist",
+  ]
+```
+
+After publishing, the rehearsal, by hand:
+1. A copy of 2.3.0 updates through Check now: the helper stays off and nothing asks for anything.
+2. Turn the helper on (one approval in Login Items), then update to a later build: it stays on with no new approval.
+3. With Full Disk Access off: move a root-owned dummy app to the Trash through the helper, Put back, and the same with the helper stopped mid-way (Q13).
+4. A real notarized app and an App Store app in Applications: Move to Trash through the helper, then Put back (E13).
+
 Not on the Mac App Store: App Store apps must be sandboxed, and a sandboxed app can't clean other apps' caches.
 
 ## README screenshots

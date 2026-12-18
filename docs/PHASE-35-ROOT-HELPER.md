@@ -15,8 +15,11 @@ maintainer says go.** No code exists yet.
 - **Step 6:** docs done; `/deep-test` done (above, Q11 to Q13 open); `/code-review` done (4 fixed in b8c2f68; Q11,
   Q12, the AGENTS.md admin-task rule and the Uninstaller's name match left for the maintainer); `/simplify` done
   (81a1a87); `/security-review` found one: a linked `~/Applications` made any folder an Applications folder for the
-  helper. Fixed (see SECURITY-AUDIT). Q11 to Q14 decided (A each) and done. Next: step 7 (release rehearsal) on
-  the maintainer's go, with Q13's check.
+  helper. Fixed (see SECURITY-AUDIT). Q11 to Q14 decided (A each) and done. The two other review items done too:
+  AGENTS.md names the helper's task list; the Uninstaller hides only Dustbunny's exact bundle ID.
+- **Step 7, local part done (2026-12-18):** the universal build checks out (RELEASING.md, "First release with the root
+  helper"), and the cask's new lines are written there. Next, each needing the maintainer's own yes: push `v2`,
+  notarize and release, update the cask; then the rehearsal by hand.
 - **Incident, 2026-12-18:** a mutation check made the code skip the helper while a test hadn't stubbed the password
   dialog, so macOS's real dialog came up three times ("a script started by xctest") and, with the password typed,
   ran Flush DNS, `mdutil -E /` and `purge` on the maintainer's Mac. Snapshots were not touched (no `tmutil` run).
