@@ -292,7 +292,9 @@ public struct Cleaner: Sendable {
                 try await mover.putBack(from, to: to, fileID: id)
                 count += 1
             } catch {
-                let reason = fm.fileExists(atPath: from.path)
+                // A file error with the item gone from the Trash: it was emptied. Any other error (the root helper's)
+                // says itself what happened.
+                let reason = fm.fileExists(atPath: from.path) || (error as NSError).domain != NSCocoaErrorDomain
                     ? Cleaner.explainRestore(error)
                     : "It's no longer in the Trash (the Trash was probably emptied)."
                 failures.append(Failure(title: r.title, path: r.originalPath, reason: reason))

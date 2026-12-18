@@ -250,8 +250,6 @@ final class HelperModel {
 
     // MARK: Talking to it
 
-    /// Asks the helper for its version, holding it to Dustbunny's own team and Developer ID. No answer within
-    /// `timeout` seconds counts as none.
     /// Asks again once when there's no answer: a helper starting for the first time after an update or a restart
     /// can take longer than one wait while macOS checks it. Only a second silence counts as stopped.
     nonisolated static func askAllowingAColdStart(_ ask: () async -> Answer) async -> Answer {
@@ -260,6 +258,8 @@ final class HelperModel {
         return first
     }
 
+    /// Asks the helper for its version, holding it to Dustbunny's own team and Developer ID. No answer within
+    /// `timeout` seconds counts as none.
     nonisolated static func ask(timeout: TimeInterval = 5) async -> Answer {
         let reply: (Int, Int32)? = await HelperClient.call(timeout: timeout) { helper, done in
             helper.version { version, refusal in done((version, refusal)) }

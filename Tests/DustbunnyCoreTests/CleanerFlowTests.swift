@@ -224,6 +224,24 @@ final class CleanerFlowTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: a.path))
     }
 
+    /// A mover's own error (the root helper's) is what the person reads, even when the item has left the Trash:
+    /// "the Trash was probably emptied" is only for file errors (code review, 2026-12-18).
+    func testPutBackKeepsTheMoversOwnReason() async throws {
+        let a = try cache("A")
+        let session = await cleaner.clean([finding(a)])
+        let gone = h.root.appendingPathComponent("elsewhere")
+        let result = await Cleaner.restore(session, trashFolders: [h.trash], pathGuard: h.pathGuard,
+                                           mover: ThrowingMover(movesTo: gone))
+        XCTAssertEqual(result.restored, 0)
+        XCTAssertEqual(result.failures.map(\.reason), [ThrowingMover.Said().errorDescription])
+
+        let b = try cache("B")
+        let second = await cleaner.clean([finding(b)])
+        let emptied = await Cleaner.restore(second, trashFolders: [h.trash], pathGuard: h.pathGuard,
+                                            mover: ThrowingMover(movesTo: gone, cocoa: true))
+        XCTAssertEqual(emptied.failures.map(\.reason), ["It's no longer in the Trash (the Trash was probably emptied)."])
+    }
+
     // A broken link now sits where the item was. It isn't replaced, and the item stays in the Trash.
     func testPutBackDoesntReplaceABrokenLink() async throws {
         let a = try cache("A")
@@ -299,5 +317,18 @@ final class RecordingMover: PutBackMover, @unchecked Sendable {
     func putBack(_ from: URL, to: URL, fileID: UInt64) async throws {
         lock.withLock { all.append((from.path, to.path, fileID)) }
         try await FileManagerPutBack().putBack(from, to: to, fileID: fileID)
+    }
+}
+
+/// Takes the item out of the Trash, then fails: with its own error, or a file error.
+struct ThrowingMover: PutBackMover {
+    struct Said: LocalizedError, Equatable { var errorDescription: String? { "The helper didn't answer. Look where it was." } }
+    let movesTo: URL
+    var cocoa = false
+    func putBack(_ from: URL, to: URL, fileID: UInt64) async throws {
+        try? FileManager.default.removeItem(at: movesTo)
+        try FileManager.default.moveItem(at: from, to: movesTo)
+        if cocoa { throw CocoaError(.fileNoSuchFile) }
+        throw Said()
     }
 }

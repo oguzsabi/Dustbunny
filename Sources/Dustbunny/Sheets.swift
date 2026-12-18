@@ -238,6 +238,7 @@ struct ResultSheet: View {
                         dismiss()
                     } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
                         .buttonStyle(SoftButtonStyle())
+                        .disabled(model.restoring)
                     Button { confirmEmpty = true } label: { Label("Empty Trash…", systemImage: "trash.slash") }
                         .buttonStyle(SoftButtonStyle(tint: Theme.pink))
                 }

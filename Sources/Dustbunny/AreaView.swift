@@ -231,6 +231,8 @@ struct ProtectedNote: View {
     @State private var asking = false
     @State private var withData = false
     @State private var way: Way = .finder
+    /// Whether the helper would take this item, worked out once (it opens the item's folder), not on every redraw.
+    @State private var helperTakesIt = false
     private var helper: HelperModel { .shared }
 
     /// How the item would go, worked out when the button is pressed.
@@ -267,7 +269,7 @@ struct ProtectedNote: View {
     private static let finderText = "Finder moves it and asks for your Mac's password; Dustbunny never sees the password. It stays in the Trash until you empty it. To bring it back, use Put Back in Finder's Trash: it needs the password too."
 
     var body: some View {
-        let on = helper.state == .on
+        let on = helper.state == .on && helperTakesIt
         HStack(spacing: 10) {
             Label(on ? "macOS protects this. Dustbunny's helper can move it to the Trash without your password." : MoveCheck.protectedReason,
                   systemImage: "lock.fill")
@@ -276,7 +278,8 @@ struct ProtectedNote: View {
             Button(on ? "Move to Trash…" : "Remove with password…") {
                 Task {
                     await helper.refresh()
-                    way = ProtectedNote.way(state: helper.state, takesIt: HelperRoute.target(finding.url) != nil,
+                    helperTakesIt = HelperRoute.target(finding.url) != nil
+                    way = ProtectedNote.way(state: helper.state, takesIt: helperTakesIt,
                                             reinstallAdvised: helper.reinstallAdvised)
                     data = findData(); withData = false; asking = true
                 }
@@ -286,6 +289,7 @@ struct ProtectedNote: View {
                 .help(on ? "Dustbunny's helper moves it to the Trash. No password needed."
                          : "Finder moves it to the Trash and asks for your Mac's password. Dustbunny never sees it.")
         }
+        .task(id: finding.url) { helperTakesIt = HelperRoute.target(finding.url) != nil }
         // Finder's password prompt doesn't name the item, so Dustbunny's confirm does.
         .confirmationDialog("Move \(finding.title) to the Trash?", isPresented: $asking) {
             Button("Move to Trash") { Task { await model.removeWithPassword(finding, data: withData ? data : []) } }
