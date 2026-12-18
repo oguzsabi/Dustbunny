@@ -39,6 +39,19 @@ maintainer says go.** No code exists yet.
 | Q10: the card's own sequence: turn off, quit, Dustbunny to the Trash, wait 15 s, copy in, turn on, allow (approval 3) | **Passed.** A new item (new UUID). After the allow the helper ran as root and answered ("serving version 2.3.0", `version` from uid 501: `none`); the card showed "On. An administrator allowed it." So the Q10 text is right, and an in-place replacement (updater, drag-over, likely `brew upgrade`) fixes nothing once macOS has stopped a changed helper. Untested: `brew reinstall`, which removes the app first |
 | An open Settings window after a change in System Settings | Checks again when Dustbunny becomes active (proven from the helper's log). Earlier it seemed not to, but Dustbunny was already frontmost then, so no activation happened |
 
+## Hand check (step 5), 2026-12-18
+
+Build 202612181100, helper on. By the maintainer: Flush DNS's Run gave "Done." with no password dialog; the helper
+logged "runTask 1 from uid 501: none". The other tasks weren't run again on purpose (Spotlight was already rebuilding
+after the incident in Resume).
+
+Found on the way (older than step 5): opening Maintenance, and each Run, counts simulators with `xcrun simctl`. With
+Xcode's first-launch setup not done, `simctl` starts `xcodebuild -runFirstLaunch` and macOS asks for a password
+("xcodebuild is trying to install Apple software"). Fixed: Maintenance first asks `xcodebuild
+-checkFirstLaunchStatus` (only reads; exit 69 means setup is needed) and then skips the count, saying "Not counted:
+Xcode hasn't finished setting up. Open Xcode once, then come back." Maintenance also asks the helper before the
+counts now, so the pills don't wait on them.
+
 ## Hand check (step 4), 2026-12-18
 
 A dummy app made by the maintainer with `sudo`: `/Applications/Cleanup Test.app`, only an `Info.plist`, owned by

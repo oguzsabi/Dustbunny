@@ -144,6 +144,8 @@ struct MaintenanceView: View {
     @Environment(AppModel.self) private var model
     @State private var snapshots: [String]?
     @State private var unavailableSims: [Simulators.Device]?
+    /// Xcode hasn't finished its first-launch setup: `simctl` would start it, and macOS would ask for a password.
+    @State private var xcodeNeedsSetup = false
     @State private var confirm: Task_?
 
     enum Task_: String, CaseIterable, Identifiable {
@@ -257,7 +259,10 @@ struct MaintenanceView: View {
                         Text(snapshots.isEmpty ? "No local snapshots right now." : "\(snapshots.count) on this Mac.")
                             .font(.rounded(12, .semibold)).foregroundStyle(Theme.ink)
                     }
-                    if t == .simulators, let unavailableSims {
+                    if t == .simulators, xcodeNeedsSetup {
+                        Text("Not counted: Xcode hasn't finished setting up. Open Xcode once, then come back.")
+                            .font(.rounded(12, .semibold)).foregroundStyle(Theme.ink)
+                    } else if t == .simulators, let unavailableSims {
                         Text(unavailableSims.isEmpty ? "None right now." : "\(unavailableSims.count) found: \(unavailableSims.map(\.name).joined(separator: ", ")).")
                             .font(.rounded(12, .semibold)).foregroundStyle(Theme.ink)
                     }
@@ -349,6 +354,11 @@ struct MaintenanceView: View {
     private func refreshCounts() async {
         snapshots = Self.snapshots(from: await SystemTool.run("/usr/bin/tmutil", ["listlocalsnapshots", "/"]))
         if Self.hasDevTools {
+            // Only reads Xcode's state; never starts the setup or asks for anything.
+            let hasXcode = FileManager.default.fileExists(atPath: "/Applications/Xcode.app")
+            let setUp = hasXcode ? await SystemTool.run("/usr/bin/xcrun", ["xcodebuild", "-checkFirstLaunchStatus"]).ok : true
+            xcodeNeedsSetup = !setUp
+            guard !xcodeNeedsSetup else { unavailableSims = nil; return }
             let sims = await SystemTool.run("/usr/bin/xcrun", ["simctl", "list", "devices", "unavailable", "-j"])
             unavailableSims = sims.ok ? Simulators.unavailable(fromJSON: Data(sims.output.utf8)) : nil
         }
