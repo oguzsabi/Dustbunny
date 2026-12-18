@@ -40,6 +40,14 @@ enum HelperClient {
         }
     }
 
+    /// Runs one of the fixed Maintenance tasks: the refusal code and what the tools printed, or nil without an
+    /// answer. Rebuilding Spotlight's index or freeing memory can take a while.
+    @Sendable static func runTask(_ task: AdminTask) async -> (Int32, String)? {
+        await call(timeout: 180) { helper, done in
+            helper.runTask(task.rawValue) { code, output in done((code, output)) }
+        }
+    }
+
     /// Resumes the continuation the first time only, then closes the connection.
     private final class Once<T: Sendable>: @unchecked Sendable {
         private let lock = NSLock()

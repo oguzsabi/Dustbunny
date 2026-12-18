@@ -8,8 +8,14 @@ maintainer says go.** No code exists yet.
 - **Stage:** step 4 code done on 2026-12-18 (go the same day): a protected item goes to the Trash through the helper
   when it's on and takes the item, else through Finder as before; Put back sends items that belong to the system
   account to the helper. The step 3 hand check, Q10 included, passed (results below).
-- **Next:** step 5 (Maintenance) after the maintainer's go. Step 4's hand check passed (below). Install new builds
-  the updater's way, which keeps the approval.
+- **Step 5 code done** on 2026-12-18 (go the same day): Flush DNS, Rebuild Spotlight and Free memory run through the
+  helper when it's on, with no password pill; snapshots keep the password dialog (Q2 A). Tests and mutations pass.
+- **Next:** the maintainer's hand check of the Maintenance tasks through the helper (it runs them on the real Mac,
+  so each needs his yes), then step 6 after a go. Install new builds the updater's way, which keeps the approval.
+- **Incident, 2026-12-18:** a mutation check made the code skip the helper while a test hadn't stubbed the password
+  dialog, so macOS's real dialog came up three times ("a script started by xctest") and, with the password typed,
+  ran Flush DNS, `mdutil -E /` and `purge` on the maintainer's Mac. Snapshots were not touched (no `tmutil` run).
+  Fixed: `MaintenanceView.runAdmin` takes both ways with no default, and every test passes a stub.
 - **Throwaway on the Mac now:** none. HelperProof and HelperProof2 are unregistered and removed. Left behind: a
   root-owned `/tmp/helperproof-control.txt` (gone at the next restart); five root-owned crash reports,
   `/Library/Logs/DiagnosticReports/HelperProofHelper-*.ips` (harmless; `sudo rm` them if wanted); launchd override
@@ -400,6 +406,7 @@ as root.
 | `…testTakenNameIsNotOverwritten`, `…testOtherVolumeIsRefused` (opt-in, like `VolumeTests`) | R2 |
 | `PutBackPolicyTests.testEditedHistoryCantMoveOtherFiles`, `…testTakenPlaceIsRefused`, `…testNoFoldersAreMade` | R3 |
 | `AdminTaskTests.testFixedProgramsAndNoShell`, `…testSnapshotsAreNotTheHelpers`, `…testTaskNumbersAreStable` | R4, Q2 |
+| `MaintenanceHelperTests` (step 5, 5 tests: which tasks go to the helper, the password pill, helper on, the password dialog otherwise and never both, what each answer means). The password dialog is always a stub | R4, Q2 |
 | `VersionRatchetTests` (6: first run, raise, older refused, untrustworthy record, not root's, folder a link) | Q9 |
 | `SigningRequirementTests` (the text parses, names the right code, Developer ID only; only a team ID gets in) | R7 |
 | `SafeMoveTests.testAnItemSwappedDuringTheMoveIsPutBackAndReported`, `…testMissingOrForeignTrashIsRefused`, `…testBadNamesAreRefused` | Check 5, 6 |
@@ -540,6 +547,15 @@ the real, signed Dustbunny being accepted by the helper (test programs have no D
     for approval, and would take the item, the confirm adds "Allow without a password…" (turn on, or open Login
     Items). Not offered when macOS's record needs a fresh copy (Q10), nor for items the helper would refuse.
   - The card's fresh-copy advice also shows while waiting for approval, worded "If you haven't already".
+- 2026-12-18, maintainer: go for step 5.
+- 2026-12-18, **proposals from step 5, for the maintainer to confirm:**
+  - Run asks the helper right before the task, as moving does: it goes through the helper only when it answers then,
+    and once it's asked, the password dialog is never shown as well. No answer within 180 s (Spotlight and `purge`
+    can be slow): "Dustbunny's helper didn't answer, so it may not have run. Try again."
+  - A refusal shows its reason. A task that failed shows what the tool printed, as the password path does.
+  - The "asks for your password" pill shows only on tasks that will ask: all four with the helper off, and
+    snapshots always. Opening Maintenance asks the helper once, so the pills are right.
+  - Rebuild "Open With" and Remove simulators run as the person, as before.
 
 ## Questions
 

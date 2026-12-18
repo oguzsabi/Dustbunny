@@ -1,10 +1,11 @@
 import SwiftUI
+import DustbunnyHelperKit
 import AppKit
 import DustbunnyCore
 
 /// Runs a fixed system tool. No shell, no user text in the arguments.
 enum SystemTool {
-    struct Result { let ok: Bool; let output: String }
+    struct Result: Equatable { let ok: Bool; let output: String }
 
     static func run(_ path: String, _ args: [String]) async -> Result {
         await Task.detached(priority: .userInitiated) {
@@ -179,6 +180,28 @@ struct MaintenanceView: View {
             }
         }
         var needsAdmin: Bool { [.flushDNS, .spotlight, .snapshots, .memory].contains(self) }
+        /// The root helper's task for this, when it may run it. Not removing snapshots: that can't be undone, so it
+        /// keeps macOS's password dialog (phase 35, Q2).
+        var helperTask: AdminTask? {
+            switch self {
+            case .flushDNS: return .flushDNS
+            case .spotlight: return .reindexSpotlight
+            case .memory: return .purge
+            case .launchServices, .snapshots, .simulators: return nil
+            }
+        }
+        /// What runs through macOS's password dialog when the helper doesn't.
+        var adminCommand: SystemTool.AdminCommand? {
+            switch self {
+            case .flushDNS: return .flushDNS
+            case .spotlight: return .reindexSpotlight
+            case .snapshots: return .deleteLocalSnapshots
+            case .memory: return .purge
+            case .launchServices, .simulators: return nil
+            }
+        }
+        /// Whether Run shows macOS's password dialog: admin tasks, unless the helper is on and runs this one.
+        func asksForPassword(helperOn: Bool) -> Bool { needsAdmin && !(helperOn && helperTask != nil) }
         var permanent: Bool { self == .snapshots || self == .simulators }
         /// Permanent tasks, and the rebuilds that leave search or "Open With" incomplete for a while, ask first.
         var asksFirst: Bool { permanent || self == .spotlight || self == .launchServices }
@@ -200,7 +223,10 @@ struct MaintenanceView: View {
             .frame(maxWidth: 820)
             .frame(maxWidth: .infinity)
         }
-        .task { await refreshCounts() }
+        .task {
+            await refreshCounts()
+            await HelperModel.shared.refresh()
+        }
         .alert(confirm?.title ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
             Button("Cancel", role: .cancel) {}
             if confirm?.permanent == true {
@@ -220,7 +246,9 @@ struct MaintenanceView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {
                         Text(t.title).font(.rounded(15, .bold)).foregroundStyle(Theme.ink)
-                        if t.needsAdmin { Pill(text: "asks for your password", color: Theme.sky) }
+                        if t.asksForPassword(helperOn: HelperModel.shared.state == .on) {
+                            Pill(text: "asks for your password", color: Theme.sky)
+                        }
                         if t.permanent { Pill(text: "can't be undone", color: Theme.peach) }
                     }
                     Text(t.why).font(.rounded(13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
@@ -271,6 +299,28 @@ struct MaintenanceView: View {
         return ids.isEmpty ? nil : ["simctl", "delete"] + ids
     }
 
+    /// Runs an admin task: through the root helper when it's on and may run it, else through macOS's password
+    /// dialog. Once the helper is asked, it's never asked of the password dialog as well. Both ways are passed in,
+    /// with no default, so a test can't reach the real password dialog by leaving one out.
+    static func runAdmin(_ t: Task_, helperOn: Bool,
+                         viaHelper: (AdminTask) async -> (Int32, String)?,
+                         viaPassword: (SystemTool.AdminCommand) async -> SystemTool.Result) async -> SystemTool.Result {
+        if helperOn, let task = t.helperTask { return helperResult(await viaHelper(task)) }
+        guard let command = t.adminCommand else { return SystemTool.Result(ok: false, output: "Not an admin task.") }
+        return await viaPassword(command)
+    }
+
+    /// What the helper's answer means for the card.
+    static func helperResult(_ reply: (Int32, String)?) -> SystemTool.Result {
+        guard let (code, output) = reply else {
+            return SystemTool.Result(ok: false, output: "Dustbunny's helper didn't answer, so it may not have run. Try again.")
+        }
+        let refusal = HelperRefusal(rawValue: code) ?? .failed
+        if refusal == .none { return SystemTool.Result(ok: true, output: output) }
+        let said = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return SystemTool.Result(ok: false, output: refusal == .failed && !said.isEmpty ? said : refusal.explanation)
+    }
+
     /// osascript reports a cancelled password dialog as error -128. Only a failed run can be a cancel.
     static func outcome(_ r: SystemTool.Result) -> SystemTool.Result {
         !r.ok && r.output.contains("-128") ? SystemTool.Result(ok: false, output: "Cancelled.") : r
@@ -307,10 +357,11 @@ struct MaintenanceView: View {
         guard model.beginMaintenance(t) else { return }
         let r: SystemTool.Result
         switch t {
-        case .flushDNS: r = await SystemTool.runAsAdmin(.flushDNS)
-        case .spotlight: r = await SystemTool.runAsAdmin(.reindexSpotlight)
-        case .snapshots: r = await SystemTool.runAsAdmin(.deleteLocalSnapshots)
-        case .memory: r = await SystemTool.runAsAdmin(.purge)
+        case .flushDNS, .spotlight, .snapshots, .memory:
+            // The helper only if it answers right now; else macOS's password dialog, as before.
+            if t.helperTask != nil { await HelperModel.shared.refresh() }
+            r = await Self.runAdmin(t, helperOn: HelperModel.shared.state == .on,
+                                    viaHelper: HelperClient.runTask, viaPassword: SystemTool.runAsAdmin)
         case .launchServices:
             r = await SystemTool.run("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister",
                                      ["-kill", "-r", "-domain", "local", "-domain", "system", "-domain", "user"])
