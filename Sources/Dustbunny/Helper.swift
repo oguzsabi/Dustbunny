@@ -124,10 +124,14 @@ final class HelperModel {
         (status == .enabled || status == .requiresApproval) && registeredBuild != currentBuild
     }
 
+    /// Whether this copy carries a Developer ID the helper accepts. The running app's signature can't change, so
+    /// it's checked once.
+    private static let signedForHelper: Bool =
+        OwnSignature.teamID().flatMap(SigningRequirement.client(teamID:)).map(OwnSignature.satisfies) ?? false
+
     private var unavailable: String? {
         let path = Person.realPath(Bundle.main.bundlePath) ?? Bundle.main.bundlePath
-        let signed = OwnSignature.teamID().flatMap(SigningRequirement.client(teamID:)).map(OwnSignature.satisfies) ?? false
-        return HelperModel.unavailableReason(appPath: path, signedForHelper: signed)
+        return HelperModel.unavailableReason(appPath: path, signedForHelper: HelperModel.signedForHelper)
     }
 
     /// At launch: only registers again after an update. Starts nothing (the helper starts on the first request).
@@ -265,6 +269,6 @@ final class HelperModel {
             helper.version { version, refusal in done((version, refusal)) }
         }
         guard let (version, refusal) = reply else { return .noAnswer }
-        return .answered(version: version, refusal: HelperRefusal(rawValue: refusal) ?? .failed)
+        return .answered(version: version, refusal: HelperRefusal(code: refusal))
     }
 }

@@ -181,7 +181,7 @@ struct MaintenanceView: View {
             case .memory: return "memorychip"
             }
         }
-        var needsAdmin: Bool { [.flushDNS, .spotlight, .snapshots, .memory].contains(self) }
+        var needsAdmin: Bool { adminCommand != nil }
         /// The root helper's task for this, when it may run it. Not removing snapshots: that can't be undone, so it
         /// keeps macOS's password dialog (phase 35, Q2).
         var helperTask: AdminTask? {
@@ -321,7 +321,7 @@ struct MaintenanceView: View {
         guard let (code, output) = reply else {
             return SystemTool.Result(ok: false, output: "Dustbunny's helper didn't answer, so it may not have run. Try again.")
         }
-        let refusal = HelperRefusal(rawValue: code) ?? .failed
+        let refusal = HelperRefusal(code: code)
         if refusal == .none { return SystemTool.Result(ok: true, output: output) }
         let said = output.trimmingCharacters(in: .whitespacesAndNewlines)
         return SystemTool.Result(ok: false, output: refusal == .failed && !said.isEmpty ? said : refusal.explanation)

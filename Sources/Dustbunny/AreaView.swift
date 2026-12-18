@@ -231,7 +231,8 @@ struct ProtectedNote: View {
     @State private var asking = false
     @State private var withData = false
     @State private var way: Way = .finder
-    /// Whether the helper would take this item, worked out once (it opens the item's folder), not on every redraw.
+    /// Whether the helper would take this item: worked out when the helper is on and when the button is pressed
+    /// (it opens the item's folder), not on every redraw.
     @State private var helperTakesIt = false
     private var helper: HelperModel { .shared }
 
@@ -289,7 +290,8 @@ struct ProtectedNote: View {
                 .help(on ? "Dustbunny's helper moves it to the Trash. No password needed."
                          : "Finder moves it to the Trash and asks for your Mac's password. Dustbunny never sees it.")
         }
-        .task(id: finding.url) { helperTakesIt = HelperRoute.target(finding.url) != nil }
+        // Only while the helper is on: otherwise the label doesn't use it, and the button works it out when pressed.
+        .task(id: helper.state == .on) { if helper.state == .on { helperTakesIt = HelperRoute.target(finding.url) != nil } }
         // Finder's password prompt doesn't name the item, so Dustbunny's confirm does.
         .confirmationDialog("Move \(finding.title) to the Trash?", isPresented: $asking) {
             Button("Move to Trash") { Task { await model.removeWithPassword(finding, data: withData ? data : []) } }

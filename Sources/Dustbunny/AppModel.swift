@@ -860,8 +860,7 @@ final class AppModel {
         defer { restoring = false }
         let trashes = Cleaner.trashFolders(for: session, home: home)
         let systemOwned = session.records.contains { r in
-            var st = stat()
-            return r.trashedPath.map { lstat($0, &st) == 0 && st.st_uid == 0 } ?? false
+            r.trashedPath.map { HelperPutBack.owner(URL(fileURLWithPath: $0)) == 0 } ?? false
         }
         let helper = HelperModel.shared
         if systemOwned { await helper.refresh() }

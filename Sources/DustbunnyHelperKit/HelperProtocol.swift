@@ -39,6 +39,9 @@ public let helperProtocolVersion = 1
 
 /// Why the helper didn't do something. Codes, not text: the app explains them.
 public enum HelperRefusal: Int32, Error, Sendable, CaseIterable {
+    /// From a reply's code; a code this app doesn't know is a failure, never success.
+    public init(code: Int32) { self = HelperRefusal(rawValue: code) ?? .failed }
+
     case none = 0
     /// The person isn't an administrator of this Mac.
     case notAdmin = 1

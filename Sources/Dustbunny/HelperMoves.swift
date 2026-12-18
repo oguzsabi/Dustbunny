@@ -5,11 +5,12 @@ import DustbunnyHelperKit
 /// One request to the root helper, over a connection held to the helper's signature (Developer ID, same team as
 /// this app). Nil when it doesn't answer in time, can't be reached, or this copy isn't signed for it.
 enum HelperClient {
+    /// What the helper must be signed with: built from this app's own team, once (it can't change while running).
+    private static let helperRequirement: String? = OwnSignature.teamID().flatMap(SigningRequirement.helper(teamID:))
+
     static func call<T: Sendable>(timeout: TimeInterval,
                                   _ body: @escaping @Sendable (DustbunnyHelperProtocol, @escaping @Sendable (T) -> Void) -> Void) async -> T? {
-        guard let team = OwnSignature.teamID(), let requirement = SigningRequirement.helper(teamID: team) else {
-            return nil
-        }
+        guard let requirement = helperRequirement else { return nil }
         return await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
             let connection = NSXPCConnection(machServiceName: HelperNames.label, options: .privileged)
             let once = Once(continuation, connection: connection)
@@ -21,7 +22,7 @@ enum HelperClient {
             let proxy = connection.remoteObjectProxyWithErrorHandler { _ in once.finish(nil) }
             guard let helper = proxy as? DustbunnyHelperProtocol else { return once.finish(nil) }
             body(helper) { once.finish($0) }
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { once.finish(nil) }
+            once.timeLimit(timeout)
         }
     }
 
@@ -59,11 +60,25 @@ enum HelperClient {
             self.connection = connection
         }
 
-        func finish(_ value: T?) {
-            let c: CheckedContinuation<T?, Never>? = lock.withLock {
-                defer { continuation = nil }
-                return continuation
+        private var timer: DispatchWorkItem?
+
+        /// Gives up after `seconds`; cancelled by the answer, so nothing holds the connection after it.
+        func timeLimit(_ seconds: TimeInterval) {
+            let item = DispatchWorkItem { [weak self] in self?.finish(nil) }
+            let armed: Bool = lock.withLock {
+                guard continuation != nil else { return false }
+                timer = item
+                return true
             }
+            if armed { DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: item) }
+        }
+
+        func finish(_ value: T?) {
+            let (c, t): (CheckedContinuation<T?, Never>?, DispatchWorkItem?) = lock.withLock {
+                defer { continuation = nil; timer = nil }
+                return (continuation, timer)
+            }
+            t?.cancel()
             guard let c else { return }
             c.resume(returning: value)
             connection.invalidate()
@@ -119,7 +134,7 @@ struct HelperTrasher: Trasher {
             if let found = MoveCheck.landed(fileID: target.fileNumber, in: trashFolder) { return found }
             throw Failed.noAnswerNotFound
         }
-        let refusal = HelperRefusal(rawValue: code) ?? .failed
+        let refusal = HelperRefusal(code: code)
         guard refusal == .none, let landed else { throw Failed.refused(refusal == .none ? .failed : refusal) }
         return URL(fileURLWithPath: landed)
     }
@@ -148,7 +163,10 @@ struct HelperPutBack: PutBackMover {
 
     /// The helper is on (checked just before Put back).
     let helperOn: Bool
-    var owner: @Sendable (URL) -> uid_t? = { url in
+    var owner: @Sendable (URL) -> uid_t? = HelperPutBack.owner
+
+    /// Who owns the item (not following a link), or nil if it can't be read.
+    @Sendable static func owner(_ url: URL) -> uid_t? {
         var st = stat()
         return lstat(url.path, &st) == 0 ? st.st_uid : nil
     }
@@ -175,7 +193,7 @@ struct HelperPutBack: PutBackMover {
             if MoveCheck.fileNumber(from) == fileID { throw Failed.noAnswerStillInTrash }
             throw Failed.noAnswerNotFound
         }
-        let refusal = HelperRefusal(rawValue: code) ?? .failed
+        let refusal = HelperRefusal(code: code)
         if refusal != .none { throw Failed.refused(refusal) }
     }
 }

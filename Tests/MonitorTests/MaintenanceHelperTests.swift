@@ -21,6 +21,15 @@ final class MaintenanceHelperTests: XCTestCase {
         XCTAssertEqual(T.snapshots.adminCommand, .deleteLocalSnapshots, "it keeps macOS's password dialog")
     }
 
+    /// The helper and the password dialog run the same commands for the same task, so one can't drift from the other.
+    func testTheHelperRunsWhatThePasswordDialogRuns() {
+        for t in T.allCases {
+            guard let task = t.helperTask, let command = t.adminCommand else { continue }
+            let joined = task.runs.map { ([$0.program] + $0.arguments).joined(separator: " ") }.joined(separator: "; ")
+            XCTAssertEqual(joined, command.rawValue, t.rawValue)
+        }
+    }
+
     /// The "asks for your password" pill shows only while that's true.
     func testThePasswordPill() {
         for t in [T.flushDNS, .spotlight, .snapshots, .memory] { XCTAssertTrue(t.asksForPassword(helperOn: false), t.rawValue) }
