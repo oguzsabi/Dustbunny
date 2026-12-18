@@ -119,6 +119,32 @@ Also fixed, found in the first pass: Mail's downloaded attachments and JetBrains
 
 - **The built app, end to end**, on a fake home without Full Disk Access: scan, confirm, Move to Trash (11 items, each with its file ID in History), Put back (all 11 back where they were). Rebuilding Spotlight asks first and Cancel runs nothing. After the follow-up fixes, a Firefox cookies database with its `-wal` and `-shm` files: Privacy lists only the database, all three move together, and Put back returns all three.
 
+## Root helper (phase 35, 2026-12-18)
+
+Dustbunny can register a helper that runs as root (`SMAppService.daemon`, approved once in Login Items). It's how
+protected items move without a password, so it's held to these rules, each with tests in `HelperTests` and
+`MonitorTests` (listed in [PHASE-35-ROOT-HELPER.md](PHASE-35-ROOT-HELPER.md)):
+
+- **Who may talk to it.** The XPC listener takes only clients that meet a code requirement: Dustbunny's bundle ID,
+  signed with a Developer ID by the same team. The caller's user ID comes from the connection, never the message, and
+  only members of the admin group are served (the approval covers the whole Mac).
+- **What it does.** A closed list: report its version, move an item to the caller's Trash, put one back, and run three
+  fixed Maintenance tasks as program and argument arrays with a fixed environment. Snapshots stay with the password
+  dialog because they can't be undone (Q2 A).
+- **How it moves.** Everything is opened with `O_NOFOLLOW_ANY` and checked through the handles: owned by root,
+  inside the guard (an Applications folder holds only whole apps), not Dustbunny, not locked or system-protected,
+  the file number the app saw, and the caller's Trash on the same volume. The move is `renameatx_np` with
+  `RENAME_EXCL` relative to the opened folders, then the result is checked again; an item swapped mid-move is put
+  back and reported. Put back checks the same and never replaces what's there.
+- **Downgrades.** A version ratchet in a root-only file makes an older helper refuse everything once a newer one ran
+  (Q9 A).
+- **A swapped helper.** macOS's launch constraint refuses to run a helper that isn't the one in the signed app, and
+  takes the approval back (checked by hand, Q10). The card then guides a fresh install.
+- **Its own logs.** Every request is logged with its operation, the caller's user ID and the result.
+- **Incident, 2026-12-18:** during step 5 a mutation check reached macOS's real admin password dialog through a test
+  that hadn't stubbed it; with the password typed, Flush DNS, a Spotlight rebuild and `purge` ran on the
+  maintainer's Mac. `MaintenanceView.runAdmin` now has no default way, so every test passes a stub.
+
 ## Not verified
 
 Updated in phase 23 (2026-12-07). What could be automated now has tests; the rest is checked by hand.
