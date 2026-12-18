@@ -234,7 +234,7 @@ struct ResultSheet: View {
             HStack {
                 if let s, !s.records.isEmpty {
                     Button {
-                        model.restore(s)
+                        Task { await model.restore(s) }
                         dismiss()
                     } label: { Label("Undo", systemImage: "arrow.uturn.backward") }
                         .buttonStyle(SoftButtonStyle())

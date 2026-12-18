@@ -23,11 +23,43 @@ public struct SafeMove: Sendable {
 
     public init(policy: HelperPolicy) { self.policy = policy }
 
+    /// What the app hands the helper for one item: the path spelled as the helper accepts it, and the item's ID.
+    public struct Target: Equatable, Sendable {
+        public let path: String
+        public let device: Int64
+        public let fileNumber: UInt64
+        public init(path: String, device: Int64, fileNumber: UInt64) {
+            self.path = path
+            self.device = device
+            self.fileNumber = fileNumber
+        }
+    }
+
+    /// Whether the helper would move the item at `url`, checked with the same rules and without moving anything:
+    /// the app asks this first, as the person, and sends only what the helper takes (anything else goes through
+    /// Finder, as before). The path comes back spelled as macOS names the opened folder.
+    public func wouldMove(_ url: URL) -> Result<Target, HelperRefusal> {
+        checked(url.path, expected: nil) { _, path, item in
+            .success(Target(path: path, device: Int64(item.st_dev), fileNumber: UInt64(item.st_ino)))
+        }
+    }
+
     /// Moves the item at `path` (which must be `device`/`fileNumber`) into the person's Trash as `trashName`, or
     /// with the time added if that is taken. Returns where it landed.
     public func toTrash(_ path: String, device: Int64, fileNumber: UInt64,
                         trashName: String) -> Result<URL, HelperRefusal> {
         guard HelperPolicy.isPlainName(trashName) else { return .failure(.badName) }
+        return checked(path, expected: (device, fileNumber)) { parentFD, _, item in
+            moveChecked(parentFD: parentFD, name: URL(fileURLWithPath: path).lastPathComponent, item: item,
+                        trashName: trashName)
+        }
+    }
+
+    /// Every check before a move, then `body` with the opened folder, the path and the item. With `expected` (the
+    /// helper's request), the path must be spelled exactly as macOS names the opened folder, and the item must be
+    /// that one; without it (the app's question), the path comes back in that spelling.
+    private func checked<T>(_ path: String, expected: (device: Int64, fileNumber: UInt64)?,
+                            then body: (Int32, String, stat) -> Result<T, HelperRefusal>) -> Result<T, HelperRefusal> {
         let url = URL(fileURLWithPath: path)
         guard url.path == path, path.hasPrefix("/"), HelperPolicy.isPlainName(url.lastPathComponent) else {
             return .failure(.badName)
@@ -41,21 +73,32 @@ public struct SafeMove: Sendable {
         guard parentFD >= 0 else { return .failure(SafeMove.refusal(errno, missing: .gone)) }
         defer { close(parentFD) }
         let name = url.lastPathComponent
-        guard let folder = SafeMove.path(of: parentFD), folder + "/" + name == path else { return .failure(.oddPath) }
+        guard let folder = SafeMove.path(of: parentFD) else { return .failure(.oddPath) }
+        let spelled = folder + "/" + name
+        if expected != nil, spelled != path { return .failure(.oddPath) }
 
         var parent = stat(), item = stat()
         guard fstat(parentFD, &parent) == 0 else { return .failure(.failed) }
         guard fstatat(parentFD, name, &item, AT_SYMLINK_NOFOLLOW) == 0 else {
             return .failure(SafeMove.refusal(errno, missing: .gone))
         }
-        guard Int64(item.st_dev) == device, UInt64(item.st_ino) == fileNumber else { return .failure(.changed) }
-        if let refusal = policy.checkMove(url, item: item, parent: parent) { return .failure(refusal) }
+        if let expected, Int64(item.st_dev) != expected.device || UInt64(item.st_ino) != expected.fileNumber {
+            return .failure(.changed)
+        }
+        if let refusal = policy.checkMove(URL(fileURLWithPath: spelled), item: item, parent: parent) {
+            return .failure(refusal)
+        }
 
         // The Trash: a real folder of the person's, on the same volume.
         var trash = stat()
         guard lstat(policy.person.trash.path, &trash) == 0, trash.st_mode & S_IFMT == S_IFDIR,
               trash.st_uid == policy.trashOwner else { return .failure(.trashUnusable) }
         guard trash.st_dev == item.st_dev else { return .failure(.otherVolume) }
+        return body(parentFD, spelled, item)
+    }
+
+    /// The rename itself, after `checked`.
+    private func moveChecked(parentFD: Int32, name: String, item: stat, trashName: String) -> Result<URL, HelperRefusal> {
         beforeRename?()
 
         for candidate in [trashName, HelperPolicy.timedName(trashName, at: now())] {

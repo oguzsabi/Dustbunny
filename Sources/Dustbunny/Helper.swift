@@ -252,45 +252,10 @@ final class HelperModel {
     /// Asks the helper for its version, holding it to Dustbunny's own team and Developer ID. No answer within
     /// `timeout` seconds counts as none.
     nonisolated static func ask(timeout: TimeInterval = 5) async -> Answer {
-        guard let team = OwnSignature.teamID(), let requirement = SigningRequirement.helper(teamID: team) else {
-            return .noAnswer
+        let reply: (Int, Int32)? = await HelperClient.call(timeout: timeout) { helper, done in
+            helper.version { version, refusal in done((version, refusal)) }
         }
-        return await withCheckedContinuation { (continuation: CheckedContinuation<Answer, Never>) in
-            let connection = NSXPCConnection(machServiceName: HelperNames.label, options: .privileged)
-            let once = Once(continuation, connection: connection)
-            connection.remoteObjectInterface = NSXPCInterface(with: DustbunnyHelperProtocol.self)
-            connection.setCodeSigningRequirement(requirement)
-            connection.invalidationHandler = { once.finish(.noAnswer) }
-            connection.interruptionHandler = { once.finish(.noAnswer) }
-            connection.resume()
-            let proxy = connection.remoteObjectProxyWithErrorHandler { _ in once.finish(.noAnswer) }
-            guard let helper = proxy as? DustbunnyHelperProtocol else { return once.finish(.noAnswer) }
-            helper.version { version, refusal in
-                once.finish(.answered(version: version, refusal: HelperRefusal(rawValue: refusal) ?? .failed))
-            }
-            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { once.finish(.noAnswer) }
-        }
-    }
-
-    /// Resumes the continuation the first time only, then closes the connection.
-    private final class Once: @unchecked Sendable {
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<Answer, Never>?
-        private let connection: NSXPCConnection
-
-        init(_ continuation: CheckedContinuation<Answer, Never>, connection: NSXPCConnection) {
-            self.continuation = continuation
-            self.connection = connection
-        }
-
-        func finish(_ answer: Answer) {
-            let c: CheckedContinuation<Answer, Never>? = lock.withLock {
-                defer { continuation = nil }
-                return continuation
-            }
-            guard let c else { return }
-            c.resume(returning: answer)
-            connection.invalidate()
-        }
+        guard let (version, refusal) = reply else { return .noAnswer }
+        return .answered(version: version, refusal: HelperRefusal(rawValue: refusal) ?? .failed)
     }
 }

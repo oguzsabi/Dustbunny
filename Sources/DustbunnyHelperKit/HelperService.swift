@@ -35,7 +35,7 @@ public struct HelperSetup: Sendable {
 
     /// The policy for a caller, or nil for the system account and for user IDs macOS doesn't know. Dustbunny never
     /// runs as root, so a root caller is something else.
-    static func standardPolicy(uid: uid_t, ownApp: HelperPolicy.FileID) -> HelperPolicy? {
+    public static func standardPolicy(uid: uid_t, ownApp: HelperPolicy.FileID) -> HelperPolicy? {
         guard uid != 0, let person = Person.lookup(uid: uid) else { return nil }
         let folders = ["/Applications", person.home.path + "/Applications"]
             .compactMap(Person.realPath).map { URL(fileURLWithPath: $0, isDirectory: true) }

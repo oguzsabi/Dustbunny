@@ -170,8 +170,9 @@ struct HistoryView: View {
                                     Pill(text: "Look in the Trash", color: Theme.muted)
                                         .help("Dustbunny doesn't know where these landed, so it can't put them back. If they're still in the Trash, drag them back or use Put Back in Finder.")
                                 } else {
-                                    Button { model.restore(s) } label: { Label("Put back", systemImage: "arrow.uturn.backward") }
+                                    Button { Task { await model.restore(s) } } label: { Label("Put back", systemImage: "arrow.uturn.backward") }
                                         .buttonStyle(SoftButtonStyle(tint: Theme.mint))
+                                        .disabled(model.restoring)
                                 }
                             }
                             if expanded.contains(s.id) {

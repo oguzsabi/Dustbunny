@@ -68,7 +68,7 @@ final class VolumeTests: XCTestCase {
         let session = try await clean(folder)
         XCTAssertEqual(session.records.count, 1, "\(session.failures)")
         XCTAssertFalse(fm.fileExists(atPath: folder.path))
-        let result = Cleaner.restore(session, trashFolders: Cleaner.trashFolders(for: session, home: h.home), pathGuard: h.pathGuard)
+        let result = await Cleaner.restore(session, trashFolders: Cleaner.trashFolders(for: session, home: h.home), pathGuard: h.pathGuard)
         XCTAssertEqual(result.restored, 1, "\(result.failures)")
         XCTAssertTrue(fm.fileExists(atPath: folder.appendingPathComponent("blob").path))
     }
@@ -79,7 +79,7 @@ final class VolumeTests: XCTestCase {
         let session = try await clean(folder)
         XCTAssertEqual(session.records.count, 1, "\(session.failures)")
         try fm.removeItem(at: mount.appendingPathComponent("Caches"))
-        let result = Cleaner.restore(session, trashFolders: Cleaner.trashFolders(for: session, home: h.home), pathGuard: h.pathGuard)
+        let result = await Cleaner.restore(session, trashFolders: Cleaner.trashFolders(for: session, home: h.home), pathGuard: h.pathGuard)
         XCTAssertEqual(result.restored, 1, "\(result.failures)")
         XCTAssertTrue(fm.fileExists(atPath: folder.appendingPathComponent("blob").path))
     }

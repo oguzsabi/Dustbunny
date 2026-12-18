@@ -27,8 +27,8 @@ final class CleanerFlowTests: XCTestCase {
 
     var cleaner: Cleaner { Cleaner(pathGuard: h.pathGuard, trasher: FakeTrasher(trashDir: h.trash)) }
 
-    func restore(_ s: CleanupSession) -> (restored: Int, failures: [Failure]) {
-        Cleaner.restore(s, trashFolders: [h.trash], pathGuard: h.pathGuard)
+    func restore(_ s: CleanupSession) async -> (restored: Int, failures: [Failure]) {
+        await Cleaner.restore(s, trashFolders: [h.trash], pathGuard: h.pathGuard)
     }
 
     // MARK: cleaning
@@ -87,7 +87,7 @@ final class CleanerFlowTests: XCTestCase {
         let record = try XCTUnwrap(session.records.first)
         XCTAssertNil(record.trashedPath)
         XCTAssertNotNil(record.fileID, "read before the move")
-        let result = restore(session)
+        let result = await restore(session)
         XCTAssertEqual(result.restored, 0)
         XCTAssertEqual(result.failures.first?.reason, "Dustbunny doesn't know where it went. Look in the Trash.")
         let left = Cleaner.remaining(session, failures: result.failures)
@@ -99,7 +99,7 @@ final class CleanerFlowTests: XCTestCase {
         let sub = try h.put("Library/Caches/com.example.tool/sub/blob").deletingLastPathComponent()
         let session = await cleaner.clean([finding(sub)])
         try fm.removeItem(at: sub.deletingLastPathComponent())
-        let result = restore(session)
+        let result = await restore(session)
         XCTAssertEqual(result.restored, 1, "\(result.failures)")
         XCTAssertTrue(fm.fileExists(atPath: sub.appendingPathComponent("blob").path))
     }
@@ -108,7 +108,7 @@ final class CleanerFlowTests: XCTestCase {
         let a = try cache("A")
         let session = await cleaner.clean([finding(a)])
         try fm.removeItem(atPath: try XCTUnwrap(session.records.first?.trashedPath))
-        let result = restore(session)
+        let result = await restore(session)
         XCTAssertEqual(result.restored, 0)
         XCTAssertEqual(result.failures.first?.reason, "It's no longer in the Trash (the Trash was probably emptied).")
         XCTAssertFalse(fm.fileExists(atPath: a.path))
@@ -126,7 +126,8 @@ final class CleanerFlowTests: XCTestCase {
         XCTAssertEqual(Cleaner.puttableBack(session), 1, "one of two still there")
         try fm.removeItem(atPath: try XCTUnwrap(session.records.last?.trashedPath))
         XCTAssertEqual(Cleaner.puttableBack(session), 0, "the whole Trash emptied")
-        XCTAssertEqual(restore(session).restored, 0, "and Put back agrees: nothing comes back")
+        let back = await restore(session)
+        XCTAssertEqual(back.restored, 0, "and Put back agrees: nothing comes back")
     }
 
     func testPutBackIsntOfferedWhenAnotherItemHasTheNameOrTheLandingPlaceIsUnknown() async throws {
@@ -136,7 +137,8 @@ final class CleanerFlowTests: XCTestCase {
         try fm.removeItem(atPath: landed)
         try Data("new".utf8).write(to: URL(fileURLWithPath: landed))
         XCTAssertEqual(Cleaner.putBackState(session.records[0]), .notInTrash, "a later item with the same name")
-        XCTAssertEqual(restore(session).restored, 0)
+        let back = await restore(session)
+        XCTAssertEqual(back.restored, 0)
 
         let b = try cache("B")
         let silent = await Cleaner(pathGuard: h.pathGuard, trasher: SilentTrasher(trashDir: h.trash)).clean([finding(b)])
@@ -206,12 +208,28 @@ final class CleanerFlowTests: XCTestCase {
         XCTAssertEqual(TrashContents.of([h.trash, other]), .hasItems)
     }
 
+    /// Put back hands the move to the mover it's given (the app's sends protected items to the root helper), and
+    /// only after its own checks: an item whose place is taken never reaches it.
+    func testPutBackUsesTheGivenMoverAfterItsChecks() async throws {
+        let a = try cache("A"), b = try cache("B")
+        let session = await cleaner.clean([finding(a), finding(b)])
+        try fm.createDirectory(at: b, withIntermediateDirectories: true)
+        let mover = RecordingMover()
+        let result = await Cleaner.restore(session, trashFolders: [h.trash], pathGuard: h.pathGuard, mover: mover)
+        XCTAssertEqual(result.restored, 1)
+        XCTAssertEqual(result.failures.map(\.path), [b.path], "B's place is taken")
+        let landedA = try XCTUnwrap(session.records.first { $0.originalPath == a.path })
+        XCTAssertEqual(mover.calls.map(\.to), [a.path], "only A reached the mover")
+        XCTAssertEqual(mover.calls.first?.fileID, landedA.fileID)
+        XCTAssertTrue(fm.fileExists(atPath: a.path))
+    }
+
     // A broken link now sits where the item was. It isn't replaced, and the item stays in the Trash.
     func testPutBackDoesntReplaceABrokenLink() async throws {
         let a = try cache("A")
         let session = await cleaner.clean([finding(a)])
         try fm.createSymbolicLink(at: a, withDestinationURL: h.root.appendingPathComponent("nothing-here"))
-        let result = restore(session)
+        let result = await restore(session)
         XCTAssertEqual(result.restored, 0)
         XCTAssertEqual(result.failures.count, 1)
         XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: a.path), h.root.appendingPathComponent("nothing-here").path)
@@ -270,5 +288,16 @@ final class CleanerFlowTests: XCTestCase {
     func testHistorySaysWhenItCantBeSaved() throws {
         let notAFolder = try h.put("history-is-a-file", bytes: 10, in: h.root)
         XCTAssertFalse(HistoryStore(directory: notAFolder).save([]))
+    }
+}
+
+/// A Put back mover that moves as the person and notes each call.
+final class RecordingMover: PutBackMover, @unchecked Sendable {
+    private let lock = NSLock()
+    private var all: [(from: String, to: String, fileID: UInt64)] = []
+    var calls: [(from: String, to: String, fileID: UInt64)] { lock.withLock { all } }
+    func putBack(_ from: URL, to: URL, fileID: UInt64) async throws {
+        lock.withLock { all.append((from.path, to.path, fileID)) }
+        try await FileManagerPutBack().putBack(from, to: to, fileID: fileID)
     }
 }

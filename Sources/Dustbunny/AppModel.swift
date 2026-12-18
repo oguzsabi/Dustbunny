@@ -83,7 +83,8 @@ struct FinderTrasher: Trasher {
     }
 }
 
-/// Finder for the one item macOS protects, the usual way for the files that go with it.
+/// Finder (or the root helper, when it's on and takes the item) for the one item macOS protects, the usual way for
+/// the files that go with it.
 struct OneByFinderTrasher: Trasher {
     let finderPath: String
     var finder: any Trasher = FinderTrasher()
@@ -774,8 +775,9 @@ final class AppModel {
         finishClean(session, appData: uninstallData)
     }
 
-    /// Moves one item macOS protects to the Trash through Finder, which asks for the password. The same
-    /// guard, open-app check and History as Clean up; Put back may then need Finder too.
+    /// Moves one item macOS protects to the Trash: through the root helper when it answers now and takes the item,
+    /// else through Finder, which asks for the password. The same guard, open-app check and History as Clean up.
+    /// The way is chosen once, before anything is sent: a helper that then fails never hands over to Finder.
     /// `data` is what else goes with it, the app's files when the person ticked the box: they go the usual way,
     /// after the app, and only if it went.
     func removeWithPassword(_ f: Finding, data: [Finding] = []) async {
@@ -785,7 +787,12 @@ final class AppModel {
         if let app = blockedBy(f) { notice = "\(app) is open. Quit it and try again."; return }
         startPasswordRemoval()
         let store = self.store, before = history
-        let trasher = OneByFinderTrasher(finderPath: PathGuard.resolveParent(f.url).path)
+        var trasher = OneByFinderTrasher(finderPath: PathGuard.resolveParent(f.url).path)
+        let helper = HelperModel.shared
+        await helper.refresh()
+        if helper.state == .on, let target = HelperRoute.target(f.url) {
+            trasher.finder = HelperTrasher(target: target, trashFolder: home.appendingPathComponent(".Trash"))
+        }
         let session = await Cleaner(pathGuard: pathGuard, trasher: trasher)
             .clean([f] + data, dependsOn: Dictionary(data.map { ($0.id, f.id) }, uniquingKeysWith: { a, _ in a }),
                    blockedBy: { AppModel.openAppNow($0) },
@@ -843,9 +850,23 @@ final class AppModel {
         showResult = false
     }
 
-    func restore(_ session: CleanupSession) {
+    /// Put back is under way: a second press waits for it.
+    private(set) var restoring = false
+
+    /// Puts a session back. Items that belong to macOS's system account go through the root helper when it's on.
+    func restore(_ session: CleanupSession) async {
+        guard !restoring else { return }
+        restoring = true
+        defer { restoring = false }
         let trashes = Cleaner.trashFolders(for: session, home: home)
-        let result = Cleaner.restore(session, trashFolders: trashes, pathGuard: pathGuard)
+        let systemOwned = session.records.contains { r in
+            var st = stat()
+            return r.trashedPath.map { lstat($0, &st) == 0 && st.st_uid == 0 } ?? false
+        }
+        let helper = HelperModel.shared
+        if systemOwned { await helper.refresh() }
+        let mover = HelperPutBack(helperOn: systemOwned && helper.state == .on)
+        let result = await Cleaner.restore(session, trashFolders: trashes, pathGuard: pathGuard, mover: mover)
         if let i = history.firstIndex(where: { $0.id == session.id }) {
             history[i] = Cleaner.remaining(history[i], failures: result.failures)
             store.save(history)

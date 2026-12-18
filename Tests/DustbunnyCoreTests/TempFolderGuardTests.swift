@@ -174,7 +174,7 @@ final class TempFolderGuardTests: XCTestCase {
         let session = await Cleaner(pathGuard: h.pathGuard, trasher: FakeTrasher(trashDir: h.trash)).clean([f])
         XCTAssertEqual(session.records.count, 1, "\(session.failures)")
         XCTAssertFalse(fm.fileExists(atPath: folder.path))
-        let back = Cleaner.restore(session, trashFolders: [h.trash], pathGuard: h.pathGuard)
+        let back = await Cleaner.restore(session, trashFolders: [h.trash], pathGuard: h.pathGuard)
         XCTAssertEqual(back.restored, 1, "\(back.failures)")
         XCTAssertTrue(fm.fileExists(atPath: folder.appendingPathComponent("out.txt").path))
     }

@@ -36,19 +36,23 @@ struct HelperSettingsCard: View {
         return false
     }
 
+    /// After macOS stopped a changed helper, until it answers again: allowing alone doesn't bring it back (Q10).
+    private var reinstallAdvice: some View {
+        Text("If you haven't already: move Dustbunny to the Trash, wait a few seconds, then install a fresh copy from its GitHub page or Homebrew, and allow it. A copy put over the old one isn't enough: macOS keeps refusing its helper.")
+            .font(.rounded(12.5)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+    }
+
     @ViewBuilder private var status: some View {
         switch helper.state {
         case .unavailable(let why):
             Text(why).font(.rounded(12.5)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
         case .off:
-            if helper.reinstallAdvised {
-                Text("Before turning this on again: move Dustbunny to the Trash, wait a few seconds, then install a fresh copy from its GitHub page or Homebrew. A copy put over the old one isn't enough: macOS keeps refusing its helper.")
-                    .font(.rounded(12.5)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
-            }
+            if helper.reinstallAdvised { reinstallAdvice }
         case .waitingForApproval:
             SettingsRow("Not allowed in Login Items.", muted: true) {
                 Button("Open Login Items") { helper.openLoginItems() }.buttonStyle(SoftButtonStyle(tint: Theme.mint))
             }
+            if helper.reinstallAdvised { reinstallAdvice }
         case .checking:
             SettingsRow("Checking…", muted: true) { ProgressView().controlSize(.small) }
         case .on:

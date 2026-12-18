@@ -45,7 +45,7 @@ extension AuditTests {
         XCTAssertTrue(session.failures.isEmpty)
         for u in [db, wal, shm] { XCTAssertFalse(fm.fileExists(atPath: u.path), u.lastPathComponent) }
         XCTAssertTrue(fm.fileExists(atPath: unrelated.path))
-        let back = Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
+        let back = await Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
         XCTAssertEqual(back.restored, 3)
         for u in [db, wal, shm] { XCTAssertTrue(fm.fileExists(atPath: u.path), u.lastPathComponent) }
     }
@@ -101,7 +101,7 @@ extension AuditTests {
         let session = await Cleaner(pathGuard: pathGuard, trasher: FakeTrasher(trashDir: trash)).clean([finding(item)])
         try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
         defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path) }
-        let result = Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
+        let result = await Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
         XCTAssertEqual(result.restored, 0)
         let reason = try XCTUnwrap(result.failures.first?.reason)
         XCTAssertTrue(reason.contains("choose Put Back"), reason)

@@ -218,7 +218,9 @@ struct SafetyPill: View {
     }
 }
 
-/// For an item only Finder can move: why, and a button that asks Finder (which asks for the password).
+/// For an item macOS protects: why, and a button that moves it, through the root helper when it's on and takes the
+/// item, else through Finder (which asks for the password). While the helper isn't allowed yet, the confirm offers
+/// it; allowing it moves nothing by itself.
 struct ProtectedNote: View {
     @Environment(AppModel.self) private var model
     let finding: Finding
@@ -228,23 +230,73 @@ struct ProtectedNote: View {
     @State private var data: [Finding] = []
     @State private var asking = false
     @State private var withData = false
+    @State private var way: Way = .finder
+    private var helper: HelperModel { .shared }
+
+    /// How the item would go, worked out when the button is pressed.
+    enum Way: Equatable {
+        case helper
+        /// Finder, and the helper is offered (`waiting`: registered, waiting for an administrator to allow it).
+        case finderOffering(waiting: Bool)
+        case finder
+    }
+
+    /// The helper only when it answers and would take this item; offered only when it's off or waiting and would
+    /// take it, and not while macOS's record of a changed helper needs a fresh copy (Q10).
+    static func way(state: HelperModel.State, takesIt: Bool, reinstallAdvised: Bool) -> Way {
+        guard takesIt else { return .finder }
+        switch state {
+        case .on: return .helper
+        case .off: return reinstallAdvised ? .finder : .finderOffering(waiting: false)
+        case .waitingForApproval: return .finderOffering(waiting: true)
+        case .unavailable, .checking, .stoppedByMacOS, .refusing, .otherVersion: return .finder
+        }
+    }
+
+    static func message(_ way: Way, detail: String) -> String {
+        switch way {
+        case .helper:
+            return "\(detail)\n\nDustbunny's helper moves it to your Trash, with no password. To bring it back, use Put back in History. Emptying the Trash may still ask for your password."
+        case .finderOffering:
+            return "\(detail)\n\n\(finderText)\n\nOr allow Dustbunny once in System Settings, and it moves items like this without your password. Allowing it moves nothing by itself."
+        case .finder:
+            return "\(detail)\n\n\(finderText)"
+        }
+    }
+
+    private static let finderText = "Finder moves it and asks for your Mac's password; Dustbunny never sees the password. It stays in the Trash until you empty it. To bring it back, use Put Back in Finder's Trash: it needs the password too."
 
     var body: some View {
+        let on = helper.state == .on
         HStack(spacing: 10) {
-            Label(MoveCheck.protectedReason, systemImage: "lock.fill")
+            Label(on ? "macOS protects this. Dustbunny's helper can move it to the Trash without your password." : MoveCheck.protectedReason,
+                  systemImage: "lock.fill")
                 .font(.rounded(12, .semibold)).foregroundStyle(Theme.peach)
                 .fixedSize(horizontal: false, vertical: true)
-            Button("Remove with password…") { data = findData(); withData = false; asking = true }
+            Button(on ? "Move to Trash…" : "Remove with password…") {
+                Task {
+                    await helper.refresh()
+                    way = ProtectedNote.way(state: helper.state, takesIt: HelperRoute.target(finding.url) != nil,
+                                            reinstallAdvised: helper.reinstallAdvised)
+                    data = findData(); withData = false; asking = true
+                }
+            }
                 .buttonStyle(.borderless).font(.rounded(12, .semibold))
                 .disabled(model.cleaning)
-                .help("Finder moves it to the Trash and asks for your Mac's password. Dustbunny never sees it.")
+                .help(on ? "Dustbunny's helper moves it to the Trash. No password needed."
+                         : "Finder moves it to the Trash and asks for your Mac's password. Dustbunny never sees it.")
         }
         // Finder's password prompt doesn't name the item, so Dustbunny's confirm does.
         .confirmationDialog("Move \(finding.title) to the Trash?", isPresented: $asking) {
             Button("Move to Trash") { Task { await model.removeWithPassword(finding, data: withData ? data : []) } }
+            if case .finderOffering(let waiting) = way {
+                Button("Allow without a password…") {
+                    Task { if waiting { helper.openLoginItems() } else { await helper.turnOn() } }
+                }
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("\(finding.detail)\n\nFinder moves it and asks for your Mac's password; Dustbunny never sees the password. It stays in the Trash until you empty it. To bring it back, use Put Back in Finder's Trash: it needs the password too.\(data.isEmpty ? "" : "\n\nIts data: \(Wording.appData(data))\n\(Wording.fileList(data))")")
+            Text(ProtectedNote.message(way, detail: finding.detail) + (data.isEmpty ? "" : "\n\nIts data: \(Wording.appData(data))\n\(Wording.fileList(data))"))
         }
         .modifier(AppDataDialogBox(title: data.isEmpty ? nil : Wording.alsoMoveData(of: [finding.title]), isOn: $withData))
     }

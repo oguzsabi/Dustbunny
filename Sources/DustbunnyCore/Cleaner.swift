@@ -14,6 +14,21 @@ public struct FileManagerTrasher: Trasher {
     }
 }
 
+/// Puts one item from the Trash back where it was. Every check in `Cleaner.restore` runs before it's asked.
+public protocol PutBackMover: Sendable {
+    func putBack(_ from: URL, to: URL, fileID: UInt64) async throws
+}
+
+/// Put back as the person: makes the folder if it's gone, then moves the item.
+public struct FileManagerPutBack: PutBackMover {
+    public init() {}
+    public func putBack(_ from: URL, to: URL, fileID: UInt64) async throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: from, to: to)
+    }
+}
+
 public struct TrashRecord: Codable, Hashable, Sendable {
     public let title: String
     public let originalPath: String
@@ -235,8 +250,10 @@ public struct Cleaner: Sendable {
     }
 
     /// Puts everything from a session back where it was. Skips anything whose original spot is taken.
-    /// Only moves items that sit directly in one of `trashFolders`, back to places `pathGuard` allows.
-    public static func restore(_ session: CleanupSession, trashFolders: [URL], pathGuard: PathGuard) -> (restored: Int, failures: [Failure]) {
+    /// Only moves items that sit directly in one of `trashFolders`, back to places `pathGuard` allows. `mover` does
+    /// the move itself, after every check.
+    public static func restore(_ session: CleanupSession, trashFolders: [URL], pathGuard: PathGuard,
+                               mover: any PutBackMover = FileManagerPutBack()) async -> (restored: Int, failures: [Failure]) {
         let fm = FileManager.default
         let trashes = Set(trashFolders.map { PathGuard.resolve($0).path })
         var count = 0
@@ -272,8 +289,7 @@ public struct Cleaner: Sendable {
                 continue
             }
             do {
-                try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try fm.moveItem(at: from, to: to)
+                try await mover.putBack(from, to: to, fileID: id)
                 count += 1
             } catch {
                 let reason = fm.fileExists(atPath: from.path)

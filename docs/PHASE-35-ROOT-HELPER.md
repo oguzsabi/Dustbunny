@@ -5,11 +5,12 @@ maintainer says go.** No code exists yet.
 
 ## Resume here
 
-- **Stage:** step 3 done on 2026-12-18: `Helper.swift` (register, unregister, state, asking the helper, registering
-  again after an update), the "Without a password" card in Settings, and the hand check below, Q10 included (three
-  approvals). The switch does nothing useful yet: moving is step 4, Maintenance step 5.
-- **Next:** step 4 (moving and Put back through the helper), after the maintainer's go. The helper is on and allowed
-  on the maintainer's Mac; install new builds the updater's way, which keeps the approval.
+- **Stage:** step 4 code done on 2026-12-18 (go the same day): a protected item goes to the Trash through the helper
+  when it's on and takes the item, else through Finder as before; Put back sends items that belong to the system
+  account to the helper. The step 3 hand check, Q10 included, passed (results below).
+- **Next:** the maintainer's check by hand with a dummy root-owned app (commands in the session, one `sudo` to make
+  it, one to remove it): move it to the Trash through the helper, put it back from History; then step 5
+  (Maintenance) after a go. Install new builds the updater's way, which keeps the approval.
 - **Throwaway on the Mac now:** none. HelperProof and HelperProof2 are unregistered and removed. Left behind: a
   root-owned `/tmp/helperproof-control.txt` (gone at the next restart); five root-owned crash reports,
   `/Library/Logs/DiagnosticReports/HelperProofHelper-*.ips` (harmless; `sudo rm` them if wanted); launchd override
@@ -305,6 +306,7 @@ pill shows only while that is true.
 | `Sources/DustbunnyHelper/main.swift` | Checks it runs as root, signed with a Developer ID, inside Dustbunny.app; the ratchet; then listens with the client requirement | R1, R7 |
 | `Sources/DustbunnyHelperKit/HelperService.swift` | The requests one at a time, caller from the connection, log, quit when idle, its own app | R6, R8 |
 | `Sources/Dustbunny/Helper.swift` (new) | Register, unregister, status, calls, register again after an update | R1, R5, R9 |
+| `Sources/Dustbunny/HelperMoves.swift` (new, step 4) | The XPC client, `HelperRoute`, `HelperTrasher`, `HelperPutBack` | R2, R3, R9 |
 | `Sources/Dustbunny/HelperViews.swift` (new) | The "Without a password" card, one look per state, Q10's guided reinstall | R5 |
 | `Sources/Dustbunny/Monitor/ProcessOrigin.swift` | The root helper is "Part of Dustbunny" in the process lists; never a Quit button (it already had none) | Decisions |
 | `Sources/Dustbunny/AppModel.swift` | `HelperTrasher` when on, else `FinderTrasher`; Put back sends root-owned items to the helper | R2, R3, R9 |
@@ -397,7 +399,9 @@ refuse (that refusal has its own test). Each protection was broken once to see i
 | `HelperVersionTests` (the helper's version equals `VERSION`; versions compare as numbers) | Q9 |
 | `HelperModelTests.testStates`, `…testRegistersAgainAfterAnUpdate`, `…testOnlyTheSignedCopyInApplications`, `…testAFreshCopyIsAnotherCopy`, `…testTheSwitch`, `…testAnUnsignedCopyGetsNoAnswer` (step 3) | R5 |
 | `ProcessOriginTests.testTheRootHelperIsPartOfDustbunny` (step 3) | Decisions |
-| `…testNoFinderFallbackAfterASentRequest` (step 4) | R9 |
+| `HelperMovesTests` (9, step 4: through the helper, a refusal explained, `…testNoFinderFallbackAfterASentRequest`, Put back only for system items and in the helper's spelling, with the helper off, without an answer, which way, what the confirm says) | R2, R3, R5, R9 |
+| `SafeMoveTests.testWouldMoveSpellsThePathAsTheHelperTakesIt`, `…testWouldMoveRefusesWhatTheHelperRefuses` (step 4) | R6, R9 |
+| `CleanerFlowTests.testPutBackUsesTheGivenMoverAfterItsChecks` (step 4) | R3 |
 | `CleanerFlowTests`: Put back uses the given mover, with the same checks before it | R3 |
 
 `AuditAppTests.testAdminPromptsNameTheTask` stays, because the fallback stays. Each test is checked by breaking its
@@ -497,6 +501,30 @@ the real, signed Dustbunny being accepted by the helper (test programs have no D
     yet", where allowing again fails), until the helper answers, is turned off, or another copy is installed. If
     nothing asked the helper in the seconds before macOS took the approval back, the card can't tell, and shows "Not
     allowed in Login Items"; step 4 asks before each use, which narrows that.
+
+- 2026-12-18, maintainer: go for step 4.
+- 2026-12-18, **proposals from step 4, for the maintainer to confirm:**
+  - The way is decided twice: when the button is pressed (for the confirm's text) and again right before the move.
+    The helper is used only when it answers `version` at that moment (state "on") and the app's own run of the
+    helper's checks (`SafeMove.wouldMove`, the same code the helper runs, as the person) says it would take the
+    item; anything else goes through Finder as before. Pressing the button asks the helper, so it starts for a
+    moment.
+  - Once `moveToTrash` or `putBack` is sent, there is no other way: no answer within 60 s, and Dustbunny looks for
+    the item by its file number (where it was, then the Trash) and says what it found. A refusal is shown with its
+    reason; the person can then drag it in Finder.
+  - The path sent is spelled as macOS names the opened folder (`wouldMove` returns it), so a finding spelled
+    another way still goes through the helper. Put back sends the destination with its folder's real path and
+    never asks the helper when that folder is gone.
+  - Put back: an item in the Trash owned by the system account goes to the helper when it's on. With the helper
+    off it's tried as the person first, as before; refused, the message says to turn the helper on or drag it back
+    in Finder. Everything else moves as the person, as before. `Cleaner.restore` is now async and takes the mover;
+    its checks are unchanged and run first.
+  - The protected note reads "macOS protects this. Dustbunny's helper can move it to the Trash without your
+    password." with a "Move to Trash…" button while the helper is on; the confirm says no password is needed, that
+    History can put it back, and that emptying the Trash may still ask for the password. While it's off or waiting
+    for approval, and would take the item, the confirm adds "Allow without a password…" (turn on, or open Login
+    Items). Not offered when macOS's record needs a fresh copy (Q10), nor for items the helper would refuse.
+  - The card's fresh-copy advice also shows while waiting for approval, worded "If you haven't already".
 
 ## Questions
 

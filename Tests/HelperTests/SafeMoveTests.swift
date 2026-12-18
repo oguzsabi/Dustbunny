@@ -29,6 +29,35 @@ final class SafeMoveTests: XCTestCase {
         }
     }
 
+    /// The app asks first, as the person: the same checks, nothing moves, and the path comes back spelled the way the
+    /// helper takes it, so a finding spelled another way still goes through the helper.
+    func testWouldMoveSpellsThePathAsTheHelperTakesIt() throws {
+        let app = try world.app("iMovie.app")
+        let id = try XCTUnwrap(world.id(app))
+        let odd = URL(fileURLWithPath: world.apps.deletingLastPathComponent().path + "/"
+                      + world.apps.lastPathComponent.uppercased() + "/./iMovie.app")
+        XCTAssertEqual(toTrash(odd, id: id), .failure(.oddPath), "the helper itself takes only the exact spelling")
+        let target = try world.mover.wouldMove(odd).get()
+        XCTAssertEqual(target, SafeMove.Target(path: app.path, device: id.device, fileNumber: id.fileNumber))
+        XCTAssertTrue(world.exists(app), "asking moves nothing")
+        XCTAssertEqual(world.mover.toTrash(target.path, device: target.device, fileNumber: target.fileNumber,
+                                           trashName: "iMovie.app").refusal, nil)
+    }
+
+    /// What the helper would refuse, the app hears before sending: then Finder asks, as before.
+    func testWouldMoveRefusesWhatTheHelperRefuses() throws {
+        let app = try world.app("iMovie.app")
+        let loose = try world.file(world.apps.appendingPathComponent("notes.txt"))
+        XCTAssertEqual(world.mover.wouldMove(loose).refusal, .notWholeApp)
+        XCTAssertEqual(world.mover.wouldMove(world.apps.appendingPathComponent("Gone.app")).refusal, .gone)
+        let standard = try HelperWorld(admin: false)
+        defer { standard.remove() }
+        XCTAssertEqual(standard.mover.wouldMove(try standard.app("iMovie.app")).refusal, .notAdmin)
+        try FileManager.default.removeItem(at: world.trash)
+        XCTAssertEqual(world.mover.wouldMove(app).refusal, .trashUnusable)
+        XCTAssertTrue(world.exists(app))
+    }
+
     func testMovesIntoTheTrashAndKeepsTheFileNumber() throws {
         let app = try world.app("iMovie.app")
         let before = try XCTUnwrap(world.id(app))

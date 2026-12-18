@@ -197,7 +197,7 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: blob.path))
         XCTAssertEqual(try fm.contentsOfDirectory(atPath: trash.path).count, 1)
 
-        let result = Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
+        let result = await Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
         XCTAssertEqual(result.restored, 1)
         XCTAssertTrue(fm.fileExists(atPath: blob.path))
     }
@@ -225,7 +225,7 @@ final class CoreTests: XCTestCase {
         let f = Finding(ruleID: "x", area: .junk, url: dir, title: "Big", detail: "", bytes: 1, safety: .safe)
         let session = await Cleaner(pathGuard: pathGuard, trasher: FakeTrasher(trashDir: trash)).clean([f])
         try file("Library/Caches/com.example.Big/new", bytes: 10)
-        let result = Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
+        let result = await Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
         XCTAssertEqual(result.restored, 0)
         XCTAssertEqual(result.failures.count, 1)
         XCTAssertTrue(fm.fileExists(atPath: dir.appendingPathComponent("new").path))
@@ -246,7 +246,7 @@ final class CoreTests: XCTestCase {
         let protectedDest = TrashRecord(title: "d", originalPath: home.appendingPathComponent(".ssh/authorized_keys").path,
                                         trashedPath: inTrash.path, bytes: 1, fileID: Cleaner.fileID(inTrash.path))
         let session = CleanupSession(id: UUID(), date: Date(), records: records + [protectedDest], failures: [], restored: false)
-        let result = Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
+        let result = await Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
         XCTAssertEqual(result.restored, 0)
         XCTAssertEqual(result.failures.count, 4)
         XCTAssertTrue(fm.fileExists(atPath: secret.path))
@@ -267,7 +267,7 @@ final class CoreTests: XCTestCase {
         // The Trash is emptied, then something else lands under the same name.
         try fm.removeItem(atPath: landed)
         try file(URL(fileURLWithPath: landed).lastPathComponent + "/other", bytes: 10, in: trash)
-        let result = Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
+        let result = await Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
         XCTAssertEqual(result.restored, 0)
         XCTAssertTrue(fm.fileExists(atPath: landed + "/other"))
         XCTAssertFalse(fm.fileExists(atPath: blob.path))
@@ -284,7 +284,8 @@ final class CoreTests: XCTestCase {
         let session = await Cleaner(pathGuard: pathGuard, trasher: FakeTrasher(trashDir: trash)).clean(Array(picks.prefix(3)))
         XCTAssertEqual(session.records.count, 2)
         XCTAssertEqual(session.failures, [], "the child went with its folder")
-        XCTAssertEqual(Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard).restored, 2)
+        let back = await Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
+        XCTAssertEqual(back.restored, 2)
         XCTAssertTrue(fm.fileExists(atPath: child.path))
     }
 
@@ -318,7 +319,8 @@ final class CoreTests: XCTestCase {
         let r = TrashRecord(title: "IMG", originalPath: lib.appendingPathComponent("IMG.heic").path, trashedPath: inTrash.path, bytes: 10,
                             fileID: Cleaner.fileID(inTrash.path))
         let session = CleanupSession(id: UUID(), date: Date(), records: [r], failures: [], restored: false)
-        XCTAssertEqual(Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard).restored, 1)
+        let back = await Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
+        XCTAssertEqual(back.restored, 1)
     }
 
     func testOldHistoryWithoutAFileIDIsNotPutBackBlindly() async throws {
@@ -326,7 +328,7 @@ final class CoreTests: XCTestCase {
         let inTrash = try file("report.pdf", bytes: 10, in: trash)
         let r = TrashRecord(title: "report", originalPath: home.appendingPathComponent("Downloads/report.pdf").path,
                             trashedPath: inTrash.path, bytes: 10)
-        let result = Cleaner.restore(CleanupSession(id: UUID(), date: Date(), records: [r], failures: [], restored: false),
+        let result = await Cleaner.restore(CleanupSession(id: UUID(), date: Date(), records: [r], failures: [], restored: false),
                                      trashFolders: [trash], pathGuard: pathGuard)
         XCTAssertEqual(result.restored, 0)
         XCTAssertTrue(fm.fileExists(atPath: inTrash.path))
@@ -401,7 +403,7 @@ final class CoreTests: XCTestCase {
         let fs = [a, b].map { Finding(ruleID: "x", area: .junk, url: $0.deletingLastPathComponent(), title: $0.deletingLastPathComponent().lastPathComponent, detail: "", bytes: 1, safety: .safe) }
         let session = await Cleaner(pathGuard: pathGuard, trasher: FakeTrasher(trashDir: trash)).clean(fs)
         try file("Library/Caches/com.example.B/new", bytes: 10)   // B's spot is taken now
-        let result = Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
+        let result = await Cleaner.restore(session, trashFolders: [trash], pathGuard: pathGuard)
         XCTAssertEqual(result.restored, 1)
         let left = Cleaner.remaining(session, failures: result.failures)
         XCTAssertFalse(left.restored)
