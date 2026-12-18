@@ -53,7 +53,9 @@ The README makes promises to users. Code that breaks one is a bug, whatever else
 - **Apps must be closed** before their data is moved; the check runs again right before the move.
 - **No shell with user text.** Cleaning never uses `rm` or a shell. `Process` only with fixed executable paths and
   argument arrays. Admin tasks are a fixed list run through macOS's own password dialog; Dustbunny never sees a
-  password.
+  password. When the person has allowed the optional root helper (phase 35), it runs its own fixed list instead
+  (`AdminTask`: Flush DNS, Spotlight, Free memory) with fixed programs and arguments and no shell; Time Machine
+  snapshots keep the password dialog. Widening either list needs the maintainer's yes.
 - **Permanent actions** (deleting simulators, Time Machine snapshots, emptying the Trash) get their own confirm that
   says they can't be undone.
 - **It doesn't read user content**, except to compare duplicates and recognise similar images, on the Mac, with

@@ -294,4 +294,14 @@ final class UninstallDataTests: XCTestCase {
         XCTAssertTrue(model.items(in: .leftovers).isEmpty)
         XCTAssertTrue(model.selected.isEmpty)
     }
+
+    /// Only Dustbunny itself is hidden from the Uninstaller, by its exact bundle ID: another app with "dustbunny" in
+    /// its ID is listed (found in phase 35's hand check, 2026-12-18).
+    func testOnlyDustbunnyItselfIsHidden() {
+        XCTAssertFalse(UninstallerModel.listed("com.oguzsabitay.dustbunny", own: "com.oguzsabitay.dustbunny"))
+        XCTAssertFalse(UninstallerModel.listed("com.oguzsabitay.Dustbunny", own: "com.example.test-host"))
+        XCTAssertTrue(UninstallerModel.listed("com.example.dustbunny-test", own: "com.oguzsabitay.dustbunny"))
+        XCTAssertTrue(UninstallerModel.listed("com.example.cleanup-test", own: "com.oguzsabitay.dustbunny"))
+        XCTAssertFalse(UninstallerModel.listed("com.apple.Safari", own: "com.oguzsabitay.dustbunny"))
+    }
 }

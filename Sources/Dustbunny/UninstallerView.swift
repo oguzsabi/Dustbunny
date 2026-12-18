@@ -16,6 +16,15 @@ final class UninstallerModel {
     /// Sizes are all in; until then the list stays in name order so rows don't jump under the pointer.
     var measured = false
 
+    /// Whether the Uninstaller offers the app: not macOS's own (unless it can go), and not Dustbunny itself, by its
+    /// exact bundle ID. Another developer's app with "dustbunny" in its ID is listed like any other (code review,
+    /// 2026-12-18).
+    nonisolated static func listed(_ bundleID: String, own: String = Bundle.main.bundleIdentifier ?? CLI.domain) -> Bool {
+        let id = bundleID.lowercased()
+        return (!AppTraces.isApple(id) || AppTraces.removableApple.contains(bundleID))
+            && id != own.lowercased() && id != CLI.domain
+    }
+
     /// Without Full Disk Access, measuring other apps' containers makes macOS ask, so their size stays unknown.
     func load(folders: [URL], home: URL, fullDiskAccess: Bool) {
         guard !loading else { return }
@@ -23,10 +32,7 @@ final class UninstallerModel {
         measured = false
         Task {
             let all = await Task.detached(priority: .userInitiated) { AppTraces.installedApps(in: folders) }.value
-            let found = all.filter {
-                let id = $0.bundleID.lowercased()
-                return (!AppTraces.isApple(id) || AppTraces.removableApple.contains($0.bundleID)) && !id.contains("dustbunny")
-            }
+            let found = all.filter { UninstallerModel.listed($0.bundleID) }
             installed = all
             apps = found
             loading = false
