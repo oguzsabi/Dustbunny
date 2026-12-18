@@ -44,6 +44,7 @@ struct HelperWorld {
     var mover: SafeMove {
         var m = SafeMove(policy: policy)
         m.now = { Date(timeIntervalSince1970: 1_800_000_000) }
+        m.holding = root.appendingPathComponent("Put back").path
         return m
     }
 

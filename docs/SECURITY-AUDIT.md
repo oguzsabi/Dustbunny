@@ -149,9 +149,10 @@ protected items move without a password, so it's held to these rules, each with 
   race on the person's own Trash during Put back, could leave the person's item in it. That's root without the
   password. Now `~/Applications` counts only when it opens as a real folder with no link on the way and macOS spells
   it exactly `home/Applications`. Test: `HelperServiceTests.testALinkedOwnApplicationsFolderIsLeftOut` (fails
-  without the fix). Still open (Q14): Put back checks the Trash item by path before the rename, so a swap in the
-  person's own Trash can put another item at the destination; without the link that's only places the person can
-  already write.
+  without the fix). Put back also checked the Trash item by path before renaming it, so a swap in the person's own
+  Trash could put another item at the destination. Now the item first goes into a folder only the helper can change,
+  is checked there, and only then moves to its place (Q14 A). Tests:
+  `PutBackPolicyTests.testASwappedItemNeverReachesThePlace`, `testAnOpenHoldingFolderIsRefused`.
 - **Its own logs.** Every request is logged with its operation, the caller's user ID and the result.
 - **Incident, 2026-12-18:** during step 5 a mutation check reached macOS's real admin password dialog through a test
   that hadn't stubbed it; with the password typed, Flush DNS, a Spotlight rebuild and `purge` ran on the

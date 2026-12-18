@@ -15,8 +15,8 @@ maintainer says go.** No code exists yet.
 - **Step 6:** docs done; `/deep-test` done (above, Q11 to Q13 open); `/code-review` done (4 fixed in b8c2f68; Q11,
   Q12, the AGENTS.md admin-task rule and the Uninstaller's name match left for the maintainer); `/simplify` done
   (81a1a87); `/security-review` found one: a linked `~/Applications` made any folder an Applications folder for the
-  helper. Fixed (see SECURITY-AUDIT). Q14 (Put back's check by path) open. Next: install, then step 7 on the
-  maintainer's go.
+  helper. Fixed (see SECURITY-AUDIT). Q11 to Q14 decided (A each) and done. Next: step 7 (release rehearsal) on
+  the maintainer's go, with Q13's check.
 - **Incident, 2026-12-18:** a mutation check made the code skip the helper while a test hadn't stubbed the password
   dialog, so macOS's real dialog came up three times ("a script started by xctest") and, with the password typed,
   ran Flush DNS, `mdutil -E /` and `purge` on the maintainer's Mac. Snapshots were not touched (no `tmutil` run).
@@ -78,6 +78,21 @@ restored and checked with `cmp`.
   Put back tells root-owned items by `lstat` in the Trash; both may fail without Full Disk Access.
   - **A (Recommended):** check by hand in the release rehearsal with Full Disk Access off; fix if it fails.
   - **B:** change it now to look at the exact names the app chose.
+- **Q14. Put back checks the Trash item by path (security review).** The person's program can swap another item in
+  under the Trash name between the check and the rename.
+  - **A (Recommended):** hold the item in a folder only the helper can change, check it there, then move it.
+  - **B:** leave it; with `~/Applications` no longer followed, the places are ones the person can already write.
+
+**Decided by the maintainer, 2026-12-18: Q11 A, Q12 A, Q13 A, Q14 A.**
+- Q11: done. The helper is registered again after an update only from an administrator's account
+  (`HelperModel.needsRegisteringAgain(…, isAdmin:)`; `HelperModelTests`).
+- Q12: left as it is, noted under "Known, not changed".
+- Q13: for the release rehearsal: Put back and a lost reply, with Full Disk Access off.
+- Q14: done. `SafeMove.putBack` moves the item into `/Library/Application Support/Dustbunny/Put back` (the helper's,
+  `0700`, opened without following links), checks it again there, then moves it to its place; anything else goes
+  back to the Trash, under another name if its own was taken. `PutBackPolicyTests.testASwappedItemNeverReachesThePlace`
+  and `testAnOpenHoldingFolderIsRefused`. Mutation checks: 4 of 4 caught, and Q11's 1 of 1. If the helper stopped
+  between the two moves, the item would wait in that folder; nothing takes it out yet (noted).
 
 ## Hand check (step 3), 2026-12-18
 

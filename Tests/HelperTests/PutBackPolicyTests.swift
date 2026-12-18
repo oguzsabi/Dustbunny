@@ -83,11 +83,49 @@ final class PutBackPolicyTests: XCTestCase {
         XCTAssertEqual(mover.putBack(landed.path, to: app.path, fileNumber: number), .changed)
         XCTAssertFalse(world.exists(app), "what arrived went back to the Trash")
         XCTAssertTrue(world.exists(landed))
-        // And if it can't go back, that is said plainly.
-        try FileManager.default.removeItem(at: landed)
-        try FileManager.default.moveItem(at: world.elsewhere.appendingPathComponent("real.app"), to: landed)
-        mover.afterRename = { _ = try? w.app(landed.lastPathComponent, in: w.trash) }
-        XCTAssertEqual(mover.putBack(landed.path, to: app.path, fileNumber: number), .swappedAndStuck)
+    }
+
+    /// The attack from the security review (Q14): the person's program swaps its own item in under the Trash name
+    /// right after the check, and fills the name again once the helper took it, so nothing can go back there. The
+    /// helper holds the item where only it reaches, sees it isn't the one, and the program's item goes back to the
+    /// Trash under another name: it never reaches the destination, not even for a moment.
+    func testASwappedItemNeverReachesThePlace() throws {
+        let (app, landed, number) = try trashedApp()
+        let w: HelperWorld = world, theirs = world.elsewhere.appendingPathComponent("theirs.app")
+        try w.app("theirs.app", in: w.elsewhere)
+        var mover = w.mover
+        let arrivedAtThePlace = Flag()
+        mover.beforeRename = {
+            try? FileManager.default.moveItem(at: landed, to: w.elsewhere.appendingPathComponent("real.app"))
+            try? FileManager.default.moveItem(at: theirs, to: landed)
+        }
+        mover.afterRename = {
+            if FileManager.default.fileExists(atPath: app.path) { arrivedAtThePlace.set() }
+            _ = try? w.app(landed.lastPathComponent, in: w.trash)
+        }
+        XCTAssertEqual(mover.putBack(landed.path, to: app.path, fileNumber: number), .changed)
+        XCTAssertFalse(world.exists(app), "nothing at the place")
+        XCTAssertFalse(arrivedAtThePlace.value, "not even between the moves")
+        let inTrash = try FileManager.default.contentsOfDirectory(atPath: world.trash.path)
+        XCTAssertEqual(inTrash.count, 2, "the refill under the name, and the program's item under another: \(inTrash)")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: world.root.appendingPathComponent("Put back").path), [],
+                       "nothing left where the helper holds items")
+    }
+
+    /// The holding folder must be the helper's alone: one others can open, or a link, stops Put back.
+    func testAnOpenHoldingFolderIsRefused() throws {
+        let (app, landed, number) = try trashedApp()
+        var mover = world.mover
+        try FileManager.default.createDirectory(atPath: mover.holding, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o755])
+        XCTAssertEqual(mover.putBack(landed.path, to: app.path, fileNumber: number), .failed)
+        let target = world.elsewhere.appendingPathComponent("held")
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        mover.holding = world.root.appendingPathComponent("linked").path
+        try FileManager.default.createSymbolicLink(atPath: mover.holding, withDestinationPath: target.path)
+        XCTAssertEqual(mover.putBack(landed.path, to: app.path, fileNumber: number), .failed)
+        XCTAssertTrue(world.exists(landed), "still in the Trash")
+        XCTAssertFalse(world.exists(app))
     }
 
     func testNoFoldersAreMade() throws {
@@ -115,4 +153,12 @@ final class PutBackPolicyTests: XCTestCase {
             XCTAssertTrue(world.exists(landed))
         }
     }
+}
+
+/// Set from a test's hook, read after.
+final class Flag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = false
+    func set() { lock.withLock { on = true } }
+    var value: Bool { lock.withLock { on } }
 }

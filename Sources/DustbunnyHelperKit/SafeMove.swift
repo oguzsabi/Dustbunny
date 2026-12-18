@@ -18,6 +18,9 @@ public struct SafeMove: Sendable {
     /// take its place in that moment.
     var beforeRename: (@Sendable () -> Void)? = nil
     var afterRename: (@Sendable () -> Void)? = nil
+    /// Where Put back holds an item while checking it: a folder only the helper can change, on the home's volume,
+    /// made when needed inside the helper's own folder. Tests use their own.
+    public var holding = "/Library/Application Support/Dustbunny/Put back"
 
     private static let renameFlags = UInt32(RENAME_EXCL | RENAME_NOFOLLOW_ANY)
 
@@ -140,20 +143,62 @@ public struct SafeMove: Sendable {
         guard let folder = SafeMove.path(of: folderFD), folder + "/" + name == originalPath else { return .oddPath }
         if let refusal = policy.checkPutBack(trashed: trashed, item: item, fileNumber: fileNumber,
                                              destination: destination) { return refusal }
+        let holdingFD = openHolding()
+        guard holdingFD >= 0 else { return .failed }
+        defer { close(holdingFD) }
         beforeRename?()
 
-        if renameatx_np(AT_FDCWD, trashedPath, folderFD, name, SafeMove.renameFlags) != 0 {
-            if errno == EEXIST { return .destinationTaken }
+        // The person's Trash is theirs, so whatever sits under that name can change between the check above and a
+        // rename by path. The item first goes where only the helper can reach it, is checked again as it is there,
+        // and only then goes to its place: something swapped in never reaches the destination (security review,
+        // 2026-12-18, Q14 A).
+        let held = UUID().uuidString
+        if renameatx_np(AT_FDCWD, trashedPath, holdingFD, held, SafeMove.renameFlags) != 0 {
             return SafeMove.refusal(errno, missing: .gone)
         }
         afterRename?()
-        var back = stat()
-        guard fstatat(folderFD, name, &back, AT_SYMLINK_NOFOLLOW) == 0, back.st_dev == item.st_dev,
-              back.st_ino == item.st_ino else {
-            let undone = renameatx_np(folderFD, name, AT_FDCWD, trashedPath, SafeMove.renameFlags) == 0
-            return undone ? .changed : .swappedAndStuck
+        var there = stat()
+        let refusal: HelperRefusal?
+        if fstatat(holdingFD, held, &there, AT_SYMLINK_NOFOLLOW) != 0 {
+            refusal = .failed
+        } else if there.st_dev != item.st_dev || there.st_ino != item.st_ino {
+            refusal = .changed
+        } else if let changed = policy.checkPutBack(trashed: trashed, item: there, fileNumber: fileNumber,
+                                                    destination: destination) {
+            refusal = changed
+        } else if renameatx_np(holdingFD, held, folderFD, name, SafeMove.renameFlags) != 0 {
+            refusal = errno == EEXIST ? .destinationTaken : SafeMove.refusal(errno, missing: .gone)
+        } else {
+            return nil
         }
-        return nil
+        return sendBack(holdingFD, held, to: trashed) ? refusal : .swappedAndStuck
+    }
+
+    /// The holding folder, made if missing: it must be a real folder of the helper's own that nobody else can open.
+    private func openHolding() -> Int32 {
+        let url = URL(fileURLWithPath: holding)
+        let parentFD = open(url.deletingLastPathComponent().path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+        guard parentFD >= 0 else { return -1 }
+        defer { close(parentFD) }
+        if mkdirat(parentFD, url.lastPathComponent, 0o700) != 0, errno != EEXIST { return -1 }
+        let fd = openat(parentFD, url.lastPathComponent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return -1 }
+        var st = stat()
+        guard fstat(fd, &st) == 0, st.st_uid == geteuid(), st.st_mode & 0o077 == 0 else { close(fd); return -1 }
+        return fd
+    }
+
+    /// Back to the Trash from the holding folder: under its name, or with the time added, or a name nobody can
+    /// guess if something took those. False if it can't leave (it then stays where only the helper reaches it).
+    private func sendBack(_ holdingFD: Int32, _ held: String, to trashed: URL) -> Bool {
+        let folder = trashed.deletingLastPathComponent().path, name = trashed.lastPathComponent
+        let ext = (name as NSString).pathExtension, stem = (name as NSString).deletingPathExtension
+        let unguessable = "\(stem) \(UUID().uuidString.prefix(8))" + (ext.isEmpty ? "" : "." + ext)
+        for candidate in [name, HelperPolicy.timedName(name, at: now()), unguessable] where HelperPolicy.isPlainName(candidate) {
+            if renameatx_np(holdingFD, held, AT_FDCWD, folder + "/" + candidate, SafeMove.renameFlags) == 0 { return true }
+            guard errno == EEXIST else { return false }
+        }
+        return false
     }
 
     /// The path macOS has for an open folder, or nil.

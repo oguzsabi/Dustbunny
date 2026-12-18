@@ -118,11 +118,16 @@ final class HelperModel {
     }
 
     /// Registered by another build of Dustbunny (an update, or a build installed by hand): register again, so macOS
-    /// uses this build's helper and plist.
+    /// uses this build's helper and plist. Only from an administrator's account: the helper is the whole Mac's, and
+    /// the build is remembered per account, so another account would otherwise register it again after every update
+    /// (Q11 A, 2026-12-18).
     nonisolated static func needsRegisteringAgain(status: SMAppService.Status, registeredBuild: String?,
-                                                  currentBuild: String) -> Bool {
-        (status == .enabled || status == .requiresApproval) && registeredBuild != currentBuild
+                                                  currentBuild: String, isAdmin: Bool) -> Bool {
+        isAdmin && (status == .enabled || status == .requiresApproval) && registeredBuild != currentBuild
     }
+
+    /// Whether this account is an administrator, read when asked (group membership can change).
+    private var isAdmin: Bool { Person.lookup(uid: getuid())?.isAdmin ?? false }
 
     /// Whether this copy carries a Developer ID the helper accepts. The running app's signature can't change, so
     /// it's checked once.
@@ -138,7 +143,7 @@ final class HelperModel {
     func launched() {
         guard !busy, unavailable == nil,
               HelperModel.needsRegisteringAgain(status: service.status, registeredBuild: defaults.string(forKey: HelperModel.registeredBuildKey),
-                                                currentBuild: currentBuild) else { return }
+                                                currentBuild: currentBuild, isAdmin: isAdmin) else { return }
         busy = true
         Task {
             await registerAgain()
@@ -164,13 +169,13 @@ final class HelperModel {
         let why = unavailable
         if why == nil, HelperModel.needsRegisteringAgain(status: service.status,
                                                          registeredBuild: defaults.string(forKey: HelperModel.registeredBuildKey),
-                                                         currentBuild: currentBuild) {
+                                                         currentBuild: currentBuild, isAdmin: isAdmin) {
             await registerAgain()
         }
         state = HelperModel.decide(unavailable: why, status: service.status, answer: nil, stoppedBefore: stoppedBefore)
         guard state == .checking else { return }
         var answer = await HelperModel.askAllowingAColdStart { await HelperModel.ask() }
-        if case .answered(let version, _) = answer, version != helperProtocolVersion {
+        if case .answered(let version, _) = answer, version != helperProtocolVersion, isAdmin {
             await registerAgain()
             answer = await HelperModel.askAllowingAColdStart { await HelperModel.ask() }
         }

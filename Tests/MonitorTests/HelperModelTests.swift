@@ -47,12 +47,15 @@ final class HelperModelTests: XCTestCase {
     /// U4: after an update the helper is registered again, so macOS uses the new build's program; nothing is
     /// registered that the person didn't turn on.
     func testRegistersAgainAfterAnUpdate() {
-        XCTAssertTrue(M.needsRegisteringAgain(status: .enabled, registeredBuild: "1", currentBuild: "2"))
-        XCTAssertTrue(M.needsRegisteringAgain(status: .requiresApproval, registeredBuild: "1", currentBuild: "2"))
-        XCTAssertTrue(M.needsRegisteringAgain(status: .enabled, registeredBuild: nil, currentBuild: "2"))
-        XCTAssertFalse(M.needsRegisteringAgain(status: .enabled, registeredBuild: "2", currentBuild: "2"))
-        XCTAssertFalse(M.needsRegisteringAgain(status: .notRegistered, registeredBuild: "1", currentBuild: "2"))
-        XCTAssertFalse(M.needsRegisteringAgain(status: .notFound, registeredBuild: nil, currentBuild: "2"))
+        XCTAssertTrue(M.needsRegisteringAgain(status: .enabled, registeredBuild: "1", currentBuild: "2", isAdmin: true))
+        XCTAssertTrue(M.needsRegisteringAgain(status: .requiresApproval, registeredBuild: "1", currentBuild: "2", isAdmin: true))
+        XCTAssertTrue(M.needsRegisteringAgain(status: .enabled, registeredBuild: nil, currentBuild: "2", isAdmin: true))
+        XCTAssertFalse(M.needsRegisteringAgain(status: .enabled, registeredBuild: "2", currentBuild: "2", isAdmin: true))
+        XCTAssertFalse(M.needsRegisteringAgain(status: .notRegistered, registeredBuild: "1", currentBuild: "2", isAdmin: true))
+        XCTAssertFalse(M.needsRegisteringAgain(status: .notFound, registeredBuild: nil, currentBuild: "2", isAdmin: true))
+        // Q11 A: another account that isn't an administrator never registers the whole Mac's helper again.
+        XCTAssertFalse(M.needsRegisteringAgain(status: .enabled, registeredBuild: nil, currentBuild: "2", isAdmin: false))
+        XCTAssertFalse(M.needsRegisteringAgain(status: .requiresApproval, registeredBuild: "1", currentBuild: "2", isAdmin: false))
     }
 
     /// The fresh-copy advice stays, whatever copy is installed, until the helper answers: a copy replaced in place
