@@ -55,7 +55,18 @@ final class HelperModelTests: XCTestCase {
         XCTAssertFalse(M.needsRegisteringAgain(status: .notFound, registeredBuild: nil, currentBuild: "2"))
     }
 
-    /// A fresh copy is a new item on disk, even of the same build: that's what ends the reinstall advice.
+    /// The fresh-copy advice stays, whatever copy is installed, until the helper answers: a copy replaced in place
+    /// kept macOS's broken record in the step 3 hand check (2026-12-18).
+    func testTheReinstallAdviceStaysUntilTheHelperAnswers() {
+        XCTAssertFalse(M.reinstallStillAdvised(flagged: false, answer: nil))
+        XCTAssertTrue(M.reinstallStillAdvised(flagged: true, answer: nil), "off, or not allowed yet")
+        XCTAssertTrue(M.reinstallStillAdvised(flagged: true, answer: .noAnswer), "still refused")
+        XCTAssertFalse(M.reinstallStillAdvised(flagged: true, answer: .answered(version: helperProtocolVersion, refusal: .none)),
+                       "answering again: done")
+    }
+
+    /// A fresh copy is a new item on disk, even of the same build: that's what tells a stopped helper's record from
+    /// another copy's.
     func testAFreshCopyIsAnotherCopy() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("helper-copy-\(UUID().uuidString)")
         let app = dir.appendingPathComponent("Dustbunny.app")

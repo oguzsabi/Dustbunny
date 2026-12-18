@@ -5,13 +5,11 @@ maintainer says go.** No code exists yet.
 
 ## Resume here
 
-- **Stage:** step 3 code done on 2026-12-17 (go and the step 1 and 2 proposals confirmed the same day): `Helper.swift`
-  (register, unregister, state, asking the helper, registering again after an update) and the "Without a password"
-  card in Settings. The switch does nothing useful yet: moving is step 4, Maintenance step 5.
-- **Next:** the maintainer's check by hand, in this order: turn on and allow (approval 1); the Login Items entry and
-  the notification; off and on in the app, off in System Settings; install a new build the updater's way, still on
-  with no new approval; then, after a separate yes, the Q10 check (swap the helper, follow the card, install a
-  fresh copy, allow again: approval 2). Results go below and in the Status log.
+- **Stage:** step 3 done on 2026-12-18: `Helper.swift` (register, unregister, state, asking the helper, registering
+  again after an update), the "Without a password" card in Settings, and the hand check below, Q10 included (three
+  approvals). The switch does nothing useful yet: moving is step 4, Maintenance step 5.
+- **Next:** step 4 (moving and Put back through the helper), after the maintainer's go. The helper is on and allowed
+  on the maintainer's Mac; install new builds the updater's way, which keeps the approval.
 - **Throwaway on the Mac now:** none. HelperProof and HelperProof2 are unregistered and removed. Left behind: a
   root-owned `/tmp/helperproof-control.txt` (gone at the next restart); five root-owned crash reports,
   `/Library/Logs/DiagnosticReports/HelperProofHelper-*.ips` (harmless; `sudo rm` them if wanted); launchd override
@@ -26,12 +24,14 @@ maintainer says go.** No code exists yet.
 | Check | Result |
 |---|---|
 | Turn on, allow in Login Items (approval 1, by the maintainer) | Card: "On. An administrator allowed it." The helper ran as root under launchd: its log says "serving version 2.3.0", two `version` requests from uid 501, result `none`, then "idle, quitting" 10 s later (launchd: not running, last exit code 0). `/Library/Application Support/Dustbunny/helper-version` made, root:admin, `-rw-r--r--`, `2003000`. No revoke or "disallowed" from Background Task Management |
-| Login Items entry and notification | Pending: the maintainer's look |
 | Off and on in the app (by the agent, through the card's switch) | Off: launchd dropped the helper. On again: straight to "On" with **no new approval** (macOS kept it), and the helper answered at once. "Open at login" unchanged (on) |
 | Off in System Settings, then on again there (the maintainer) | The card showed "Allow Dustbunny in Login Items to finish" with the switch still on. The maintainer: "if not on, it should be off in Dustbunny too." Changed: the switch is on only while macOS has the helper allowed and not stopped; "Not allowed in Login Items" and its button show below an off switch |
 | Login Items entry and notification (the maintainer) | No notification appeared when it was turned off or on after the first approval |
 | A new build installed the updater's way, still on with no new approval | Passed: build 202612180121 put in place with `FileManager.replaceItemAt`, as `UpdateInstaller` does, the old copy to the Trash. At launch the app registered the helper again (Background Task Management: `registerLaunchItem`, still `allowed`); launchd lists it with the new bundle version; Settings showed "On" and the helper answered as root. No approval asked |
-| Q10: swap the helper, follow the card, fresh copy, allow again (approval 2, separate yes) | Pending |
+| Q10: swap the helper, follow the card (by the agent, with the maintainer's yes) | Apple's `true` put in the helper's slot: refused at launch (Launch Constraint Violation), approval taken back ("executable doesn't have a Team ID"). "Open at login" went off with it: the app and its helper share one Login Items entry. After a restart the card showed "macOS turned Dustbunny's helper off…" with the switch off and both buttons; "Turn the helper off" unregistered it and showed the fresh-copy advice |
+| Q10: a fresh copy put in place the updater's way, turn on, allow (approval 2) | **Not enough.** Turned on: a new registration, but the same Background Task Management item (same UUID, still no team ID). After the allow, launchd spawned the genuine helper every 10 s and it failed each time ("Could not find and/or execute program… No such process", exit 78). The card showed the stopped help again. Changed: the fresh-copy advice no longer ends when the copy on disk changes; it stays until the helper answers, and both texts say to wait a few seconds after the Trash |
+| Q10: the card's own sequence: turn off, quit, Dustbunny to the Trash, wait 15 s, copy in, turn on, allow (approval 3) | **Passed.** A new item (new UUID). After the allow the helper ran as root and answered ("serving version 2.3.0", `version` from uid 501: `none`); the card showed "On. An administrator allowed it." So the Q10 text is right, and an in-place replacement (updater, drag-over, likely `brew upgrade`) fixes nothing once macOS has stopped a changed helper. Untested: `brew reinstall`, which removes the app first |
+| An open Settings window after a change in System Settings | Checks again when Dustbunny becomes active (proven from the helper's log). Earlier it seemed not to, but Dustbunny was already frontmost then, so no activation happened |
 
 ## Proof results, rerun (step 0, U3), 2026-12-17
 
@@ -489,6 +489,8 @@ the real, signed Dustbunny being accepted by the helper (test programs have no D
   - At launch the app registers the helper again only when it was on and the build changed; it starts nothing.
     The helper is asked (which starts it for a moment) only while Settings is open, and later before each use.
   - Turning it on opens Login Items when macOS asks for approval.
+  - Changed after the Q10 check (2026-12-18): the fresh-copy advice is kept, whatever copy is installed, until the
+    helper answers again (`reinstallStillAdvised`), because a copy replaced in place keeps macOS's broken record.
   - Changed after the hand check (maintainer, 2026-12-18): the switch shows on only while macOS has the helper
     allowed and it isn't stopped. Once a copy of Dustbunny found its helper allowed but silent, the card keeps the
     "macOS turned it off" help even after macOS takes the approval back (which otherwise looks like "not allowed

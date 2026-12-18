@@ -38,8 +38,8 @@ final class HelperModel {
     private(set) var busy = false
     /// macOS's reason when turning it on or off failed.
     private(set) var problem: String?
-    /// Turned off after macOS stopped a changed helper, and this is still the same copy of Dustbunny: only a fresh
-    /// copy gets a working helper again (phase 35, Q10).
+    /// Turned off after macOS stopped a changed helper, and it hasn't answered since: only moving Dustbunny to the
+    /// Trash and installing a fresh copy gets a working helper again (phase 35, Q10).
     private(set) var reinstallAdvised = false
 
     private let service = SMAppService.daemon(plistName: HelperNames.plistName)
@@ -47,7 +47,8 @@ final class HelperModel {
     /// The build that last registered the helper. Another build here means an update: register again.
     static let registeredBuildKey = "helperRegisteredBuild"
 
-    /// The copy of Dustbunny that was running when its changed helper was turned off.
+    /// Set when a changed helper was turned off; cleared only when the helper answers again. Not tied to the copy
+    /// of Dustbunny: a copy replaced in place (as updates do) keeps macOS's broken record (step 3 hand check).
     static let reinstallKey = "helperReinstallFrom"
     /// The copy of Dustbunny that found its helper allowed but silent. macOS then takes the approval back within
     /// seconds, which looks like "not allowed yet"; this keeps the card on what really happened.
@@ -64,6 +65,13 @@ final class HelperModel {
     private var stoppedBefore: Bool {
         guard let seen = defaults.string(forKey: HelperModel.stoppedKey) else { return false }
         return seen == thisCopy
+    }
+
+    /// Whether the fresh-copy advice still applies: until the helper answers, whatever copy is installed now.
+    nonisolated static func reinstallStillAdvised(flagged: Bool, answer: Answer?) -> Bool {
+        guard flagged else { return false }
+        if case .answered = answer { return false }
+        return true
     }
 
     private var currentBuild: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "" }
@@ -143,9 +151,8 @@ final class HelperModel {
     }
 
     private func refreshNow() async {
-        let flagged = defaults.string(forKey: HelperModel.reinstallKey)
-        reinstallAdvised = flagged != nil && flagged == thisCopy
-        if flagged != nil, !reinstallAdvised { defaults.removeObject(forKey: HelperModel.reinstallKey) }
+        let flagged = defaults.string(forKey: HelperModel.reinstallKey) != nil
+        reinstallAdvised = flagged
         if defaults.string(forKey: HelperModel.stoppedKey) != nil, !stoppedBefore {
             defaults.removeObject(forKey: HelperModel.stoppedKey)
         }
@@ -166,6 +173,8 @@ final class HelperModel {
         case .noAnswer: defaults.set(thisCopy, forKey: HelperModel.stoppedKey)
         case .answered: defaults.removeObject(forKey: HelperModel.stoppedKey)
         }
+        reinstallAdvised = HelperModel.reinstallStillAdvised(flagged: flagged, answer: answer)
+        if !reinstallAdvised { defaults.removeObject(forKey: HelperModel.reinstallKey) }
         state = HelperModel.decide(unavailable: why, status: service.status, answer: answer, stoppedBefore: stoppedBefore)
     }
 

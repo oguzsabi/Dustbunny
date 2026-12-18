@@ -42,7 +42,7 @@ struct HelperSettingsCard: View {
             Text(why).font(.rounded(12.5)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
         case .off:
             if helper.reinstallAdvised {
-                Text("Before turning this on again, move Dustbunny to the Trash and install a fresh copy from its GitHub page or Homebrew. macOS won't run the helper of this copy again.")
+                Text("Before turning this on again: move Dustbunny to the Trash, wait a few seconds, then install a fresh copy from its GitHub page or Homebrew. A copy put over the old one isn't enough: macOS keeps refusing its helper.")
                     .font(.rounded(12.5)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             }
         case .waitingForApproval:
@@ -57,7 +57,7 @@ struct HelperSettingsCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("macOS turned Dustbunny's helper off, most likely because its program was changed after it was allowed. That can mean something tampered with Dustbunny. Until it's set up again, Dustbunny asks for your password as before.")
                     .font(.rounded(12.5)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
-                Text("To set it up again: turn the helper off, move Dustbunny to the Trash, install a fresh copy from its GitHub page or Homebrew, then turn this on and allow it.")
+                Text("To set it up again: turn the helper off, move Dustbunny to the Trash, wait a few seconds, install a fresh copy from its GitHub page or Homebrew, then turn this on and allow it.")
                     .font(.rounded(12.5)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button("Turn the helper off") { Task { await helper.turnOffChangedHelper() } }
