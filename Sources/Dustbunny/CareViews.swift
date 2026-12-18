@@ -224,8 +224,9 @@ struct MaintenanceView: View {
             .frame(maxWidth: .infinity)
         }
         .task {
-            await refreshCounts()
+            // The helper first: the counts can wait on Xcode (simctl), and the pills shouldn't.
             await HelperModel.shared.refresh()
+            await refreshCounts()
         }
         .alert(confirm?.title ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } })) {
             Button("Cancel", role: .cancel) {}
