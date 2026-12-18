@@ -140,6 +140,9 @@ protected items move without a password, so it's held to these rules, each with 
   (Q9 A).
 - **A swapped helper.** macOS's launch constraint refuses to run a helper that isn't the one in the signed app, and
   takes the approval back (checked by hand, Q10). The card then guides a fresh install.
+- **History is only a hint.** Any program of the person's can edit `history.json`, so Put back checks owner, file
+  number, guard and a free place again. An edited record can still send a root-owned item in the Trash to another
+  allowed place: no new right, since the person could do that with the password.
 - **Its own logs.** Every request is logged with its operation, the caller's user ID and the result.
 - **Incident, 2026-12-18:** during step 5 a mutation check reached macOS's real admin password dialog through a test
   that hadn't stubbed it; with the password typed, Flush DNS, a Spotlight rebuild and `purge` ran on the

@@ -12,6 +12,7 @@ maintainer says go.** No code exists yet.
   helper when it's on, with no password pill; snapshots keep the password dialog (Q2 A). Tests and mutations pass.
 - **Next:** the maintainer's hand check of the Maintenance tasks through the helper (it runs them on the real Mac,
   so each needs his yes), then step 6 after a go. Install new builds the updater's way, which keeps the approval.
+- **Step 6:** docs done; `/deep-test` done (above, Q11 to Q13 open); next `/code-review`, `/simplify`, `/security-review`.
 - **Incident, 2026-12-18:** a mutation check made the code skip the helper while a test hadn't stubbed the password
   dialog, so macOS's real dialog came up three times ("a script started by xctest") and, with the password typed,
   ran Flush DNS, `mdutil -E /` and `purge` on the maintainer's Mac. Snapshots were not touched (no `tmutil` run).
@@ -24,6 +25,55 @@ maintainer says go.** No code exists yet.
 - **Kit:** build and case scripts for HelperProof2 are in the 2026-12-17 session's scratchpad, cleared by a restart.
 - **Open questions:** none blocking.
 - **Working tree:** clean after the step 1 commit.
+
+## Unit test pass (deep-test, 2026-12-18)
+
+**Verdict:** proven after the open items. Five bugs fixed with tests; three questions for the maintainer.
+
+### Scope
+- Target: `origin/v2..v2` (phase 35), 22 source files. Reference: Requirements R1 to R10, Edge cases, Decisions.
+- Baseline: 213 monitor, 233 core, 56 helper tests passing, 5 skipped (opt-in volume tests and one other).
+- Independent edge-case pass: 30 cases; 6 led to fixes or tests, 3 to questions, the rest already handled, low or
+  ruled out (below).
+- Tests never reach a real admin dialog, `osascript`, `simctl` or a Maintenance program: every such way is passed in.
+
+### Edge cases (the ones that changed something)
+| # | Case | Real path | Unit | Test | Result |
+|---|---|---|---|---|---|
+| E1 | `version` waited behind a long task (Free memory, Spotlight), the app took the silence for "stopped by macOS" and stored it | Run a task, then any check within its run | `HelperService.version` | `HelperServiceTests.testVersionDoesntWaitBehindALongTask` | bug fixed: `version` only reads, so it no longer waits its turn |
+| E4 | A standard account on a Mac where an admin allowed the helper saw "on", lost the password paths, got `notAdmin` with no way on | Second account, helper on | `HelperService.version`, `HelperModel.decide` | `HelperServiceTests.testVersionSaysWhetherTheCallerIsServed` | bug fixed: `version` reports `notAdmin` / `unknownPerson`, the card says why, every way keeps the password |
+| E5 | First start after an update or restart takes longer than 5 s: stored as "stopped by macOS" | Update, restart, busy Mac | `HelperModel.refreshNow` | `HelperModelTests.testOneSilenceIsAskedAgain` | bug fixed: asked once more before it counts |
+| E6 | Idle quit and a new connection at the 10 s mark: connection accepted, then cut | Confirm read for about 10 s | `HelperActivity.change` | `testQuitsOnlyWhenIdle` (kept) | fixed: quits under the lock; no test can hit the window reliably |
+| E8 | `refresh()` returned at once while another check ran, so Run or Put back used a stale state | Maintenance opening while Run is pressed, Settings card checking | `HelperModel.refresh` | none (`HelperModel` is the app's singleton over `SMAppService`) | fixed: waits for the check under way |
+| E-X | Maintenance ran `simctl` while Xcode's setup wasn't done: macOS asked for a password | Open Maintenance after an Xcode update | `MaintenanceView.countSimulators` | `MaintenanceHelperTests.testSimulatorsArentCountedWhileXcodeNeedsSetup` | bug fixed (found by hand, step 5) |
+
+Mutation checks: each fix above with a test was broken on purpose and its test failed (3 + 2 + 10 for step 5);
+restored and checked with `cmp`.
+
+### Known, not changed (low, or by design)
+- A move queued behind a long task can run after the app gave up at 60 s (E2), and a batch Put back waits 60 s per
+  item when the helper is silent (E10). Needs a long task and a move within a minute; Q12.
+- The confirm said "no password", then the helper stopped before the move: Finder's dialog comes (E7). Finder's dialog
+  is still the person's choice; with E5 and E8 fixed it needs the helper to stop in between.
+- `uchg` on a root-owned item, a name near 255 bytes taken twice in the Trash, a home that can't be read, NFC/NFD
+  spellings: refused with "macOS didn't allow the move" or the general reason (E14, E15, E24, E29); Finder still works.
+- An edited `history.json` can send a root-owned item from the Trash to another allowed place (E20): no new right
+  (the person could do it with the password), the helper checks owner, file number, guard and that the place is free.
+  Written in SECURITY-AUDIT.
+- Real notarized and App Store apps against App Management protection (E13): for the release rehearsal, by hand.
+
+### Questions
+- **Q11. Another account after an update (E9).** The "registered build" is kept per account, so after an update the
+  first account to open Dustbunny registers the helper again, even a standard one.
+  - **A (Recommended):** register again only when this account is an administrator; others just ask the helper.
+  - **B:** leave it; the approval is usually kept.
+- **Q12. Requests the app gave up on (E2, E10).**
+  - **A (Recommended):** leave it, now that `version` doesn't wait; note it.
+  - **B:** the helper drops a request whose app has gone, and Put back stops after the first silence.
+- **Q13. Without Full Disk Access (E3, E11).** After a lost reply the app finds the item by listing the Trash, and
+  Put back tells root-owned items by `lstat` in the Trash; both may fail without Full Disk Access.
+  - **A (Recommended):** check by hand in the release rehearsal with Full Disk Access off; fix if it fails.
+  - **B:** change it now to look at the exact names the app chose.
 
 ## Hand check (step 3), 2026-12-18
 
