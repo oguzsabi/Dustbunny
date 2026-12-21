@@ -41,6 +41,8 @@ final class HelperModel {
     /// Turned off after macOS stopped a changed helper, and it hasn't answered since: only moving Dustbunny to the
     /// Trash and installing a fresh copy gets a working helper again (phase 35, Q10).
     private(set) var reinstallAdvised = false
+    /// When the helper last answered and was on: rows that show the state reuse that answer for a minute.
+    private var answeredAt: Date?
 
     private let service = SMAppService.daemon(plistName: HelperNames.plistName)
     private let defaults = UserDefaults.standard
@@ -186,6 +188,20 @@ final class HelperModel {
         reinstallAdvised = HelperModel.reinstallStillAdvised(flagged: flagged, answer: answer)
         if !reinstallAdvised { defaults.removeObject(forKey: HelperModel.reinstallKey) }
         state = HelperModel.decide(unavailable: why, status: service.status, answer: answer, stoppedBefore: stoppedBefore)
+        answeredAt = state == .on ? Date() : nil
+    }
+
+    /// For rows that show whether the helper would move an item: asks only when there's no answer from the last
+    /// minute, so a list of protected items asks once, not once per row. Moving still asks right before.
+    func refreshIfStale(maxAge: TimeInterval = 60) async {
+        while busy { try? await Task.sleep(for: .milliseconds(100)) }
+        if HelperModel.isFresh(state: state, answeredAt: answeredAt, now: Date(), maxAge: maxAge) { return }
+        await refresh()
+    }
+
+    nonisolated static func isFresh(state: State, answeredAt: Date?, now: Date, maxAge: TimeInterval) -> Bool {
+        guard state == .on, let answeredAt else { return false }
+        return now.timeIntervalSince(answeredAt) < maxAge
     }
 
     // MARK: On and off

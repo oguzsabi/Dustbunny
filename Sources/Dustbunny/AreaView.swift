@@ -267,16 +267,38 @@ struct ProtectedNote: View {
         }
     }
 
+    /// The pick's tooltip on a protected row: it can't join a clean-up, it has its own button.
+    static let lockHelp = "macOS protects this, so it isn't moved with the others. Use Move to Trash… on this row."
+
     private static let finderText = "Finder moves it and asks for your Mac's password; Dustbunny never sees the password. It stays in the Trash until you empty it. To bring it back, use Put Back in Finder's Trash: it needs the password too."
 
+    /// What the row says: the same button either way, and a line that says whether it needs the password.
+    enum Line: Equatable {
+        case checking, noPassword, password
+
+        static func of(state: HelperModel.State, takesIt: Bool) -> Line {
+            if state == .checking { return .checking }
+            return state == .on && takesIt ? .noPassword : .password
+        }
+
+        var text: String {
+            switch self {
+            case .checking: return "macOS protects this."
+            case .noPassword: return "macOS protects this. Dustbunny's helper moves it to the Trash, no password needed."
+            case .password: return "macOS protects this. Moving it to the Trash asks for your Mac's password."
+            }
+        }
+    }
+
     var body: some View {
-        let on = helper.state == .on && helperTakesIt
+        let wording = Line.of(state: helper.state, takesIt: helperTakesIt)
         HStack(spacing: 10) {
-            Label(on ? "macOS protects this. Dustbunny's helper can move it to the Trash without your password." : MoveCheck.protectedReason,
-                  systemImage: "lock.fill")
-                .font(.rounded(12, .semibold)).foregroundStyle(Theme.peach)
+            Label(wording.text, systemImage: wording == .noPassword ? "lock.shield" : "lock.fill")
+                .font(.rounded(12, .semibold))
+                .foregroundStyle(wording == .password ? Theme.peach : Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            Button(on ? "Move to Trash…" : "Remove with password…") {
+            if wording == .checking { ProgressView().controlSize(.mini) }
+            Button("Move to Trash…") {
                 Task {
                     await helper.refresh()
                     helperTakesIt = HelperRoute.target(finding.url) != nil
@@ -285,12 +307,16 @@ struct ProtectedNote: View {
                     data = findData(); withData = false; asking = true
                 }
             }
-                .buttonStyle(.borderless).font(.rounded(12, .semibold))
+                .buttonStyle(SoftButtonStyle(tint: wording == .password ? Theme.peach : Theme.lavender))
+                .fixedSize()
                 .disabled(model.cleaning)
-                .help(on ? "Dustbunny's helper moves it to the Trash. No password needed."
+                .help(wording == .noPassword ? "Dustbunny's helper moves it to the Trash. No password needed."
                          : "Finder moves it to the Trash and asks for your Mac's password. Dustbunny never sees it.")
         }
-        // Only while the helper is on: otherwise the label doesn't use it, and the button works it out when pressed.
+        // Asks the helper when the row appears (reusing an answer from the last minute), so the row is right before
+        // the button is pressed.
+        .task { await helper.refreshIfStale() }
+        // Only while the helper is on: otherwise the line doesn't use it, and the button works it out when pressed.
         .task(id: helper.state == .on) { if helper.state == .on { helperTakesIt = HelperRoute.target(finding.url) != nil } }
         // Finder's password prompt doesn't name the item, so Dustbunny's confirm does.
         .confirmationDialog("Move \(finding.title) to the Trash?", isPresented: $asking) {
@@ -332,7 +358,7 @@ struct FindingRow: View {
         let on = model.selected.contains(finding.id)
         HStack(spacing: 12) {
             PickButton(picked: on, name: finding.title, tint: Theme.color(finding.area), size: 20,
-                       disabled: blocked || protected) {
+                       locked: protected ? ProtectedNote.lockHelp : nil, disabled: blocked) {
                 model.toggle(finding)
             }
 

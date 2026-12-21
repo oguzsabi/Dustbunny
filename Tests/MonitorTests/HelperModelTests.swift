@@ -127,3 +127,26 @@ private final class Answers: @unchecked Sendable {
     init(_ list: [HelperModel.Answer]) { self.list = list }
     func next() -> HelperModel.Answer { lock.withLock { asked += 1; return list.removeFirst() } }
 }
+
+extension HelperModelTests {
+    /// A protected row says whether moving it needs the password, and says nothing either way while the helper is
+    /// being asked: the button's name never changes under the pointer (hand check, 2026-12-21).
+    func testTheProtectedRowSaysWhetherThePasswordIsNeeded() {
+        typealias L = ProtectedNote.Line
+        XCTAssertEqual(L.of(state: .checking, takesIt: true), .checking)
+        XCTAssertEqual(L.of(state: .on, takesIt: true), .noPassword)
+        XCTAssertEqual(L.of(state: .on, takesIt: false), .password, "the helper won't take this one")
+        for s in [HelperModel.State.off, .waitingForApproval, .unavailable("not signed"), .stoppedByMacOS, .refusing(.notAdmin), .otherVersion] {
+            XCTAssertEqual(L.of(state: s, takesIt: true), .password, "\(s)")
+        }
+    }
+
+    /// Rows reuse an answer from the last minute, and only one that said the helper is on.
+    func testRowsReuseARecentAnswer() {
+        let now = Date()
+        XCTAssertTrue(HelperModel.isFresh(state: .on, answeredAt: now.addingTimeInterval(-30), now: now, maxAge: 60))
+        XCTAssertFalse(HelperModel.isFresh(state: .on, answeredAt: now.addingTimeInterval(-61), now: now, maxAge: 60))
+        XCTAssertFalse(HelperModel.isFresh(state: .on, answeredAt: nil, now: now, maxAge: 60))
+        XCTAssertFalse(HelperModel.isFresh(state: .off, answeredAt: now, now: now, maxAge: 60))
+    }
+}

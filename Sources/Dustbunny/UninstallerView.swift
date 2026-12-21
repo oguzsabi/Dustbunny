@@ -155,7 +155,7 @@ struct AppRow: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 PickButton(picked: picked, name: app.name, tint: Theme.sky, size: 20,
-                           disabled: traces == nil || blocked || protected) {
+                           locked: protected ? ProtectedNote.lockHelp : nil, disabled: traces == nil || blocked) {
                     if let traces { model.toggleUninstall(app, traces: traces) }
                 }
 
