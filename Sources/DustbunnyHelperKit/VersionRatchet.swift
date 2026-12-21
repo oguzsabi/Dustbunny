@@ -19,7 +19,7 @@ public struct VersionRatchet: Sendable {
     /// app's `Info.plist` can be edited by the person, so it can't be read at run time. A test keeps it equal to the
     /// `VERSION` file, so a release that bumps one and not the other fails `swift test`. Not the build number: that
     /// is a date, so every local build would raise the record and lock out the released build on that Mac.
-    public static let currentVersion = "2.3.0"
+    public static let currentVersion = "2.4.0"
 
     /// "2.3.0" as 2_003_000, so versions compare as numbers. Nil for anything else.
     public static func number(_ version: String) -> Int? {
