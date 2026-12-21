@@ -168,7 +168,11 @@ To make a signed, notarized release, see [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Credits
 
-Temperature reading follows the approach of [freedomtan/sensors](https://github.com/freedomtan/sensors) (BSD 3-Clause, see `ThirdParty/freedomtan-sensors-LICENSE.txt`), which [exelban/stats](https://github.com/exelban/stats) also builds on.
+Dustbunny builds on other people's work and ideas. Thank you to:
+
+- **[CleanMyMac](https://macpaw.com/cleanmymac)** by MacPaw, the feature and behaviour reference for Dustbunny 2: which tools a Mac cleaner should have and how each one works. We studied the app and wrote everything in Dustbunny ourselves; no code, images, sounds, text or cleanup rules come from it. What we learned, and where Dustbunny does things differently, is in [docs/CLEANMYMAC-REFERENCE.md](docs/CLEANMYMAC-REFERENCE.md). CleanMyMac is a trademark of MacPaw; Dustbunny is not affiliated with or endorsed by MacPaw.
+- **[freedomtan/sensors](https://github.com/freedomtan/sensors)** by Koan-Sin Tan. Dustbunny's temperature reader (`Sources/DustbunnySensors/Temperatures.m`) is based on it, reduced to temperatures only. BSD 3-Clause License; the full text is in [ThirdParty/freedomtan-sensors-LICENSE.txt](ThirdParty/freedomtan-sensors-LICENSE.txt).
+- **[Stats](https://github.com/exelban/stats)** by Serhiy Mytrovtsiy, the open-source menu bar monitor. It was our first choice for reading temperatures and led us to freedomtan/sensors, which Stats builds on too.
 
 ## License
 
