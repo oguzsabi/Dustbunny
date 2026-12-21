@@ -58,6 +58,19 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
 
+# Third-party notices travel with the app: BSD 3-Clause asks for its notice in binary copies. The license files go
+# in Resources/ThirdParty, and Credits.rtf, which the standard About window shows, carries the same text.
+mkdir -p "$APP/Contents/Resources/ThirdParty"
+cp ThirdParty/*.txt "$APP/Contents/Resources/ThirdParty/"
+{
+  printf 'Temperature reading in Dustbunny is based on freedomtan/sensors by Koan-Sin Tan '
+  printf '(https://github.com/freedomtan/sensors), used under the BSD 3-Clause License:\n\n'
+  cat ThirdParty/freedomtan-sensors-LICENSE.txt
+} > build/Credits.txt
+textutil -convert rtf -fontsize 11 -output "$APP/Contents/Resources/Credits.rtf" build/Credits.txt
+grep -q "Koan-Sin Tan" "$APP/Contents/Resources/Credits.rtf" \
+  || { echo "Credits.rtf is missing the freedomtan/sensors notice"; exit 1; }
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
