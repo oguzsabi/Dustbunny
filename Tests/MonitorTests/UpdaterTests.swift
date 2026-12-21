@@ -81,8 +81,13 @@ final class UpdaterTests: XCTestCase {
     private final class CountingTransport: UpdateTransport, @unchecked Sendable {
         var requests = 0
         var reply: Data
+        var failure: Error?
         init(reply: Data) { self.reply = reply }
-        func latestRelease() async throws -> Data { requests += 1; return reply }
+        func latestRelease() async throws -> Data {
+            requests += 1
+            if let failure { throw failure }
+            return reply
+        }
         func download(_ url: URL, size: Int, to destination: URL) async throws { requests += 1 }
     }
 
@@ -134,6 +139,60 @@ final class UpdaterTests: XCTestCase {
         XCTAssertNotNil(m.offer)
         await m.checkOnOpen(now: Date().addingTimeInterval(3 * UpdateModel.freshFor))
         XCTAssertEqual(t.requests, 2, "an offer is already there")
+    }
+
+    /// GitHub's limit for people who aren't signed in: 60 requests an hour per address. Its refusal said
+    /// "Couldn't reach GitHub. Check your connection" (2026-12-21).
+    func testGitHubsLimitIsReadFromItsAnswer() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func limit(_ status: Int, _ headers: [String: String]) -> Date? {
+            UpdateLimited.from(status: status, header: { headers[$0] }, now: now)?.until
+        }
+        let reset = ["X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1800000300"]
+        XCTAssertEqual(limit(403, reset), now.addingTimeInterval(300))
+        XCTAssertNil(limit(200, reset), "an answer isn't a limit")
+        XCTAssertNil(limit(403, [:]), "a refusal without a limit keeps its own message")
+        XCTAssertNil(limit(403, ["X-RateLimit-Remaining": "12", "X-RateLimit-Reset": "1800000300"]))
+        XCTAssertEqual(limit(429, ["Retry-After": "120"]), now.addingTimeInterval(120))
+        XCTAssertEqual(limit(429, [:]), now.addingTimeInterval(3600))
+        XCTAssertEqual(limit(403, ["X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1700000000"]), now, "a reset in the past")
+        XCTAssertEqual(limit(403, ["Retry-After": "99999999"]), now.addingTimeInterval(86400), "never more than a day")
+    }
+
+    func testALimitSaysUntilWhenAndIsntAskedAgainBeforeThen() async throws {
+        let (m, t) = try model(.automatic)
+        let until = Date().addingTimeInterval(600)
+        t.failure = UpdateLimited(until: until)
+        await m.check()
+        XCTAssertEqual(t.requests, 1)
+        XCTAssertEqual(m.state, .failed(UpdateModel.limitMessage(until)))
+        XCTAssertTrue(UpdateModel.limitMessage(until).contains("wait"))
+        await m.checkIfDue()
+        await m.checkOnOpen(now: Date().addingTimeInterval(UpdateModel.freshFor / 2))
+        await m.check()
+        XCTAssertEqual(t.requests, 1, "asked again before GitHub's time")
+        XCTAssertEqual(m.state, .failed(UpdateModel.limitMessage(until)), "Check now still says until when")
+        t.failure = nil
+        await m.checkOnOpen(now: until.addingTimeInterval(UpdateModel.freshFor))
+        XCTAssertEqual(t.requests, 2, "looks again once the time has passed")
+        XCTAssertNotNil(m.offer)
+    }
+
+    /// 2.4.1 counted only answered looks, so every visit to Settings after a failure asked GitHub again.
+    func testAFailedLookWaitsAnHourBeforeOpeningSettingsAsksAgain() async throws {
+        let (m, t) = try model(.automatic)
+        t.failure = URLError(.notConnectedToInternet)
+        await m.checkOnOpen()
+        XCTAssertEqual(t.requests, 1)
+        XCTAssertEqual(m.state, .idle, "an automatic look fails quietly")
+        await m.checkOnOpen()
+        await m.checkOnOpen(now: Date().addingTimeInterval(UpdateModel.freshFor - 60))
+        XCTAssertEqual(t.requests, 1, "asked again within the hour")
+        await m.check()
+        XCTAssertEqual(t.requests, 2, "Check now always asks")
+        XCTAssertEqual(m.state, .failed("Couldn't reach GitHub. Check your connection and try again."))
+        await m.checkOnOpen(now: Date().addingTimeInterval(UpdateModel.freshFor + 1))
+        XCTAssertEqual(t.requests, 3, "over an hour later: looks again")
     }
 
     func testCheckNowWorksWithoutConsentAndSaysWhenUpToDate() async throws {

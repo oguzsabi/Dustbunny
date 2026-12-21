@@ -72,6 +72,25 @@ struct UpdateOffer: Equatable, Sendable {
     }
 }
 
+/// GitHub asked not to be asked again before `until` (its hourly limit for people who aren't signed in).
+struct UpdateLimited: Error, Equatable {
+    let until: Date
+
+    /// From a refused answer: the time GitHub gives (Retry-After, or the limit's reset), never more than a day
+    /// ahead. Nil when the answer isn't a limit, so other refusals keep their own message.
+    static func from(status: Int, header: (String) -> String?, now: Date = Date()) -> UpdateLimited? {
+        guard status == 403 || status == 429 else { return nil }
+        let latest = now.addingTimeInterval(24 * 60 * 60)
+        if let seconds = header("Retry-After").flatMap(TimeInterval.init), seconds >= 0 {
+            return UpdateLimited(until: min(now.addingTimeInterval(seconds), latest))
+        }
+        if header("X-RateLimit-Remaining") == "0", let reset = header("X-RateLimit-Reset").flatMap(TimeInterval.init) {
+            return UpdateLimited(until: min(max(Date(timeIntervalSince1970: reset), now), latest))
+        }
+        return status == 429 ? UpdateLimited(until: now.addingTimeInterval(60 * 60)) : nil
+    }
+}
+
 /// How the updater reaches GitHub. Tests pass their own to count requests.
 protocol UpdateTransport: Sendable {
     /// GitHub's answer about the latest release.
@@ -109,7 +128,9 @@ struct GitHubTransport: UpdateTransport {
         var request = URLRequest(url: Self.latestReleaseAddress)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         let (data, response) = try await session(timeout: 30).data(for: request, delegate: RedirectGuard(allowAny: false))
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let http = response as? HTTPURLResponse
+        let code = http?.statusCode ?? 0
+        if let limited = UpdateLimited.from(status: code, header: { http?.value(forHTTPHeaderField: $0) }) { throw limited }
         guard code == 200 else { throw Failure.answer(code) }
         return data
     }

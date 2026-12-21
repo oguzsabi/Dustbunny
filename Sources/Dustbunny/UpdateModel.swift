@@ -26,6 +26,10 @@ final class UpdateModel {
     private(set) var lastCheck: Date? {
         didSet { defaults.set(lastCheck, forKey: UpdateConsent.lastCheckKey) }
     }
+    /// When GitHub was last asked, answered or not, so a failed look isn't repeated every time Settings opens.
+    private var lastAttempt: Date?
+    /// GitHub asked not to be asked again before this time.
+    private(set) var waitUntil: Date?
     /// The version found by the last check, kept after a failed install so it can be tried again.
     private(set) var offer: UpdateOffer?
     /// True while the app is moving files; an update waits until it's done.
@@ -72,34 +76,51 @@ final class UpdateModel {
     }
 
     func checkIfDue(now: Date = Date()) async {
-        guard UpdateConsent.isDue(consent, lastCheck: lastCheck, now: now) else { return }
-        await check(quietly: true)
+        guard UpdateConsent.isDue(consent, lastCheck: lastCheck, now: now), !mustWait(now) else { return }
+        await check(quietly: true, now: now)
     }
 
     /// Opening Settings, with checks on their own allowed: looks again if the last look is over an hour old, so a
     /// version published since doesn't wait for the next daily check behind a stale "latest version" (2.4.0, found
     /// 2026-12-21). Without that consent nothing is sent; Check now is still there.
     func checkOnOpen(now: Date = Date()) async {
-        guard consent == .automatic, offer == nil else { return }
-        if let lastCheck, lastCheck <= now, now.timeIntervalSince(lastCheck) < Self.freshFor { return }
-        await check(quietly: true)
+        guard consent == .automatic, offer == nil, !mustWait(now) else { return }
+        // A failed look counts too: asking again on every visit adds up against GitHub's hourly limit.
+        if let last = [lastCheck, lastAttempt].compactMap({ $0 }).max(), last <= now,
+           now.timeIntervalSince(last) < Self.freshFor { return }
+        await check(quietly: true, now: now)
     }
 
     static let freshFor: TimeInterval = 60 * 60
 
+    private func mustWait(_ now: Date) -> Bool { waitUntil.map { now < $0 } ?? false }
+
+    nonisolated static func limitMessage(_ until: Date) -> String {
+        "GitHub asked Dustbunny to wait before asking again. Try again after \(until.formatted(date: .omitted, time: .shortened))."
+    }
+
     /// Asks GitHub for the latest release. `quietly`: a failed automatic check isn't shown as an error.
-    func check(quietly: Bool = false) async {
+    func check(quietly: Bool = false, now: Date = Date()) async {
         guard state != .checking, state != .installing else { return }
         guard let current else {
             state = .failed("This copy has no version number, so it can't compare.")
             return
         }
+        if let waitUntil, mustWait(now) {
+            // Asking now would only be refused again and count against the limit.
+            if !quietly { state = .failed(Self.limitMessage(waitUntil)) }
+            return
+        }
         state = .checking
+        lastAttempt = now
         do {
             let data = try await transport.latestRelease()
             lastCheck = Date()
             offer = try UpdateOffer.from(json: data, current: current)
             state = offer.map { .available($0) } ?? .upToDate
+        } catch let limited as UpdateLimited {
+            waitUntil = limited.until
+            state = quietly ? (offer.map { .available($0) } ?? .idle) : .failed(Self.limitMessage(limited.until))
         } catch {
             state = quietly ? (offer.map { .available($0) } ?? .idle)
                 : .failed("Couldn't reach GitHub. Check your connection and try again.")
