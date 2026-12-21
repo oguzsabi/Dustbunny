@@ -149,4 +149,14 @@ extension HelperModelTests {
         XCTAssertFalse(HelperModel.isFresh(state: .on, answeredAt: nil, now: now, maxAge: 60))
         XCTAssertFalse(HelperModel.isFresh(state: .off, answeredAt: now, now: now, maxAge: 60))
     }
+
+    /// Asking again while the helper was on keeps "on" showing; from any other state it shows checking, and a
+    /// settled answer (off, waiting) shows at once.
+    func testAskingAgainDoesntFlashChecking() {
+        XCTAssertEqual(HelperModel.shownWhileAsking(previous: .on, interim: .checking), .on)
+        XCTAssertEqual(HelperModel.shownWhileAsking(previous: .off, interim: .checking), .checking)
+        XCTAssertEqual(HelperModel.shownWhileAsking(previous: .stoppedByMacOS, interim: .checking), .checking)
+        XCTAssertEqual(HelperModel.shownWhileAsking(previous: .on, interim: .off), .off, "turned off in System Settings")
+        XCTAssertEqual(HelperModel.shownWhileAsking(previous: .on, interim: .waitingForApproval), .waitingForApproval)
+    }
 }

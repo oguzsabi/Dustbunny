@@ -174,8 +174,9 @@ final class HelperModel {
                                                          currentBuild: currentBuild, isAdmin: isAdmin) {
             await registerAgain()
         }
-        state = HelperModel.decide(unavailable: why, status: service.status, answer: nil, stoppedBefore: stoppedBefore)
-        guard state == .checking else { return }
+        let interim = HelperModel.decide(unavailable: why, status: service.status, answer: nil, stoppedBefore: stoppedBefore)
+        state = HelperModel.shownWhileAsking(previous: state, interim: interim)
+        guard interim == .checking else { return }
         var answer = await HelperModel.askAllowingAColdStart { await HelperModel.ask() }
         if case .answered(let version, _) = answer, version != helperProtocolVersion, isAdmin {
             await registerAgain()
@@ -197,6 +198,13 @@ final class HelperModel {
         while busy { try? await Task.sleep(for: .milliseconds(100)) }
         if HelperModel.isFresh(state: state, answeredAt: answeredAt, now: Date(), maxAge: maxAge) { return }
         await refresh()
+    }
+
+    /// What views show while the helper is asked again: "on" stays on until the answer says otherwise, so asking
+    /// right before a move doesn't flash "checking" in the row (hand check, 2026-12-21). Anything else shows as
+    /// checking.
+    nonisolated static func shownWhileAsking(previous: State, interim: State) -> State {
+        previous == .on && interim == .checking ? .on : interim
     }
 
     nonisolated static func isFresh(state: State, answeredAt: Date?, now: Date, maxAge: TimeInterval) -> Bool {
