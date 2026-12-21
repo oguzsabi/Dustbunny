@@ -875,7 +875,46 @@ final class AppModel {
         } else {
             notice = "Put back \(result.restored). \(result.failures.count) couldn't go back: \(result.failures.first!.reason)"
         }
+        if result.restored > 0 { listsMayMissPutBack() }
         refreshDisk()
+    }
+
+    // MARK: After Put back
+
+    /// Lists filled before a Put back don't show what came back: each of these looks again when it opens (or at once
+    /// if it's on screen). Views watch `putBackCount` for the second case.
+    private(set) var staleAfterPutBack: Set<Area> = []
+    private(set) var putBackCount = 0
+
+    /// The areas whose lists were filled: the ones scanned on their own, and Smart Scan's when it has run.
+    nonisolated static func filledAreas(scanned: Set<Area>, smartScanDone: Bool) -> Set<Area> {
+        smartScanDone ? scanned.union(Area.allCases.filter(\.inSmartScan)) : scanned
+    }
+
+    func listsMayMissPutBack() {
+        staleAfterPutBack = AppModel.filledAreas(scanned: scannedAreas, smartScanDone: phase == .scanned)
+        lookedForLeftovers = false
+        uninstaller.loaded = false
+        putBackCount += 1
+    }
+
+    /// Looks through an area again if a Put back happened since it was filled. Picks nothing new: what was just put
+    /// back shouldn't be lined up to go again.
+    func lookAgainIfStale(_ area: Area) async {
+        guard staleAfterPutBack.contains(area), !scanningAreas.contains(area) else { return }
+        staleAfterPutBack.remove(area)
+        if area == .leftovers && phase == .idle { return await lookForLeftovers() }
+        scanningAreas.insert(area)
+        defer { scanningAreas.remove(area) }
+        let scanner = Scanner(env: environment())
+        let rules = Rules.all.filter { $0.area == area }
+        let found = await Task.detached { AppModel.stillThere(await scanner.scan(rules)) }.value
+        if area.inSmartScan {
+            findings = findings.filter { $0.area != area } + found
+            pruneSelection()
+        } else {
+            setExtra(area, found)
+        }
     }
 
     /// Asks Finder to empty the Trash. Finder isn't waited for: a big Trash takes longer than an Apple event

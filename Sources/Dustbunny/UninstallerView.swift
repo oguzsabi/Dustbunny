@@ -121,7 +121,8 @@ struct UninstallerView: View {
         .padding(28)
         .frame(maxWidth: 880)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onAppear { if !u.loaded { u.load(folders: model.applicationFolders, home: model.home, fullDiskAccess: model.hasFullDiskAccess) } }
+        // On opening, and again after a Put back (which may have brought an app back) while it's on screen.
+        .task(id: model.putBackCount) { if !u.loaded { u.load(folders: model.applicationFolders, home: model.home, fullDiskAccess: model.hasFullDiskAccess) } }
     }
 
     private var sorted: [InstalledApp] {

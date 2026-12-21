@@ -97,6 +97,14 @@ restored and checked with `cmp`.
   and `testAnOpenHoldingFolderIsRefused`. Mutation checks: 4 of 4 caught, and Q11's 1 of 1. If the helper stopped
   between the two moves, the item would wait in that folder; nothing takes it out yet (noted).
 
+## Hand check (Put back through the holding folder), 2026-12-21
+
+| Check | Result |
+|---|---|
+| Cleanup Test (root-owned dummy) to the Trash and back | Passed after restarting a stale running copy (three installs had replaced the app under a copy started on 2026-12-18; its own signature no longer matched, so it fell back to Finder). The helper moved it with no password and Put back brought it home: `/Applications/Cleanup Test.app` root:wheel again; `/Library/Application Support/Dustbunny/Put back` made by the helper, root, `0700`, empty afterwards |
+| Fixed from the maintainer's notes | The protected row asks the helper when it appears (no "Remove with password" turning into "Move to Trash" on click), has one real button, a lock instead of a dead pick, and doesn't flash while the helper is asked again. After a Put back, the Uninstaller, Leftovers and every filled area look again when opened, picking nothing (`PutBackRefreshTests`) |
+| The xcodebuild "install Apple software" prompt | Not Dustbunny: Xcode was updated on 2026-12-15 without finishing its first-launch setup (`-checkFirstLaunchStatus` exit 69); the maintainer ran `sudo xcodebuild -runFirstLaunch` (now exit 0). One more came from another app running `xcrun simctl help` |
+
 ## Hand check (step 3), 2026-12-18
 
 | Check | Result |

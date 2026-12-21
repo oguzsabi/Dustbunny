@@ -37,7 +37,10 @@ struct AreaView: View {
             .frame(maxWidth: 820)
             .frame(maxWidth: .infinity)
         }
-        .task(id: area) { if area == .leftovers { await model.lookForLeftovers() } }
+        .task(id: "\(area.rawValue) \(model.putBackCount)") {
+            await model.lookAgainIfStale(area)
+            if area == .leftovers { await model.lookForLeftovers() }
+        }
     }
 
     private func sections(_ items: [Finding]) -> some View {
