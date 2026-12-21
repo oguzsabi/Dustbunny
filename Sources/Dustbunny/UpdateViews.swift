@@ -146,13 +146,16 @@ struct UpdatesSettingsCard: View {
                 }
             }
         }
+        .task { await updates.checkOnOpen() }
     }
 
     private var status: String {
         switch updates.state {
         case .checking: return "Looking…"
         case .installing: return "Installing…"
-        case .upToDate: return "You have the latest version, \(Bundle.main.shortVersion)."
+        case .upToDate:
+            let when = updates.lastCheck.map { ", checked \($0.formatted(.relative(presentation: .named)))" } ?? ""
+            return "You have the latest version, \(Bundle.main.shortVersion)\(when)."
         case .available(let offer): return "Version \(offer.version) is ready."
         case .failed(let why): return why
         case .idle:

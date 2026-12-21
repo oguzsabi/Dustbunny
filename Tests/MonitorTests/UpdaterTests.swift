@@ -113,6 +113,29 @@ final class UpdaterTests: XCTestCase {
         XCTAssertEqual(t.requests, 2)
     }
 
+    /// Opening Settings looks again when the last look is over an hour old, only with consent, and not while an
+    /// offer is already shown (2.4.0 wasn't offered for hours after it came out, 2026-12-21).
+    func testOpeningSettingsLooksAgainAfterAnHour() async throws {
+        for consent in [nil, UpdateConsent.unanswered, .manual] {
+            let (m, t) = try model(consent)
+            await m.checkOnOpen()
+            XCTAssertEqual(t.requests, 0, "sent with \(String(describing: consent))")
+        }
+        let (m, t) = try model(.automatic)
+        t.reply = answer(tag: "v2.0.4")
+        await m.checkOnOpen()
+        XCTAssertEqual(t.requests, 1, "never checked: looks")
+        XCTAssertEqual(m.state, .upToDate)
+        await m.checkOnOpen(now: Date().addingTimeInterval(UpdateModel.freshFor - 60))
+        XCTAssertEqual(t.requests, 1, "within the hour: no request")
+        t.reply = answer()
+        await m.checkOnOpen(now: Date().addingTimeInterval(UpdateModel.freshFor + 1))
+        XCTAssertEqual(t.requests, 2, "over an hour: looks again")
+        XCTAssertNotNil(m.offer)
+        await m.checkOnOpen(now: Date().addingTimeInterval(3 * UpdateModel.freshFor))
+        XCTAssertEqual(t.requests, 2, "an offer is already there")
+    }
+
     func testCheckNowWorksWithoutConsentAndSaysWhenUpToDate() async throws {
         let (m, t) = try model(.manual)
         t.reply = answer(tag: "v2.0.4")

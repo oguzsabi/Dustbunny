@@ -76,6 +76,17 @@ final class UpdateModel {
         await check(quietly: true)
     }
 
+    /// Opening Settings, with checks on their own allowed: looks again if the last look is over an hour old, so a
+    /// version published since doesn't wait for the next daily check behind a stale "latest version" (2.4.0, found
+    /// 2026-12-21). Without that consent nothing is sent; Check now is still there.
+    func checkOnOpen(now: Date = Date()) async {
+        guard consent == .automatic, offer == nil else { return }
+        if let lastCheck, lastCheck <= now, now.timeIntervalSince(lastCheck) < Self.freshFor { return }
+        await check(quietly: true)
+    }
+
+    static let freshFor: TimeInterval = 60 * 60
+
     /// Asks GitHub for the latest release. `quietly`: a failed automatic check isn't shown as an error.
     func check(quietly: Bool = false) async {
         guard state != .checking, state != .installing else { return }
