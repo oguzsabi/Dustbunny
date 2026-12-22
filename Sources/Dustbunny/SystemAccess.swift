@@ -1,5 +1,6 @@
 import AppKit
 import ServiceManagement
+import notify
 import UserNotifications
 import DustbunnyCore
 
@@ -34,6 +35,8 @@ final class SystemAccess {
         var askNotifications: @Sendable () async -> Void
         var askFinder: @Sendable () async -> Void
         var guide: @MainActor @Sendable (SettingsGuide) -> Void
+        /// Calls back whenever macOS says a permission changed, any app's.
+        var onPermissionChange: @MainActor @Sendable (@escaping @MainActor () -> Void) -> Void
     }
 
     enum Switch: CaseIterable { case fullDiskAccess, login, notifications, finder }
@@ -42,9 +45,15 @@ final class SystemAccess {
     private(set) var now = Reading()
     /// Why macOS refused to change Open at login, or nil.
     private(set) var loginProblem: String?
-    /// The guide to Full Disk Access was opened and the switch hasn't moved since: the change may only reach
-    /// Dustbunny once it's opened again.
+    /// Full Disk Access was changed in System Settings, but this running copy can't see it: it has to be opened again.
+    /// Never set by the press alone, or "Quit and reopen" would be offered before anything changed.
     private(set) var fullDiskAccessPending = false
+    /// What the person last asked Full Disk Access to become, until it is. Other presses of it start a new wait.
+    @ObservationIgnored private var fullDiskAccessWanted: (on: Bool, press: Int)?
+    @ObservationIgnored private var presses = 0
+    @ObservationIgnored private var listening = false
+    /// How long Dustbunny gets to see a change macOS reported, before it offers to reopen.
+    @ObservationIgnored private let patience: Duration
 
     /// macOS is asking about notifications: a banner in the corner of the screen, easy to miss.
     private(set) var askingNotifications = false
@@ -54,8 +63,9 @@ final class SystemAccess {
     /// Goes up with every change Dustbunny makes, so an older reading still on its way isn't shown after it.
     @ObservationIgnored private var changes = 0
 
-    init(system: System = .live) {
+    init(system: System = .live, patience: Duration = .seconds(3)) {
         self.system = system
+        self.patience = patience
         now.fullDiskAccess = system.fullDiskAccess()
     }
 
@@ -85,6 +95,7 @@ final class SystemAccess {
         if reading != now { now = reading }
         if reading.fullDiskAccess != had {
             fullDiskAccessPending = false
+            fullDiskAccessWanted = nil
             AppModel.shared?.fullDiskAccessChanged()
             LeftoverWatcher.shared.fullDiskAccess = reading.fullDiskAccess
         }
@@ -120,7 +131,7 @@ final class SystemAccess {
         guard on != isOn(s) else { return }
         switch Self.action(s, on: on, now) {
         case .guide(let guide):
-            if s == .fullDiskAccess { fullDiskAccessPending = true }
+            if case .fullDiskAccess(let on) = guide { waitForFullDiskAccess(on) }
             system.guide(guide)
         case .askMacOS:
             if s == .notifications {
@@ -148,6 +159,24 @@ final class SystemAccess {
                 loginProblem = "macOS didn't allow it: \(failure.localizedDescription)"
             }
         }
+    }
+
+    private func waitForFullDiskAccess(_ on: Bool) {
+        presses += 1
+        fullDiskAccessWanted = (on, presses)
+        guard !listening else { return }
+        listening = true
+        system.onPermissionChange { [weak self] in Task { await self?.permissionChanged() } }
+    }
+
+    /// macOS says some permission changed while Full Disk Access was being waited for. A running app may not see its
+    /// own change, so after a moment without it, reopening is offered.
+    func permissionChanged() async {
+        guard let press = fullDiskAccessWanted?.press else { return }
+        await refresh()
+        try? await Task.sleep(for: patience)
+        await refresh()
+        if let wanted = fullDiskAccessWanted, wanted.press == press, wanted.on != now.fullDiskAccess { fullDiskAccessPending = true }
     }
 
     // MARK: Following macOS
@@ -250,7 +279,18 @@ extension SystemAccess.System {
         },
         // Waits while the person answers macOS's question, so off the main thread.
         askFinder: { _ = await Task.detached { finderPermission(ask: true) }.value },
-        guide: { SettingsGuidePanel.show($0) })
+        guide: { SettingsGuidePanel.show($0) },
+        onPermissionChange: { changed in
+            // Sent by macOS's permission service when any app's permission is set or removed. It isn't documented and
+            // doesn't say which, so it's only a hint, and only counts while System Settings is open.
+            var token: Int32 = 0
+            notify_register_dispatch("com.apple.tcc.access.changed", &token, .main) { _ in
+                MainActor.assumeIsolated {
+                    let open = !NSRunningApplication.runningApplications(withBundleIdentifier: SystemAccess.systemSettingsID).isEmpty
+                    if open { changed() }
+                }
+            }
+        })
 
     /// Whether macOS lets Dustbunny ask Finder. With `ask`, macOS may put its question to the person; without, never.
     private static func finderPermission(ask: Bool) -> OSStatus {

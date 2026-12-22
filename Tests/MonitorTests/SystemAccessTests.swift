@@ -18,6 +18,8 @@ final class SystemAccessTests: XCTestCase {
         var loginError: Error?
         /// What the login item becomes when it's turned on.
         var loginAfterOn = A.Login.on
+        /// macOS's "a permission changed", as often as it was asked for.
+        var signals: [@MainActor () -> Void] = []
         var whileAsking: (@MainActor () async -> Void)?
         var whileReading: (@MainActor () async -> Void)?
 
@@ -39,7 +41,8 @@ final class SystemAccessTests: XCTestCase {
                     if let pause = whileAsking { whileAsking = nil; await pause() }
                 },
                 askFinder: { [self] in asked.append("finder") },
-                guide: { [self] in guides.append($0) })
+                guide: { [self] in guides.append($0) },
+                onPermissionChange: { [self] in signals.append($0) })
         }
     }
 
@@ -152,13 +155,51 @@ final class SystemAccessTests: XCTestCase {
         await access.press(.fullDiskAccess, on: true)
         XCTAssertEqual(mac.guides, [.fullDiskAccess(on: true)])
         XCTAssertFalse(access.isOn(.fullDiskAccess))
-        XCTAssertTrue(access.fullDiskAccessPending, "offers to reopen until the switch moves")
         await access.refresh()
-        XCTAssertTrue(access.fullDiskAccessPending)
+        XCTAssertFalse(access.fullDiskAccessPending)
         mac.reading.fullDiskAccess = true
         await access.refresh()
         XCTAssertTrue(access.isOn(.fullDiskAccess))
         XCTAssertFalse(access.fullDiskAccessPending)
+    }
+
+    /// Hand check, 2026-12-22: "Quit and reopen" came up with the press, before System Settings had even opened, so it
+    /// was pressed with nothing changed.
+    func testReopeningIsOfferedOnlyOnceSomethingChanged() async throws {
+        let mac = Fake()
+        mac.reading.fullDiskAccess = true
+        let access = SystemAccess(system: mac.system, patience: .milliseconds(20))
+        await access.permissionChanged()
+        XCTAssertFalse(access.fullDiskAccessPending, "nothing was asked for")
+        await access.press(.fullDiskAccess, on: false)
+        await access.press(.fullDiskAccess, on: false)
+        XCTAssertEqual(mac.signals.count, 1, "listens once")
+        try await Task.sleep(for: .milliseconds(60))
+        await access.refresh()
+        XCTAssertFalse(access.fullDiskAccessPending, "pressed, but nothing changed yet")
+
+        try XCTUnwrap(mac.signals.first)()
+        for _ in 0..<200 where !access.fullDiskAccessPending { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(access.fullDiskAccessPending, "changed, but this copy still has it")
+        XCTAssertTrue(access.isOn(.fullDiskAccess), "the switch shows what this copy really has")
+    }
+
+    /// When this copy sees the change in time, there's nothing to reopen.
+    func testAChangeSeenInTimeNeedsNoReopening() async {
+        let mac = Fake()
+        mac.reading.fullDiskAccess = true
+        let access = SystemAccess(system: mac.system, patience: .milliseconds(20))
+        await access.press(.fullDiskAccess, on: false)
+        // The first look after the signal still has the old answer.
+        mac.whileReading = { mac.reading.fullDiskAccess = false }
+        await access.permissionChanged()
+        XCTAssertFalse(access.isOn(.fullDiskAccess))
+        XCTAssertFalse(access.fullDiskAccessPending)
+        // Turned on again in System Settings: that press is long done.
+        mac.reading.fullDiskAccess = true
+        await access.refresh()
+        await access.permissionChanged()
+        XCTAssertFalse(access.fullDiskAccessPending, "later changes are about something else")
     }
 
     func testOpenAtLogin() async {
@@ -307,19 +348,18 @@ final class SystemAccessTests: XCTestCase {
     }
 
     func testTheGuideClosesByItself() {
-        func next(_ guide: SettingsGuide = .fullDiskAccess(on: false), done: Bool = false, changed: TimeInterval? = nil,
+        func next(_ guide: SettingsGuide = .fullDiskAccess(on: false), done: Bool = false, reopen: Bool = false,
                   visited: Bool = true, running: Bool = true, own: Bool = false) -> GuideStep {
-            GuideStep.next(guide, isDone: done, changedAgo: changed, visited: visited, settingsRunning: running, dustbunnyInFront: own)
+            GuideStep.next(guide, isDone: done, needsReopening: reopen, visited: visited, settingsRunning: running, dustbunnyInFront: own)
         }
         XCTAssertEqual(next(), .stay)
         XCTAssertEqual(next(done: true), .done)
-        XCTAssertEqual(next(done: true, changed: 10, own: true), .done, "seeing the change comes first")
+        XCTAssertEqual(next(done: true, reopen: true, own: true), .done, "seeing the change comes first")
         XCTAssertEqual(next(own: true), .close, "back in Dustbunny")
         XCTAssertEqual(next(running: false), .close, "System Settings closed")
         XCTAssertEqual(next(visited: false, running: false, own: true), .stay, "System Settings is still opening")
-        XCTAssertEqual(next(changed: 1), .stay, "Dustbunny may still see it")
-        XCTAssertEqual(next(changed: 3), .reopen, "changed, but macOS hasn't told this running copy")
-        XCTAssertEqual(next(.finder(on: true), changed: 10), .stay, "macOS tells a running app about Finder")
+        XCTAssertEqual(next(reopen: true), .reopen, "changed, but macOS hasn't told this running copy")
+        XCTAssertEqual(next(.finder(on: true), reopen: true), .stay, "macOS tells a running app about Finder")
     }
 
     /// macOS greys its own switches while another app is in front; Dustbunny's keep their colours.

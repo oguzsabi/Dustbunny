@@ -82,16 +82,19 @@ struct FullDiskAccessSheet: View {
     }
 }
 
-/// After the guide to Full Disk Access, while the switch hasn't moved: macOS may only tell Dustbunny once it's opened
-/// again.
+/// Under the Full Disk Access switch: what to do while the guide is open, then, only if it was changed and this running
+/// copy can't see it, a button to reopen.
 struct ReopenRow: View {
     @Environment(AppModel.self) private var model
     var body: some View {
         if SystemAccess.shared.fullDiskAccessPending {
-            SettingsRow("Changed it, but nothing happened here? Reopen Dustbunny.", muted: true) {
+            SettingsRow("Changed in System Settings. Reopen Dustbunny to finish.", muted: true) {
                 Button("Quit and reopen") { UpdateInstaller.relaunch() }
                     .buttonStyle(SoftButtonStyle(tint: Theme.peach)).disabled(model.cleaning)
             }
+        } else if case .fullDiskAccess(let on) = SettingsGuidePanel.shown {
+            Text("Opening System Settings, which can take a moment. Turn Dustbunny \(on ? "on" : "off") in its list there.")
+                .font(.rounded(12.5)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

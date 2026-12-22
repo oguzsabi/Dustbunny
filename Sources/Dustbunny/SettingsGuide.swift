@@ -1,7 +1,6 @@
 import SwiftUI
 import AppKit
 import ServiceManagement
-import notify
 import DustbunnyCore
 
 /// A switch only the person can change, in System Settings: which page to open and what to do there.
@@ -70,19 +69,15 @@ enum SettingsGuide: Equatable, Sendable {
 enum GuideStep: Equatable {
     case stay, done, reopen, close
 
-    /// How long Dustbunny gets to see a change macOS reported, before the guide says to reopen it.
-    static let patience: TimeInterval = 3
-
     /// - Parameters:
     ///   - isDone: macOS says the switch is where the guide wanted it.
-    ///   - changedAgo: seconds since macOS said some permission changed, or nil.
+    ///   - needsReopening: it was changed, but this running copy can't see it (`SystemAccess.fullDiskAccessPending`).
     ///   - visited: System Settings has been in front since the guide opened.
-    static func next(_ guide: SettingsGuide, isDone: Bool, changedAgo: TimeInterval?, visited: Bool,
+    static func next(_ guide: SettingsGuide, isDone: Bool, needsReopening: Bool, visited: Bool,
                      settingsRunning: Bool, dustbunnyInFront: Bool) -> GuideStep {
         if isDone { return .done }
         if visited, !settingsRunning || dustbunnyInFront { return .close }
-        // macOS may tell a running app about Full Disk Access only once it's opened again.
-        if case .fullDiskAccess = guide, let changedAgo, changedAgo >= patience { return .reopen }
+        if case .fullDiskAccess = guide, needsReopening { return .reopen }
         return .stay
     }
 }
@@ -94,13 +89,14 @@ enum GuideStep: Equatable {
 /// Only the window's position is read (macOS gives it to any app); never its content or title, so no permission.
 @MainActor
 enum SettingsGuidePanel {
-    private(set) static var shown: SettingsGuide?
+    /// The guide on screen, or nil. Views follow it.
+    private(set) static var shown: SettingsGuide? {
+        get { model.shown }
+        set { if model.shown != newValue { model.shown = newValue } }
+    }
     private static var panel: NSPanel?
     private static var following: Task<Void, Never>?
     private static let model = GuideModel()
-    /// When macOS last said a permission changed, any app's, since the guide opened.
-    private static var changed: Date?
-    private static var token: Int32?
 
     static func show(_ guide: SettingsGuide) {
         close()
@@ -109,32 +105,13 @@ enum SettingsGuidePanel {
         shown = guide
         model.guide = guide
         model.ending = nil
-        changed = nil
-        listen()
         let p = makePanel()
         panel = p
         SystemAccess.shared.follow()
         following = Task { await follow(p, guide) }
     }
 
-    /// macOS posts this when any app's permission changes. It isn't documented and says nothing about which, so it's
-    /// only a hint: without it the guide still closes in the other ways.
-    private static func listen() {
-        guard token == nil else { return }
-        var new: Int32 = 0
-        let status = notify_register_dispatch("com.apple.tcc.access.changed", &new, .main) { _ in
-            MainActor.assumeIsolated {
-                guard shown != nil else { return }
-                changed = Date()
-                Task { await SystemAccess.shared.refresh() }
-            }
-        }
-        if status == UInt32(NOTIFY_STATUS_OK) { token = new }
-    }
-
     static func close() {
-        if let token { notify_cancel(token) }
-        token = nil
         following?.cancel()
         following = nil
         panel?.orderOut(nil)
@@ -163,12 +140,13 @@ enum SettingsGuidePanel {
         await SystemAccess.shared.refresh()
         let start = Date()
         var visited = false
+        let neededBefore = SystemAccess.shared.fullDiskAccessPending
         while !Task.isCancelled {
             let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
             visited = visited || front == SystemAccess.systemSettingsID
             let running = !NSRunningApplication.runningApplications(withBundleIdentifier: SystemAccess.systemSettingsID).isEmpty
             switch GuideStep.next(guide, isDone: guide.isDone(SystemAccess.shared.now),
-                                  changedAgo: changed.map { Date().timeIntervalSince($0) }, visited: visited,
+                                  needsReopening: !neededBefore && SystemAccess.shared.fullDiskAccessPending, visited: visited,
                                   settingsRunning: running, dustbunnyInFront: front == Bundle.main.bundleIdentifier) {
             case .stay: break
             case .close: return close()
@@ -260,6 +238,7 @@ enum GuidePlacement {
 @MainActor @Observable
 final class GuideModel {
     var guide = SettingsGuide.login
+    var shown: SettingsGuide?
     var side = GuidePlacement.Side.below
     /// How the guide ended, shown for a moment before it closes.
     enum Ending { case done, reopen }
@@ -277,7 +256,7 @@ final class GuideModel {
         switch ending {
         case nil: return guide.detail
         case .done: return "Dustbunny has noticed the change."
-        case .reopen: return "If you changed it, Dustbunny sees it after it's opened again: Quit and reopen, in its Settings."
+        case .reopen: return "macOS shows Dustbunny the change after it's opened again: Quit and reopen, in its Settings."
         }
     }
 }
