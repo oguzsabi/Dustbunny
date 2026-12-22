@@ -423,12 +423,13 @@ final class CoreTests: XCTestCase {
 
     func testLargeFilesRule() async throws {
         try file("Movies/big.mov", bytes: 600_000_000)
+        try file("Movies/clip.mov", bytes: 55_000_000)
         try file("Movies/small.mov", bytes: 30_000_000)
         try file("Downloads/Setup.dmg", bytes: 25_000_000)
         try file("Documents/report.pdf", bytes: 25_000_000)
         try file("Pictures/Photos Library.photoslibrary/database/big", bytes: 600_000_000)
         let found = await Scanner(env: env()).scan([Rules.rule("large-files")!])
-        XCTAssertEqual(Set(found.map(\.title)), ["big.mov", "Setup.dmg"])
+        XCTAssertEqual(Set(found.map(\.title)), ["big.mov", "clip.mov", "Setup.dmg"])
         XCTAssertTrue(found.allSatisfy { $0.safety == .review })
     }
 

@@ -280,7 +280,9 @@ public struct Scanner: Sendable {
                 let threshold: Int64 = isInstaller ? 20_000_000 : rule.minBytes
                 guard size >= threshold else { return }
                 out.append(finding(rule, url, title: url.lastPathComponent, bytes: size, detail: url.deletingLastPathComponent(),
-                                   lastUsed: v.contentAccessDate,
+                                   // When it was last opened, as Spotlight knows it. The access date also moves when
+                                   // a backup or a search for duplicates reads the file.
+                                   lastUsed: env.appLastUsed(url) ?? v.contentAccessDate,
                                    note: isInstaller ? "Installer. Once the app is installed you don't need this." : nil))
             } }
         }

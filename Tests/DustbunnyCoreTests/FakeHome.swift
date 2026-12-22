@@ -17,7 +17,7 @@ struct FakeHome {
     private let big: URL
     private let fm = FileManager.default
 
-    /// Big enough for every rule's lower limit except Large Files' 500 MB (its installer limit, 20 MB, is used).
+    /// Big enough for every rule's lower limit except Large Files' 50 MB (its installer limit, 20 MB, is used).
     static let bigBytes = 25_000_000
 
     init() throws {

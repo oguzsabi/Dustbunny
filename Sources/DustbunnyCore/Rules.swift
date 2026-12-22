@@ -94,6 +94,8 @@ public struct Rule: Sendable, Identifiable {
 }
 
 public enum Rules {
+    /// From this size a file is listed in Large Files.
+    public static let largeFileBytes: Int64 = 50_000_000
     static let testBrowserFolders = ["ms-playwright", "Cypress", "puppeteer"]
     static let editorCacheFolders = ["CachedExtensionVSIXs", "Cache", "CachedData", "Code Cache", "GPUCache", "CachedProfilesData"]
 
@@ -269,8 +271,8 @@ public enum Rules {
              symbol: "character.cursor.ibeam", area: .privacy, safety: .review, kind: .browserData("forms"), minBytes: 0),
 
         Rule(id: "large-files", title: "Large files",
-             why: "Files over 500 MB, and installers in Downloads. Check each one: this may be the only copy.",
-             symbol: "doc.zipper", area: .largeFiles, safety: .review, kind: .largeFiles, minBytes: 500_000_000),
+             why: "Files over \(Bytes.format(largeFileBytes)), and installers in Downloads. Check each one: this may be the only copy.",
+             symbol: "doc.zipper", area: .largeFiles, safety: .review, kind: .largeFiles, minBytes: largeFileBytes),
     ]
 
     public static func rule(_ id: String) -> Rule? { all.first { $0.id == id } }

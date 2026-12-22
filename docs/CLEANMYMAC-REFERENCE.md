@@ -256,7 +256,7 @@ Lists apps that open at login and background items (LaunchAgents, LaunchDaemons,
   - Large and Old Files, 659 MB: only the "One Year Ago" bucket.
   - Chrome Downloads, 82 KB.
 - **Large & Old Files:**
-  - The smallest file listed was about 52 MB, so the size limit is about **50 MB**. Dustbunny's is 500 MB.
+  - The smallest file listed was about 52 MB, so the size limit is about **50 MB**. Dustbunny's is the same since phase 13.
   - Rows show name, path, last access date and size.
   - Groups: By Kind (Archives, Videos, Other, plus Documents, Images and Audio when present); By Size (Huge over 1 GB, Small 50 MB–1 GB); By Access Date (One Year Ago, One Month Ago, One Week Ago, Last Week).
   - Project folders and model files are included.
@@ -271,8 +271,8 @@ Lists apps that open at login and background items (LaunchAgents, LaunchDaemons,
   - It found over a thousand near-identical video frames in a project folder, so it is not limited to Photos.
 - **Downloads:** grouped by source (Chrome, Slack, Safari). Only files that still exist and appear in the browser's download history are listed.
 
-**Dustbunny has:** large files, old downloads, duplicates (hash, keep at least one, skips hardlinks, packages, iCloud placeholders), similar images (Vision feature prints).
-**Missing:** last-opened grouping, file-kind grouping, blur and noise marks with a best-pick, Photos library, downloads by source, duplicate downloads, folder activity tracking.
+**Dustbunny has:** large files (from 50 MB, by kind, size or last use), old downloads, duplicates (hash, keep at least one, skips hardlinks, packages, iCloud placeholders), similar images (Vision feature prints).
+**Missing:** blur and noise marks with a best-pick, Photos library, downloads by source, duplicate downloads, folder activity tracking.
 
 ---
 

@@ -43,9 +43,13 @@ struct AreaView: View {
         }
     }
 
-    private func sections(_ items: [Finding]) -> some View {
+    @ViewBuilder private func sections(_ items: [Finding]) -> some View {
         ForEach(groups(items), id: \.rule.id) { group in
-            RuleSection(rule: group.rule, items: group.items)
+            if group.rule.area == .largeFiles {
+                LargeFilesSections(rule: group.rule, items: group.items)
+            } else {
+                FindingSection(title: group.rule.title, text: group.rule.why, safety: group.rule.safety, items: group.items)
+            }
         }
     }
 
@@ -109,7 +113,7 @@ struct AreaView: View {
         case .mail:
             return ("Mail attachments", "I'll find attachments Mail has downloaded. With iCloud, Gmail, Exchange or IMAP they stay on your mail server and Mail fetches them again; with a POP account they may be the only copy. Needs Full Disk Access.", "Find attachments")
         default:
-            return ("Find big files", "I'll look in Downloads, Desktop, Documents, Movies, Music and Pictures for files over 500 MB and old installers. macOS will ask whether I may look in each folder; that's expected.", "Look for big files")
+            return ("Find big files", "I'll look in Downloads, Desktop, Documents, Movies, Music and Pictures for files over \(Bytes.format(Rules.largeFileBytes)) and old installers. macOS will ask whether I may look in each folder; that's expected.", "Look for big files")
         }
     }
 }
@@ -132,9 +136,47 @@ struct EmptyState<Actions: View>: View {
     }
 }
 
-struct RuleSection: View {
-    @Environment(AppModel.self) private var model
+/// Large Files: what it lists, how to group it, then a card per group (phase 13).
+struct LargeFilesSections: View {
     let rule: Rule
+    let items: [Finding]
+    @AppStorage("largeFilesGrouping") private var grouping = FileGrouping.kind
+
+    var body: some View {
+        Card {
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(rule.title).font(.rounded(16, .bold)).foregroundStyle(Theme.ink)
+                        SafetyPill(safety: rule.safety)
+                    }
+                    Text(rule.why).font(.rounded(13)).foregroundStyle(Theme.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Picker("Group by", selection: $grouping) {
+                    ForEach(FileGrouping.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented).fixedSize()
+            }
+        }
+        ForEach(grouping.groups(items)) { group in
+            FindingSection(title: group.title, text: LargeFilesSections.summary(group.items), items: group.items)
+        }
+    }
+
+    static func summary(_ items: [Finding]) -> String {
+        "\(items.count) file\(items.count == 1 ? "" : "s"), \(Bytes.format(items.reduce(0) { $0 + $1.bytes }))"
+    }
+}
+
+/// A card of finds with a title and a button that picks them all.
+struct FindingSection: View {
+    @Environment(AppModel.self) private var model
+    let title: String
+    let text: String
+    /// Shown as a pill next to the title; rows that differ show their own. Nil: said above already.
+    var safety: Safety?
     let items: [Finding]
 
     var body: some View {
@@ -143,10 +185,10 @@ struct RuleSection: View {
                 HStack(alignment: .top, spacing: 10) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 8) {
-                            Text(rule.title).font(.rounded(16, .bold)).foregroundStyle(Theme.ink)
-                            SafetyPill(safety: rule.safety)
+                            Text(title).font(.rounded(16, .bold)).foregroundStyle(Theme.ink)
+                            if let safety { SafetyPill(safety: safety) }
                         }
-                        Text(rule.why).font(.rounded(13)).foregroundStyle(Theme.muted)
+                        Text(text).font(.rounded(13)).foregroundStyle(Theme.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
@@ -154,13 +196,13 @@ struct RuleSection: View {
                     let anyPickable = items.contains { model.pickLock($0) == nil }
                     let allOn = anyPickable && items.allSatisfy { model.selected.contains($0.id) || model.pickLock($0) != nil }
                     Button(allOn ? "Pick none" : "Pick all") { model.setAll(items, on: !allOn) }
-                        .buttonStyle(SoftButtonStyle(tint: Theme.color(rule.area)))
+                        .buttonStyle(SoftButtonStyle(tint: items.first.map { Theme.color($0.area) } ?? Theme.pink))
                         .disabled(!anyPickable)
                 }
                 .padding(16)
                 Divider().overlay(Theme.cardLine)
                 ForEach(items) { f in
-                    FindingRow(finding: f, sectionSafety: rule.safety)
+                    FindingRow(finding: f, sectionSafety: safety)
                     if f.id != items.last?.id { Divider().overlay(Theme.cardLine).padding(.leading, 64) }
                 }
             }
@@ -382,7 +424,7 @@ struct FindingRow: View {
                     Text(note).font(.rounded(12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
                 if let used = finding.lastUsed {
-                    Text("\(finding.area == .apps ? "Last opened" : "Last touched") \(used.formatted(.relative(presentation: .named)))")
+                    Text("\(finding.area == .apps ? "Last opened" : finding.area == .largeFiles ? "Last used" : "Last touched") \(used.formatted(.relative(presentation: .named)))")
                         .font(.rounded(12)).foregroundStyle(Theme.muted)
                 }
             }
