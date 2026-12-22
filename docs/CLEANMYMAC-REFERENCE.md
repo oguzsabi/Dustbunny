@@ -174,6 +174,8 @@ Empties every trash: `~/.Trash`, each mounted volume's `/Volumes/*/.Trashes`, iC
 
 Files whose bundle ID matches no installed app: preferences and support files of apps already removed. Runs in the background and can take a while. (seen: `allBundleIDsAppropriateToContainers`)
 
+**Dustbunny has** (phase 15): a card per removed app, named when it is known, with what each file is; and settings files left by test runs. Settings of removed apps are left alone on purpose.
+
 ### 4.3 Installation files
 
 DMG and PKG files (`com.apple.disk-image-udif`, `com.apple.installer-package-archive`) whose app is installed. At runtime it found them anywhere in the home folder through Spotlight, not only in Downloads and on the Desktop. Uses `hdiutil` to read disk images. (seen: `UnusedDiskImagesScanning`)

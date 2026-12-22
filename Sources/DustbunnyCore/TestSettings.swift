@@ -12,7 +12,7 @@ public enum TestSettings {
     /// "MeasureTests-1B4E28BA-2FA1-41D2-883F-0016D3CCA427.plist" is ("MeasureTests", "-"). Nil for any other name.
     /// The only names `PathGuard` lets go from `Library/Preferences`, so it's strict: a whole random ID (UUID version
     /// 4) right before ".plist", and before it a name with no dot. Apps name their settings after their bundle ID, and
-    /// a bundle ID has dots ("com.example.app.<ID>.plist" stays); a Mac's own hardware ID isn't version 4.
+    /// a bundle ID has dots, so "com.example.app.<ID>.plist" stays.
     public static func parse(_ fileName: String) -> (name: String, separator: String)? {
         let end = ".plist"
         guard fileName.utf8.count > 36 + end.utf8.count, fileName.lowercased().hasSuffix(end) else { return nil }
@@ -23,7 +23,7 @@ public enum TestSettings {
         guard digits[14] == UInt8(ascii: "4"), "89ab".utf8.contains(digits[19]) else { return nil }
         let separator = before.last.flatMap { "-._".contains($0) ? String($0) : nil } ?? ""
         let name = before.dropLast(separator.count)
-        guard name.contains(where: { $0.isLetter }), !name.contains("."), !name.contains("/") else { return nil }
+        guard name.contains(where: { $0.isLetter }), !name.unicodeScalars.contains(".") else { return nil }
         return (String(name), separator)
     }
 

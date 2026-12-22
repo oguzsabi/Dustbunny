@@ -18,9 +18,10 @@ final class TestSettingsTests: XCTestCase {
 
     static let refused = [
         "com.example.app.plist", "com.example.app-\(id).plist", "com.example.app.\(id).plist", "Tests.Sub-\(id).plist",
+        "com.\u{301}example-\(id).plist",                       // a dot with an accent on it
         "\(id).plist", "-\(id).plist", "...\(id).plist", "1-\(id).plist", "Tests.plist", "Tests-\(id)", "Tests-\(id).plist.bak",
         "Tests-\(id)x.plist", "Tests-\(id).json", "Tests-\(id.dropLast()).plist", "Tests-\(id.replacingOccurrences(of: "-", with: "")).plist",
-        // A Mac's hardware ID and other IDs that aren't random: version 5, version 1, no variant.
+        // IDs that aren't random: version 5, version 1, no variant.
         "Tests-1B4E28BA-2FA1-51D2-883F-0016D3CCA427.plist", "Tests-1B4E28BA-2FA1-11D2-883F-0016D3CCA427.plist",
         "Tests-1B4E28BA-2FA1-41D2-C83F-0016D3CCA427.plist", ".GlobalPreferences.plist", "",
     ]

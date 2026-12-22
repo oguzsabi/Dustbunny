@@ -60,8 +60,16 @@ final class RulesSafetyTests: XCTestCase {
     func testPrivateThingsAreNeverOffered() async throws {
         try h.plantEveryRule()
         try h.plantPrivate()
-        let found = await h.scan()
-        for rel in FakeHome.privateFiles {
+        // Enough of each for the test settings rule, which wants several files with one name.
+        var settings: [String] = []
+        for name in ["com.example.app.Flags-", "ByHost/SampleTests-", "Unused-", "Fresh-"] {
+            for _ in 0..<5 {
+                settings.append("Library/Preferences/\(name)\(UUID().uuidString).plist")
+                try h.putSettings(String(settings.last!.dropFirst("Library/Preferences/".count)), days: name == "Fresh-" ? 0 : 30)
+            }
+        }
+        let found = await h.scan().flatMap(\.each)
+        for rel in FakeHome.privateFiles + settings {
             let p = h.home.appendingPathComponent(rel).path
             let hit = found.first { p == $0.url.path || PathGuard.isInside(p, $0.url.path) }
             XCTAssertNil(hit, "\(rel) is offered by \(hit?.ruleID ?? "")")

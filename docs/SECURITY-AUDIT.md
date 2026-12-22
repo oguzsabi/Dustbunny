@@ -188,6 +188,8 @@ The maintainer agreed to loosen `PathGuard` for one kind of file in `Library/Pre
 
 The guard can't tell a test's file from an app's file with the same kind of name. The rule narrows it further (at least 3 files with one name, unchanged for a day, no installed app with that name), and the finds are "Check first", never picked. A file with such a name that is big enough for the Space Map to list can also be picked there by hand.
 
+The root helper uses the same guard, so the exception would have let it put a root-owned item from the Trash into `Library/Preferences` under such a name. A security review of the change found no way to gain anything from that, but the helper never needs it: its guard has no exception (`PutBackPolicyTests.testTheHelperNeverTouchesSettings`).
+
 One row can stand for tens of thousands of files. Each is checked and moved on its own, and has its own line in History. Saving History after every move would take hours there, so once a save takes over 10 ms it's done less often, using about a tenth of the time. A quit or crash in between can leave the last few seconds' items in the Trash without a line in History; Finder's own Put Back is then the way back.
 
 ## Not verified

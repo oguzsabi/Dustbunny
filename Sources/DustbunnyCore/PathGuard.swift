@@ -33,12 +33,15 @@ public struct PathGuard: Sendable {
     private let protectedTrees: [(String, String)]
     private let mailRoot: String
     private let preferencesRoot: String
+    private let allowsTestSettings: Bool
     private let safariRoot: String
     private let appleContainerRoots: [String]
     /// The only places inside Apple's own app data that a rule may touch, exactly.
     private let appleContainerExceptions: [String]
 
-    public init(home: URL, applicationFolders: [URL], tempFolders: [URL] = []) {
+    /// `testSettings`: whether settings files of test runs may go. The root helper never needs them, so it says no.
+    public init(home: URL, applicationFolders: [URL], tempFolders: [URL] = [], testSettings: Bool = true) {
+        self.allowsTestSettings = testSettings
         let h = PathGuard.resolve(home)
         self.home = h
         self.allowedRoots = [h] + applicationFolders.map(PathGuard.resolve)
@@ -219,7 +222,7 @@ public struct PathGuard: Sendable {
         }
         // Your settings stay, except files named the way test runs name theirs (`TestSettings.parse`), directly in the
         // folder. Only a real file may go: never a folder or a link with such a name.
-        if (lp as NSString).deletingLastPathComponent == preferencesRoot, TestSettings.parse(r.lastPathComponent) != nil {
+        if allowsTestSettings, (lp as NSString).deletingLastPathComponent == preferencesRoot, TestSettings.parse(r.lastPathComponent) != nil {
             guard destination || Cleaner.isRegularFile(p) else { throw GuardError.protectedFolder("those are your settings") }
             return r
         }

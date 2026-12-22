@@ -81,8 +81,10 @@ public struct HelperPolicy: Sendable {
         self.trashOwner = trashOwner ?? person.uid
     }
 
-    /// The guard for this person: their home, the Applications folders, no temp folders.
-    public var pathGuard: PathGuard { PathGuard(home: person.home, applicationFolders: applicationFolders) }
+    /// The guard for this person: their home, the Applications folders, no temp folders, nothing in their settings.
+    public var pathGuard: PathGuard {
+        PathGuard(home: person.home, applicationFolders: applicationFolders, testSettings: false)
+    }
 
     /// Where a protected item may be (source of a move, or place to put one back): in an Applications folder only
     /// a whole app directly inside; anywhere else only what the guard allows in the person's home.

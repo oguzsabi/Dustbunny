@@ -42,6 +42,20 @@ final class PutBackPolicyTests: XCTestCase {
         XCTAssertTrue(world.exists(landed), "still in the Trash")
     }
 
+    /// Clean up may move settings files of test runs; the helper has no business in Library/Preferences at all.
+    func testTheHelperNeverTouchesSettings() throws {
+        let (_, landed, number) = try trashedApp()
+        let prefs = world.home.appendingPathComponent("Library/Preferences")
+        let file = try world.file(prefs.appendingPathComponent("Tests-1B4E28BA-2FA1-41D2-883F-0016D3CCA427.plist"))
+        let id = try XCTUnwrap(world.id(file))
+        XCTAssertEqual(world.mover.toTrash(file.path, device: id.device, fileNumber: id.fileNumber, trashName: "x.plist"),
+                       .failure(.outsideGuard))
+        let free = prefs.appendingPathComponent("Tests-1B4E28BA-2FA1-41D2-883F-0016D3CCA428.plist")
+        XCTAssertEqual(world.mover.putBack(landed.path, to: free.path, fileNumber: number), .outsideGuard)
+        XCTAssertTrue(world.exists(landed))
+        XCTAssertTrue(world.exists(file))
+    }
+
     func testTakenPlaceIsRefused() throws {
         let (app, landed, number) = try trashedApp()
         try world.app("iMovie.app")

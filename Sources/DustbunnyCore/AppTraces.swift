@@ -23,7 +23,8 @@ public struct AppTrace: Hashable, Sendable {
 }
 
 /// Finds the files an app spreads around ~/Library, and files left by apps that are gone.
-/// Read-only. Library/Preferences is never offered (PathGuard protects it).
+/// Read-only. Library/Preferences is never looked in, so an app's settings stay
+/// (PathGuard protects them too, but for the names test runs use: `TestSettings`).
 public enum AppTraces {
     /// Library folders apps keep data in, and the suffix their entries carry.
     static let places: [(folder: String, suffix: String, helpers: Bool, byName: Bool)] = [
