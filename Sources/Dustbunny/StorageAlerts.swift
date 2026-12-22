@@ -64,7 +64,7 @@ final class StorageAlerts {
         guard let model = AppModel.shared, !model.cleaning else { return }
         let d = UserDefaults.standard, home = model.home
         func on(_ k: Kind) -> Bool { d.object(forKey: k.settingKey) as? Bool ?? true }
-        if on(.space), let disk = DiskSize.volume(for: home), disk.free > 0 {
+        if on(.space), let disk = DiskSize.volume(for: home) {
             await tell(.space, bytes: disk.free, Self.decide(free: disk.free, total: disk.total, told: d.bool(forKey: Kind.space.toldKey)), d)
         }
         // The Trash can only be read with Full Disk Access.
@@ -77,11 +77,14 @@ final class StorageAlerts {
     /// Remembered as told only once it was shown: with another note up, the next look tries again.
     private func tell(_ kind: Kind, bytes: Int64, _ now: (tell: Bool, told: Bool), _ d: UserDefaults) async {
         if now.tell {
-            guard await LeftoverAlert.note(Self.text(kind, bytes: bytes), id: kind.notificationID,
+            guard await LeftoverAlert.note(Self.text(kind, bytes: bytes), kind: kind,
                                            button: kind == .trash ? "Look…" : "Open Dustbunny", action: { Self.open(kind) }) else { return }
         }
         d.set(now.told, forKey: kind.toldKey)
     }
+
+    /// The note was replaced before anyone answered it: say it again at the next look.
+    static func replaced(_ kind: Kind, _ d: UserDefaults = .standard) { d.removeObject(forKey: kind.toldKey) }
 
     /// The screen that helps: History empties the Trash, Home scans.
     static func open(_ kind: Kind) { LeftoverAlert.openMain { $0.open(kind == .trash ? .history : .home) } }

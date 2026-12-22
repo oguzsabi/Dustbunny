@@ -29,6 +29,23 @@ final class StorageAlertsTests: XCTestCase {
         XCTAssertTrue(free(24 * gb, of: 250 * gb))
     }
 
+    @MainActor func testAReplacedNoteIsToldAgain() throws {
+        let d = try temporaryDefaults()
+        d.set(true, forKey: StorageAlerts.Kind.space.toldKey)
+        d.set(true, forKey: StorageAlerts.Kind.trash.toldKey)
+        StorageAlerts.replaced(.space, d)
+        XCTAssertFalse(d.bool(forKey: StorageAlerts.Kind.space.toldKey))
+        XCTAssertTrue(d.bool(forKey: StorageAlerts.Kind.trash.toldKey))
+        XCTAssertTrue(StorageAlerts.decide(free: 0, total: 500_000_000_000, told: false).tell, "a full disk most of all")
+    }
+
+    func testFreeSpaceWithoutAFigureForImportantUse() {
+        XCTAssertEqual(DiskSize.free(important: 9, plain: 5), 9)
+        XCTAssertEqual(DiskSize.free(important: 0, plain: 5), 5)
+        XCTAssertEqual(DiskSize.free(important: nil, plain: 5), 5)
+        XCTAssertEqual(DiskSize.free(important: 0, plain: 0), 0)
+    }
+
     func testEachKindHasItsOwnKeysAndWords() {
         XCTAssertEqual(Set(StorageAlerts.Kind.allCases.flatMap { [$0.settingKey, $0.toldKey, $0.notificationID] }).count, 6)
         XCTAssertTrue(StorageAlerts.text(.trash, bytes: 3_000_000_000).title.contains("in the Trash"))
@@ -44,6 +61,8 @@ final class StorageAlertsTests: XCTestCase {
         XCTAssertEqual(none, V.Task_.allCases.filter { !$0.permanent })
         XCTAssertEqual(V.hiddenLine(shown: none, hasDevTools: true), "Nothing to remove on this Mac: local snapshots, unavailable simulators.")
         XCTAssertEqual(V.shown(hasDevTools: true, snapshots: [], sims: [], keep: [.snapshots]).contains(.snapshots), true, "its result still shows")
+        XCTAssertTrue(V.shown(hasDevTools: true, snapshots: [], sims: [], keep: V.kept(results: [], running: .simulators)).contains(.simulators), "still running")
+        XCTAssertEqual(V.kept(results: [.memory], running: nil), [.memory])
         let noTools = V.shown(hasDevTools: false, snapshots: ["a"], sims: nil, keep: [])
         XCTAssertFalse(noTools.contains(.simulators))
         XCTAssertNil(V.hiddenLine(shown: noTools, hasDevTools: false))

@@ -37,7 +37,7 @@ final class InstallersTests: XCTestCase {
         let found = await Scanner(env: env).scan([Rules.rule("large-files")!])
         XCTAssertEqual(Set(found.map(\.url.lastPathComponent)), ["Paint-1.0.dmg", "Paint.dmg"])
         XCTAssertEqual(found.count, 2, "each once")
-        XCTAssertTrue(found.allSatisfy { $0.note == "Paint is installed, so you may not need its installer." && $0.safety == .review })
+        XCTAssertTrue(found.allSatisfy { $0.note == "Named like an installer of Paint, which is installed. Check what's in it if you aren't sure." && $0.safety == .review })
         for f in found { XCTAssertNoThrow(try h.pathGuard.check(f.url)) }
     }
 

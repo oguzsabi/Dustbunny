@@ -260,9 +260,12 @@ final class LeftoverWatcher {
 @MainActor
 enum LeftoverAlert {
     private static var panel: NSPanel?
+    /// What the note that's up tells, when it's a storage alert.
+    private static var storageKind: StorageAlerts.Kind?
 
     static func show(_ offers: [LeftoverOffer]) {
         if let icon = menuBarIconFrame() {
+            if let kind = storageKind { StorageAlerts.replaced(kind) }
             showPanel(text(offers), button: "Review…", action: review, under: icon)
         } else {
             notify(offers)
@@ -271,10 +274,11 @@ enum LeftoverAlert {
 
     /// Another short note, told the same way (`StorageAlerts`). It never replaces a note that's up, and never makes
     /// macOS ask about notifications. False when it wasn't shown.
-    static func note(_ text: (title: String, body: String), id: String, button: String, action: @escaping () -> Void) async -> Bool {
+    static func note(_ text: (title: String, body: String), kind: StorageAlerts.Kind, button: String, action: @escaping () -> Void) async -> Bool {
         if let icon = menuBarIconFrame() {
             guard panel == nil else { return false }
             showPanel(text, button: button, action: { dismiss(); action() }, under: icon)
+            storageKind = kind
             return true
         }
         guard canNotify,
@@ -282,12 +286,13 @@ enum LeftoverAlert {
         let content = UNMutableNotificationContent()
         content.title = text.title
         content.body = text.body
-        return (try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))) != nil
+        return (try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: kind.notificationID, content: content, trigger: nil))) != nil
     }
 
     static func dismiss() {
         panel?.orderOut(nil)
         panel = nil
+        storageKind = nil
     }
 
     /// Opens the Leftovers screen with the deleted apps' files listed.

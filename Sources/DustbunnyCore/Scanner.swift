@@ -273,7 +273,7 @@ public struct Scanner: Sendable {
         let apps = AppTraces.installedApps(in: env.applicationFolders).map(\.name)
         func installed(_ url: URL) -> String? {
             guard Scanner.installerExtensions.contains(url.pathExtension.lowercased()) else { return nil }
-            return Installers.app(for: url.lastPathComponent, among: apps).map { "\($0) is installed, so you may not need its installer." }
+            return Installers.app(for: url.lastPathComponent, among: apps).map { "Named like an installer of \($0), which is installed. Check what's in it if you aren't sure." }
         }
         let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .contentAccessDateKey, .contentModificationDateKey,
                                       .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]

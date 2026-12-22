@@ -55,11 +55,16 @@ public enum DiskSize {
 
     /// Free and total space on the volume holding `url`.
     public static func volume(for url: URL) -> (free: Int64, total: Int64)? {
-        let keys: Set<URLResourceKey> = [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]
+        let keys: Set<URLResourceKey> = [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey, .volumeTotalCapacityKey]
         guard let rv = try? url.resourceValues(forKeys: keys),
               let total = rv.volumeTotalCapacity else { return nil }
-        let free = rv.volumeAvailableCapacityForImportantUsage ?? 0
-        return (free, Int64(total))
+        return (free(important: rv.volumeAvailableCapacityForImportantUsage, plain: rv.volumeAvailableCapacity), Int64(total))
+    }
+
+    /// macOS says 0 (or nothing) for important use on drives it doesn't keep that figure for: the plain one counts then.
+    static func free(important: Int64?, plain: Int?) -> Int64 {
+        if let important, important > 0 { return important }
+        return Int64(plain ?? 0)
     }
 
     /// Newest modification date among the files of a folder, looking `depth` levels down,

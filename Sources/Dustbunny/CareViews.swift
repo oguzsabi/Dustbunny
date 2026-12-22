@@ -220,7 +220,7 @@ struct MaintenanceView: View {
             VStack(alignment: .leading, spacing: 14) {
                 ScreenHeader(screen: .maintenance, subtitle: "Small fixes macOS has tools for. Each runs only when you press it.") { EmptyView() }
                 let shown = Self.shown(hasDevTools: Self.hasDevTools, snapshots: snapshots, sims: unavailableSims,
-                                       keep: Set(model.maintenanceResults.keys))
+                                       keep: Self.kept(results: Set(model.maintenanceResults.keys), running: model.maintenanceRunning))
                 ForEach(shown) { t in card(t) }
                 if let line = Self.hiddenLine(shown: shown, hasDevTools: Self.hasDevTools) {
                     Text(line).font(.rounded(12)).foregroundStyle(Theme.muted)
@@ -300,6 +300,9 @@ struct MaintenanceView: View {
             }
         }
     }
+
+    /// Tasks shown whatever the counts say: those with a result, and the one that's running.
+    static func kept(results: Set<Task_>, running: Task_?) -> Set<Task_> { results.union([running].compactMap { $0 }) }
 
     static func hiddenLine(shown: [Task_], hasDevTools: Bool) -> String? {
         // Without Apple's developer tools there are no simulators to speak of.
