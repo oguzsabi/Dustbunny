@@ -271,8 +271,8 @@ Lists apps that open at login and background items (LaunchAgents, LaunchDaemons,
   - It found over a thousand near-identical video frames in a project folder, so it is not limited to Photos.
 - **Downloads:** grouped by source (Chrome, Slack, Safari). Only files that still exist and appear in the browser's download history are listed.
 
-**Dustbunny has:** large files (from 50 MB, by kind, size or last use), old downloads, duplicates (hash, keep at least one, skips hardlinks, packages, iCloud placeholders), similar images (Vision feature prints).
-**Missing:** blur and noise marks with a best-pick, Photos library, downloads by source, duplicate downloads, folder activity tracking.
+**Dustbunny has:** large files (from 50 MB, by kind, size or last use), old downloads, duplicates (hash, keep at least one; keep the suggested, oldest or newest, skips hardlinks, packages, iCloud placeholders), similar images (Vision feature prints).
+**Missing:** blur and noise marks (the suggested best photo goes by pixels, then file size), Photos library, downloads by source, duplicate downloads, folder activity tracking.
 
 ---
 

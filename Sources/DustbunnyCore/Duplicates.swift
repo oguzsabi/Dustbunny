@@ -1,53 +1,6 @@
 import Foundation
 import CryptoKit
 
-/// Files where one copy should stay: exact duplicates, or photos that look alike.
-public struct CopyGroup: Identifiable, Sendable, Hashable {
-    public let files: [URL]
-    /// Size of each file, in the same order.
-    public let bytes: [Int64]
-    /// The copy kept by default.
-    public let keeper: URL
-    /// A file is in one group only, so its first file names it.
-    public var id: String { files[0].path }
-    public var totalBytes: Int64 { bytes.reduce(0, +) }
-    /// What removing all but the kept copy frees.
-    public var extraBytes: Int64 { totalBytes - (zip(files, bytes).first { $0.0 == keeper }?.1 ?? 0) }
-
-    public init(files: [URL], bytes: [Int64], keeper: URL) {
-        self.files = files
-        self.bytes = bytes
-        self.keeper = keeper
-    }
-
-    /// Identical files of `size` bytes each. Keeps the oldest, then the shortest path.
-    static func duplicates(_ files: [URL], size: Int64) -> CopyGroup {
-        let sorted = files.sorted { $0.path < $1.path }
-        let created = { (u: URL) in (try? u.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantFuture }
-        let keeper = sorted.min { a, b in
-            let (da, db) = (created(a), created(b))
-            return da != db ? da < db : a.path.count < b.path.count
-        }!
-        return CopyGroup(files: sorted, bytes: freeable(sorted, bytes: Array(repeating: size, count: sorted.count), keeper: keeper),
-                         keeper: keeper)
-    }
-
-    /// What removing each file frees. An APFS clone shares its data with the file it was cloned from (Finder's
-    /// Duplicate makes clones), so a file sharing the kept copy's data frees nothing, and of several sharing
-    /// other data only the first counts. The kept copy keeps its own size.
-    static func freeable(_ files: [URL], bytes: [Int64], keeper: URL) -> [Int64] {
-        let ids = files.map { try? $0.resourceValues(forKeys: [.fileContentIdentifierKey]).fileContentIdentifier }
-        var seen = Set<Int64>()
-        if let i = files.firstIndex(of: keeper), let k = ids[i] { seen.insert(k) }
-        return zip(zip(files, bytes), ids).map { pair, id in
-            let (file, size) = pair
-            if file == keeper { return size }
-            guard let id else { return size }
-            return seen.insert(id).inserted ? size : 0
-        }
-    }
-}
-
 public struct DuplicateProgress: Sendable {
     public let stage: String
     public let done: Int
@@ -197,7 +150,7 @@ public enum DuplicateFinder {
     public static func keepOnePicks(_ groups: [CopyGroup], identical: Bool) -> (pick: Set<String>, unpick: Set<String>) {
         guard identical else { return ([], []) }
         var pick = Set<String>(), unpick = Set<String>()
-        for g in groups { for f in g.files { if f == g.keeper { unpick.insert(f.path) } else { pick.insert(f.path) } } }
+        for g in groups { for f in g.files { if f == g.suggested { unpick.insert(f.path) } else { pick.insert(f.path) } } }
         return (pick, unpick)
     }
 
@@ -229,7 +182,8 @@ public enum DuplicateFinder {
             let staying = paths.filter { !Cleaner.isGone($0, in: gone) && fm.fileExists(atPath: $0) }
             guard !staying.isEmpty else { return true }
             guard identical else { return false }
-            let size = g.bytes.first ?? 0
+            // Not what removing it frees: that is 0 for a clone, and nothing compared would always match.
+            let size = g.info.first?.size ?? 0
             let pickedHashes = Set(paths.filter { gone.contains($0) && fm.fileExists(atPath: $0) }
                                         .compactMap { hash(URL(fileURLWithPath: $0), bytes: size) })
             return !staying.contains { p in hash(URL(fileURLWithPath: p), bytes: size).map(pickedHashes.contains) == true }

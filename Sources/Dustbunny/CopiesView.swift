@@ -48,16 +48,39 @@ final class CopiesModel {
             hitImageLimit = hitLimit
             scanning = false
             scanned = true
-            var list: [Finding] = []
-            for g in found {
-                for (url, size) in zip(g.files, g.bytes) {
-                    list.append(Finding(ruleID: kind == .duplicates ? ManualRule.duplicates : ManualRule.similarImages, area: area, url: url,
-                                        title: url.lastPathComponent, detail: url.deletingLastPathComponent().tildePath(home: model.home),
-                                        bytes: size, safety: .review))
-                }
-            }
-            model.setExtra(area, list)  // nothing is picked for you: "Keep one" picks the extra copies
+            show(in: model)  // nothing is picked for you: "Keep one" picks the extra copies
         }
+    }
+
+    private func show(in model: AppModel) {
+        model.setExtra(area, groups.flatMap { g in
+            zip(g.files, g.bytes).map { url, size in
+                Finding(ruleID: kind == .duplicates ? ManualRule.duplicates : ManualRule.similarImages, area: area, url: url,
+                        title: url.lastPathComponent, detail: url.deletingLastPathComponent().tildePath(home: model.home),
+                        bytes: size, safety: .review)
+            }
+        })
+    }
+
+    /// Picks every copy of a group but the one `rule` keeps; with no rule, unpicks them all.
+    func keep(_ rule: KeepRule?, of group: Group, model: AppModel) {
+        guard let i = groups.firstIndex(where: { $0.id == group.id }),
+              let kept = groups[i].kept(by: rule ?? .suggested) else { return }
+        groups[i] = groups[i].keeping(kept)
+        show(in: model)  // the sizes follow the copy that stays
+        for f in groups[i].files {
+            if rule == nil || f == kept { model.selected.remove(f.path) } else { model.selected.insert(f.path) }
+        }
+    }
+
+    /// Picks the extra copies of every group of exact copies, keeping the suggested one of each.
+    func keepOneOfEach(model: AppModel) {
+        let picks = DuplicateFinder.keepOnePicks(groups, identical: kind == .duplicates)
+        guard !picks.pick.isEmpty else { return }
+        groups = groups.map { $0.keeping($0.suggested) }
+        show(in: model)
+        model.selected.subtract(picks.unpick)
+        model.selected.formUnion(picks.pick)
     }
 
     func cancel() {
@@ -72,10 +95,7 @@ final class CopiesModel {
 
     func removeTrashed(_ paths: Set<String>) {
         groups = groups.compactMap { g in
-            let left = zip(g.files, g.bytes).filter { !Cleaner.isGone(PathGuard.resolveParent($0.0).path, in: paths) }
-            guard left.count > 1 else { return nil }
-            let files = left.map(\.0)
-            return Group(files: files, bytes: left.map(\.1), keeper: files.contains(g.keeper) ? g.keeper : files[0])
+            g.without({ Cleaner.isGone(PathGuard.resolveParent($0).path, in: paths) }, identical: kind == .duplicates)
         }
     }
 }
@@ -94,11 +114,8 @@ struct CopiesView: View {
                     if copies.scanned && !copies.scanning {
                         HStack {
                             if !copies.groups.isEmpty && copies.kind == .duplicates {
-                                Button("Keep one of each") {
-                                    let picks = DuplicateFinder.keepOnePicks(copies.groups, identical: copies.kind == .duplicates)
-                                    model.selected.subtract(picks.unpick)
-                                    model.selected.formUnion(picks.pick)
-                                }
+                                Button("Keep one of each") { copies.keepOneOfEach(model: model) }
+                                    .help("Picks every copy except the suggested one of each file")
                                 .buttonStyle(SoftButtonStyle())
                             }
                             Button("Look again") { copies.scan(model: model) }.buttonStyle(SoftButtonStyle())
@@ -196,19 +213,42 @@ struct GroupCard: View {
                     Text(Bytes.format(group.bytes.max() ?? 0) + (copies.kind == .duplicates ? " each" : ""))
                         .font(.rounded(12)).foregroundStyle(Theme.muted)
                     Spacer()
-                    Button("Keep one") {
-                        for f in group.files { if f == group.keeper { model.selected.remove(f.path) } else { model.selected.insert(f.path) } }
+                    Menu {
+                        Button("Keep the suggested one") { copies.keep(.suggested, of: group, model: model) }
+                        Button("Keep the oldest") { copies.keep(.oldest, of: group, model: model) }
+                            .disabled(group.kept(by: .oldest) == nil)
+                        Button("Keep the newest") { copies.keep(.newest, of: group, model: model) }
+                            .disabled(group.kept(by: .newest) == nil)
+                        Divider()
+                        Button("Unpick all") { copies.keep(nil, of: group, model: model) }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text("Keep one")
+                            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold))
+                        }
                     }
-                    .buttonStyle(SoftButtonStyle())
-                    .help("Picks every copy except the one marked \(copies.kind == .duplicates ? "oldest" : "biggest")")
+                    .menuStyle(.button).buttonStyle(SoftButtonStyle()).fixedSize()
+                    .help("Choose which copy stays; the others are picked")
                 }
                 .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 6)
-                ForEach(Array(zip(group.files, group.bytes)), id: \.0) { url, size in
-                    CopyRow(url: url, bytes: size, keeper: url == group.keeper, copies: copies)
+                ForEach(Array(zip(group.files, zip(group.info, group.bytes))), id: \.0) { url, about in
+                    CopyRow(url: url, bytes: about.1, facts: facts(about.0), suggested: url == group.suggested, copies: copies)
                 }
             }
             .padding(.bottom, 6)
         }
+    }
+
+    /// The photo's size in pixels and the date the menu goes by.
+    private func facts(_ info: CopyInfo) -> String {
+        var parts: [String] = []
+        if info.width > 0 { parts.append("\(info.width) × \(info.height)") }
+        if let added = info.added, group.sameCreationDate {
+            parts.append("Added \(added.formatted(date: .abbreviated, time: .shortened))")
+        } else if let created = info.created {
+            parts.append("Created \(created.formatted(date: .abbreviated, time: .shortened))")
+        }
+        return parts.joined(separator: " · ")
     }
 }
 
@@ -216,7 +256,8 @@ struct CopyRow: View {
     @Environment(AppModel.self) private var model
     let url: URL
     let bytes: Int64
-    let keeper: Bool
+    let facts: String
+    let suggested: Bool
     let copies: CopiesModel
     @State private var thumb: NSImage?
 
@@ -233,10 +274,16 @@ struct CopyRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(url.lastPathComponent).font(.rounded(13, .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                    if keeper { Pill(text: copies.kind == .duplicates ? "oldest" : "biggest", color: Theme.mint) }
+                    if suggested {
+                        Pill(text: "suggested", color: Theme.mint)
+                            .help(copies.kind == .duplicates
+                                  ? "The copy outside Downloads and Desktop, without “copy” or “(1)” in its name; then the oldest"
+                                  : "The photo with the most pixels; then the biggest file")
+                    }
                 }
                 Text(url.deletingLastPathComponent().tildePath(home: model.home))
                     .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+                if !facts.isEmpty { Text(facts).font(.rounded(11)).foregroundStyle(Theme.muted).lineLimit(1) }
             }
             Spacer()
             RevealButton(url: url)

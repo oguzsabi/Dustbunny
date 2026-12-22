@@ -1,6 +1,6 @@
 import XCTest
 @testable import Dustbunny
-import DustbunnyCore
+@testable import DustbunnyCore
 
 /// Picks that hang together in the app model.
 @MainActor
@@ -58,5 +58,35 @@ final class SelectionTests: XCTestCase {
         await model.clean()
         XCTAssertNil(model.lastSession)
         XCTAssertEqual(model.notice, "Every copy of a file is picked. Unpick one so it stays.")
+    }
+
+    /// The menu of a group picks every copy but one, in place of what was picked there, and the sizes follow.
+    func testKeepMenuPicksAllButTheChosenCopy() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dustbunny-keep-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let model = AppModel(store: HistoryStore(directory: dir))
+        func info(_ day: Double, _ id: Int64) -> CopyInfo { CopyInfo(size: 10, created: Date(timeIntervalSince1970: day * 86_400), contentID: id) }
+        let f = ["a", "b", "c"].map { URL(fileURLWithPath: "/Users/me/Documents/\($0).mov") }
+        let other = [URL(fileURLWithPath: "/Users/me/x"), URL(fileURLWithPath: "/Users/me/yy")]
+        let copies = model.duplicates
+        copies.groups = [.duplicates(f, info: [info(2, 1), info(1, 1), info(3, 2)]), CopyGroup(files: other, bytes: [5, 5], keeper: other[0])]
+        func picked() -> Set<String> { Set(model.selected.map { URL(fileURLWithPath: $0).lastPathComponent }) }
+        func size(_ url: URL) -> Int64? { model.extra.first { $0.url == url }?.bytes }
+
+        copies.keep(.suggested, of: copies.groups[0], model: model)
+        XCTAssertEqual(picked(), ["a.mov", "c.mov"])
+        XCTAssertEqual(size(f[0]), 0, "shares its data with the copy that stays")
+        copies.keep(.newest, of: copies.groups[0], model: model)
+        XCTAssertEqual(picked(), ["a.mov", "b.mov"])
+        XCTAssertEqual(size(f[0]), 10)
+        copies.keep(.oldest, of: copies.groups[1], model: model)
+        XCTAssertEqual(picked(), ["a.mov", "b.mov"], "no dates: nothing changes")
+        copies.keepOneOfEach(model: model)
+        XCTAssertEqual(picked(), ["a.mov", "c.mov", "yy"])
+        copies.keep(nil, of: copies.groups[0], model: model)
+        XCTAssertEqual(picked(), ["yy"], "only this group's")
+        model.similar.groups = copies.groups
+        model.similar.keepOneOfEach(model: model)
+        XCTAssertEqual(picked(), ["yy"], "look-alikes are never picked in one go")
     }
 }

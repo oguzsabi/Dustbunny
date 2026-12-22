@@ -63,10 +63,7 @@ public enum SimilarImageFinder {
         }
         let groups = clusters.map { $0.map { prints[$0].0 } }.map { urls in
             let sorted = urls.sorted { $0.path < $1.path }
-            let bytes = sorted.map { DiskSize.allocated($0) }
-            // The biggest file is kept by default: usually the best quality.
-            let keeper = zip(sorted, bytes).max { $0.1 < $1.1 }!.0
-            return CopyGroup(files: sorted, bytes: CopyGroup.freeable(sorted, bytes: bytes, keeper: keeper), keeper: keeper)
+            return CopyGroup.lookAlikes(sorted, info: sorted.map { CopyInfo.read($0, size: DiskSize.allocated($0), photo: true) })
         }
         .sorted { $0.totalBytes > $1.totalBytes }
         return (groups, hitLimit)

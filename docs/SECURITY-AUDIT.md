@@ -172,6 +172,12 @@ Read through on 2026-12-22 by the same agent that wrote it (no independent revie
 - The icon it offers to drag is Dustbunny's own app, never as a move.
 - "Quit and reopen" is the updater's own reopening, and is off during a clean.
 
+## Duplicates: an edited copy that stays (phase 14, 2026-12-22)
+
+The check from H2 hashed as many bytes as removing the group's first file frees. For an APFS clone that is 0, and Finder's Duplicate makes clones named "x copy", which sort before "x". With 0 bytes compared, every copy matched, so a copy that stays and was edited after the scan passed as unchanged. The picked copies went to the Trash, so Put back could still return them. The check now hashes the file's whole size (`CopyInfo.size`). Test: `CopyGroupTests.testAnEditedKeptCopyIsNoticedWhenTheFirstCopyIsAClone`.
+
+The "Keep one" menu only changes what is picked; both checks before cleaning go by the picks, whichever rule made them. Similar Images still has no button that picks in every group (A-L4).
+
 ## Not verified
 
 Updated in phase 23 (2026-12-07). What could be automated now has tests; the rest is checked by hand.

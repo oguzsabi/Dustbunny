@@ -66,10 +66,14 @@ These come from the "Seen at runtime" blocks in [CLEANMYMAC-REFERENCE.md](CLEANM
     - Done: the limit is 50 MB (`Rules.largeFileBytes`); installers in Downloads still count from 20 MB. A "Group by" switch on the screen (Kind, Size, Last used; remembered) and a card per group with its own Pick all (`FileGrouping`). The kind comes from the extension only. "Last used" is Spotlight's last-opened date, else the access date.
     - Left out: the overview card, as Dustbunny has none.
     - It looks through the whole home folder (maintainer's yes, 2026-12-22), except Library, Applications, hidden folders and, outside the six personal folders, apps and the folders tools fill (`node_modules`, `build`, `vendor`…: `Scanner.neverDescend`). A file in a project names it ("Part of the project “clipfrog”, which may need it."): the nearest folder with a Git repository or a project file.
-14. [ ] **Duplicates and Similar Images selection.**
+14. [x] **Duplicates and Similar Images selection (2026-12-22).**
     - Duplicates: per-file Select menu with Smartly / Oldest / Newest / Deselect All.
     - Overview counts only copies from the last 3 months.
     - Similar Images: mark a suggested best copy (reference section 6).
+    - Done: "Keep one" on each group is a menu: the suggested one, the oldest, the newest, Unpick all (`KeepRule`, `CopyGroup.swift`). Suggested duplicate: outside Downloads and Desktop, then without "copy" or "(1)" in its name, then the oldest, then the shortest path. Suggested photo: most pixels, then the biggest file. "Keep one of each" keeps the suggested ones.
+    - A copy made on a Mac keeps its original's creation date, so age goes by creation, then by the date added to its folder. When neither tells them apart, oldest and newest are off. Rows show the date used, and a photo's size in pixels.
+    - Sizes follow the copy that stays (a clone of it frees nothing). Found on the way and fixed: the check before cleaning compared 0 bytes when the first copy was a clone (SECURITY-AUDIT).
+    - Left out: the overview count, as Dustbunny has no overview card.
 15. [ ] **Leftovers.**
     - Count orphaned `~/Library/Preferences/<id>.plist` files (bundle ID matches no installed app).
     - Name rows by app when known, else by bundle ID.
@@ -236,3 +240,4 @@ Later, from the gap lists in [CLEANMYMAC-REFERENCE.md](CLEANMYMAC-REFERENCE.md):
 - 2026-12-22: Phase 38 confirmed by the maintainer. Phase 12 built, not released (see the phase). Also fixed: with the ChatGPT app open (its ID is `com.openai.codex`), its "Codex" folders were ticked; a folder named like the end of an open app's ID now counts as that app's, except for endings that say nothing ("client", "helper"). Three new core tests and one extended, 4 of 4 deliberate breaks caught; 237 core, 256 monitor and 61 helper tests pass (5 skipped). A read-only scan of this Mac ticks 4.7 GB (5.1 GB before): only caches and logs.
 - 2026-12-22: Phase 13 built, not released (see the phase). Tests: FileGroupsTests (6), the Large Files rule at the new limit; 5 of 5 deliberate breaks caught. 243 core, 256 monitor and 61 helper tests pass (5 skipped). The screen was looked at in rendered pictures, light and dark, with made-up files.
 - 2026-12-22: Large Files looks through the rest of the home folder too (phase 13). A read-only scan of the maintainer's Mac: 368 files, 31.7 GB, in about 2 seconds, none picked, 353 of them in projects. One new test; 6 of 6 deliberate breaks caught; 244 core, 256 monitor and 61 helper tests pass (5 skipped).
+- 2026-12-22: Phase 14 built, not released (see the phase). Tests: CopyGroupTests (7), the menu in SelectionTests; 10 of 10 deliberate breaks caught. 251 core, 257 monitor and 61 helper tests pass (5 skipped). The screens were looked at in rendered pictures with made-up files; the open menu wasn't.
