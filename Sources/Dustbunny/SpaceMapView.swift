@@ -79,6 +79,14 @@ final class SpaceMapModel {
     /// Drops items that went to the Trash from the map.
     func removeTrashed(_ paths: Set<String>) {
         guard let root else { return }
+        // Thousands from one folder (settings files of test runs): the map keeps only a folder's bigger files, so ask
+        // for the ones it has.
+        let paths = Dictionary(grouping: paths) { ($0 as NSString).deletingLastPathComponent }.flatMap { folder, list -> [String] in
+            guard list.count > 1000 else { return list }
+            let node = root.node(at: URL(fileURLWithPath: folder))
+            let shown = Set(((node?.files ?? []) + (node?.folders ?? [])).map(\.url.lastPathComponent))
+            return list.filter { shown.contains(($0 as NSString).lastPathComponent) }
+        }
         for p in paths {
             if let node = root.node(at: URL(fileURLWithPath: p)), let parent = node.parent {
                 parent.remove(node)

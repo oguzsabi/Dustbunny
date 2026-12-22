@@ -145,7 +145,7 @@ The JSON (`schemaVersion` 1; within one version, fields are only added):
 | `hiddenCount` | Finds the person hid in the app, left out of `findings` |
 | `totals` | `count`, `bytes`, and `preselectedBytes` (what the app would pick); each path counted once, though Large Files and Downloads can both list it |
 | `findings` | Largest first; each has the fields below |
-| `path` | Absolute path |
+| `path` | Absolute path; for a find that stands for many files, the pattern their names share (`…/MeasureTests-*.plist`), not a file |
 | `rule`, `area` | The rule that found it and its area |
 | `title`, `detail` | What the app shows for it |
 | `bytes` | Size in bytes |
@@ -155,6 +155,7 @@ The JSON (`schemaVersion` 1; within one version, fields are only added):
 | `needsPassword` | macOS protects it (an App Store app, a file made with `sudo`): only Finder can move it, with the person's password |
 | `lastUsed` | When it was last used, if known, or `null` |
 | `note` | Extra advice the app shows, or `null` |
+| `files` | How many files the find stands for, or `null` when it is one item |
 
 Rules for the output:
 

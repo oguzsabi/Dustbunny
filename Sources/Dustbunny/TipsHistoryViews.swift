@@ -176,7 +176,7 @@ struct HistoryView: View {
                                 }
                             }
                             if expanded.contains(s.id) {
-                                ForEach(s.records, id: \.self) { r in
+                                ForEach(s.records.prefix(Wording.longList), id: \.self) { r in
                                     HStack {
                                         Text(URL(fileURLWithPath: r.originalPath).tildePath())
                                             .font(.system(size: 11, design: .monospaced)).lineLimit(1).truncationMode(.middle)
@@ -184,6 +184,9 @@ struct HistoryView: View {
                                         Text(Bytes.format(r.bytes)).font(.rounded(12)).monospacedDigit()
                                     }
                                     .foregroundStyle(Theme.muted)
+                                }
+                                if let more = Wording.more(s.records.count) {
+                                    Text(more).font(.rounded(12)).foregroundStyle(Theme.muted)
                                 }
                             }
                         }

@@ -48,7 +48,7 @@ public enum Area: String, CaseIterable, Codable, Sendable, Identifiable {
         case .projects: return "Dependencies and build folders in projects you haven't touched in a while."
         case .mail: return "Attachments Mail downloaded. With iCloud, Gmail, Exchange or IMAP they stay on the mail server and Mail fetches them again; with a POP account they may be the only copy."
         case .apps: return "Apps you haven't opened in months."
-        case .leftovers: return "Data left behind by apps that are no longer on this Mac."
+        case .leftovers: return "Data left behind by apps that are no longer on this Mac, and by test runs."
         case .largeFiles: return "Big files in your home folder. Only you know if you still need them."
         case .downloads: return "Things you downloaded a while ago and haven't opened since."
         // These have screens of their own, with their own header.
@@ -100,10 +100,13 @@ public struct Finding: Identifiable, Hashable, Sendable {
     public let note: String?
     /// For what a removed app left behind: the app's name, when it's known.
     public let appName: String?
+    /// For a find that stands for many small files of one kind: each of them. `url` is then the pattern their names
+    /// share ("…/MeasureTests-*.plist"), not a file. Empty for every other find.
+    public let files: [FoundFile]
 
     public init(ruleID: String, area: Area, url: URL, title: String, detail: String,
                 bytes: Int64, safety: Safety, lastUsed: Date? = nil, ownerHints: [String] = [], note: String? = nil,
-                appName: String? = nil) {
+                appName: String? = nil, files: [FoundFile] = []) {
         self.ruleID = ruleID
         self.area = area
         self.url = url
@@ -115,6 +118,42 @@ public struct Finding: Identifiable, Hashable, Sendable {
         self.ownerHints = ownerHints
         self.note = note
         self.appName = appName
+        self.files = files
+    }
+
+    /// What really moves: a find for each of its files, or the find itself.
+    public var each: [Finding] {
+        files.isEmpty ? [self] : files.map {
+            Finding(ruleID: ruleID, area: area, url: URL(fileURLWithPath: $0.path, isDirectory: false), title: title, detail: $0.path,
+                    bytes: $0.bytes, safety: safety, lastUsed: lastUsed, ownerHints: ownerHints, note: note, appName: appName)
+        }
+    }
+
+    /// How many items it stands for.
+    public var count: Int { max(1, files.count) }
+    /// What to show in Finder.
+    public var example: URL { files.first.map { URL(fileURLWithPath: $0.path) } ?? url }
+
+    /// The find without what moved (or sat in a folder that moved); nil when nothing is left of it.
+    public func without(_ gone: Set<String>) -> Finding? {
+        guard !files.isEmpty else { return Cleaner.isGone(PathGuard.resolveParent(url).path, in: gone) ? nil : self }
+        let folder = PathGuard.resolveParent(url).deletingLastPathComponent().path
+        if Cleaner.isGone(folder, in: gone) { return nil }
+        let left = files.filter { !gone.contains(folder + "/" + ($0.path as NSString).lastPathComponent) }
+        if left.isEmpty { return nil }
+        return left.count == files.count ? self
+            : Finding(ruleID: ruleID, area: area, url: url, title: title, detail: detail, bytes: left.reduce(0) { $0 + $1.bytes },
+                      safety: safety, lastUsed: lastUsed, ownerHints: ownerHints, note: note, appName: appName, files: left)
+    }
+}
+
+/// One file of a find that stands for many.
+public struct FoundFile: Hashable, Sendable {
+    public let path: String
+    public let bytes: Int64
+    public init(path: String, bytes: Int64) {
+        self.path = path
+        self.bytes = bytes
     }
 }
 

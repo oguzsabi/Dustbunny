@@ -174,6 +174,7 @@ public enum DuplicateFinder {
     /// edited or removed since the scan can't leave you with none; for look-alike photos it must still exist.
     /// Reads files, so call it off the main thread.
     public static func keptCopyChanged(_ groups: [CopyGroup], picked: [URL], identical: Bool) -> Bool {
+        if groups.isEmpty { return false }
         let gone = Set(picked.map { PathGuard.resolveParent($0).path })
         let fm = FileManager.default
         return groups.contains { g in
@@ -194,6 +195,7 @@ public enum DuplicateFinder {
     /// itself, the others count as gone when they're picked or sit inside a picked folder.
     /// Groups with no copy picked directly are left alone: a picked folder that holds a whole group is your call.
     public static func wouldRemoveEveryCopy(_ groups: [[URL]], picked: [URL]) -> Bool {
+        if groups.isEmpty { return false }
         let gone = Set(picked.map { PathGuard.resolveParent($0).path })
         return groups.contains { g in
             let paths = g.map { PathGuard.resolveParent($0).path }

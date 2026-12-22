@@ -74,11 +74,13 @@ public struct Cleaner: Sendable {
     /// that one is moved first, and if it stays, so does everything that depends on it.
     /// `recorded` gets the session so far after every move, so History can be saved as it goes: a quit or
     /// crash halfway through still leaves a way to put back what already moved.
+    /// A find that stands for many files (`Finding.files`) is moved file by file, each checked like any other.
     public func clean(_ findings: [Finding], dependsOn: [String: String] = [:], sessionID: UUID = UUID(),
                       blockedBy: @Sendable (Finding) -> String? = { _ in nil },
                       recorded: @Sendable (CleanupSession) -> Void = { _ in },
                       progress: @Sendable (Int) -> Void = { _ in }) async -> CleanupSession {
         let started = Date()
+        let findings = findings.flatMap(\.each)
         // A database's companion files go with it (see `companions`), so a companion picked on its own
         // waits for its database instead of being moved twice.
         let pickedPaths = Set(findings.map { PathGuard.resolveParent($0.url).path })
@@ -241,9 +243,10 @@ public struct Cleaner: Sendable {
     /// exists, so if the original folder is gone too, it's asked about the nearest one above that's still there.
     public static func trashFolders(for session: CleanupSession, home: URL) -> [URL] {
         let fm = FileManager.default
-        return [home.appendingPathComponent(".Trash")] + session.records.compactMap {
+        // Each folder once: thousands of items can come from one.
+        return [home.appendingPathComponent(".Trash")] + Set(session.records.map { ($0.originalPath as NSString).deletingLastPathComponent }).compactMap {
             // Standardized first: walking up a path that still holds ".." never reaches "/".
-            var folder = URL(fileURLWithPath: $0.originalPath).standardizedFileURL.deletingLastPathComponent()
+            var folder = URL(fileURLWithPath: $0).standardizedFileURL
             while !fm.fileExists(atPath: folder.path), folder.path != "/" { folder.deleteLastPathComponent() }
             return try? fm.url(for: .trashDirectory, in: .userDomainMask, appropriateFor: folder, create: false)
         }
@@ -411,5 +414,37 @@ public struct HistoryStore: Sendable {
         guard let data = try? e.encode(Array(kept.prefix(500))) else { return false }
         try? fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         return (try? data.write(to: file, options: .atomic)) != nil
+    }
+}
+
+/// Saves History while a clean runs: after every move, as long as that's quick. In a clean of thousands of items the
+/// file grows to megabytes, and writing it after each move would take hours; then it's written so often that saving
+/// takes about a tenth of the time. A quit or crash in between leaves the last few seconds' items in the Trash without
+/// a line in History. Whoever cleans saves once more at the end.
+public final class HistoryProgress: @unchecked Sendable {
+    private let store: HistoryStore
+    private let before: [CleanupSession]
+    private let clock: @Sendable () -> TimeInterval
+    /// A save this quick is made after every move.
+    static let quick: TimeInterval = 0.01
+    private let lock = NSLock()
+    private var ended: TimeInterval = 0
+    private var took: TimeInterval = 0
+
+    public init(store: HistoryStore, before: [CleanupSession],
+                clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.store = store
+        self.before = before
+        self.clock = clock
+    }
+
+    public func save(_ session: CleanupSession) {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = clock()
+        guard took <= Self.quick || now - ended >= took * 10 else { return }
+        store.save([session] + before)
+        ended = clock()
+        took = ended - now
     }
 }

@@ -77,6 +77,7 @@ public struct Scanner: Sendable {
         case .oldDownloads: return oldDownloads(rule)
         case .mailAttachments: return mailAttachments(rule)
         case .orphans: return orphans(rule)
+        case .testSettings: return testSettings(rule)
         case .browserData(let kind): return browserData(rule, kind)
         case .userTemp(let prefix): return userTemp(rule, Rules.userTempFolder(prefix, in: env.tempRoot))
         case .chromiumCaches(let folders):
@@ -498,6 +499,16 @@ public struct Scanner: Sendable {
     }
 
     // MARK: leftovers
+
+    func testSettings(_ rule: Rule) -> [Finding] {
+        let dir = env.home.appendingPathComponent(TestSettings.folder)
+        return TestSettings.groups(home: env.home, installed: AppTraces.installedApps(in: env.applicationFolders),
+                                   now: env.now).map { g in
+            let url = dir.appendingPathComponent(g.pattern, isDirectory: false)
+            return Finding(ruleID: rule.id, area: rule.area, url: url, title: g.name, detail: url.tildePath(home: env.home),
+                           bytes: g.files.reduce(0) { $0 + $1.bytes }, safety: rule.safety, files: g.files)
+        }
+    }
 
     func orphans(_ rule: Rule) -> [Finding] {
         let ids = Set(AppTraces.installedApps(in: env.applicationFolders).map(\.bundleID))

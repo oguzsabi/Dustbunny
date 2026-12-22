@@ -438,7 +438,7 @@ struct FindingRow: View {
                 model.toggle(finding)
             }
 
-            Image(nsImage: NSWorkspace.shared.icon(forFile: finding.url.path))
+            Image(nsImage: NSWorkspace.shared.icon(forFile: finding.example.path))
                 .resizable().frame(width: 30, height: 30)
                 .opacity(blocked || protected ? 0.5 : 1)
 
@@ -449,6 +449,9 @@ struct FindingRow: View {
                 }
                 Text(finding.detail).font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.muted)
                     .lineLimit(1).truncationMode(.middle)
+                if !finding.files.isEmpty {
+                    Text("\(finding.files.count.formatted()) files").font(.rounded(12)).foregroundStyle(Theme.muted)
+                }
                 if blocked { OpenAppNote(apps: openApps) }
                 if protected { ProtectedNote(finding: finding) }
                 if let note = finding.note {
@@ -461,7 +464,7 @@ struct FindingRow: View {
             }
             Spacer(minLength: 8)
             if hover {
-                RevealButton(url: finding.url)
+                RevealButton(url: finding.example)
                 Button { withAnimation { model.ignore(finding) } } label: { Image(systemName: "eye.slash") }
                     .buttonStyle(.borderless).help("Never show this again").accessibilityLabel("Never show this again")
             }
@@ -475,7 +478,7 @@ struct FindingRow: View {
         .onTapGesture { model.toggle(finding) }
         .onHover { hover = $0 }
         .contextMenu {
-            Button("Show in Finder") { model.reveal(finding.url) }
+            Button("Show in Finder") { model.reveal(finding.example) }
             Button("Never show this again") { model.ignore(finding) }
         }
     }
@@ -490,7 +493,7 @@ struct CleanBar: View {
         HStack(spacing: 14) {
             DustBunny(mood: picked.isEmpty ? .calm : .happy, size: 34, animated: false)
             VStack(alignment: .leading, spacing: 1) {
-                Text(picked.isEmpty ? "Nothing picked yet" : "\(picked.count) item\(picked.count == 1 ? "" : "s") picked")
+                Text(picked.isEmpty ? "Nothing picked yet" : "\(Wording.items(picked)) picked")
                     .font(.rounded(14, .bold)).foregroundStyle(Theme.ink)
                 Text("Everything goes to the Trash, so you can put it back.")
                     .font(.rounded(12)).foregroundStyle(Theme.muted)

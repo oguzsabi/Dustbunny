@@ -26,7 +26,7 @@ struct ConfirmSheet: View {
         let locked = openApps.isEmpty ? 0 : picked.filter { model.blockedBy($0) != nil }.count
         VStack(spacing: 16) {
             DustBunny(mood: .calm, size: 80)
-            Text("Move \(picked.count) item\(picked.count == 1 ? "" : "s") to the Trash?")
+            Text("Move \(Wording.items(picked)) to the Trash?")
                 .font(.rounded(22, .bold)).foregroundStyle(Theme.ink)
             Text("\(Bytes.format(Cleaner.totalBytes(picked))) in total")
                 .font(.rounded(14)).foregroundStyle(Theme.muted)
@@ -76,7 +76,7 @@ struct ConfirmSheet: View {
                     text: Wording.trashPromise)
             if !review.isEmpty {
                 Callout(symbol: "exclamationmark.circle.fill", color: Theme.peach,
-                        text: "\(review.count) of these are marked “Check first”. Make sure you don't need them.")
+                        text: "\(review.reduce(0) { $0 + $1.count }.formatted()) of these are marked “Check first”. Make sure you don't need them.")
             }
 
             HStack {
@@ -203,12 +203,13 @@ struct ResultSheet: View {
             if let s, !s.failures.isEmpty {
                 DisclosureGroup("\(s.failures.count) item\(s.failures.count == 1 ? "" : "s") stayed put") {
                     VStack(alignment: .leading, spacing: 6) {
-                        ForEach(s.failures, id: \.self) { f in
+                        ForEach(s.failures.prefix(Wording.longList), id: \.self) { f in
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(f.title).font(.rounded(12, .semibold))
                                 Text(f.reason).font(.rounded(12)).foregroundStyle(Theme.muted)
                             }
                         }
+                        if let more = Wording.more(s.failures.count) { Text(more).font(.rounded(12)).foregroundStyle(Theme.muted) }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, 6)
@@ -264,8 +265,19 @@ enum Wording {
     static let spaceBack = "Your Mac gets the space back when you empty the Trash. Time Machine's local snapshots can hold some of it for a day or so after that."
     /// An app's files often share one name, its bundle ID; the folder tells a cache from a container with documents.
     static func confirmTitle(_ f: Finding) -> String {
+        if !f.files.isEmpty { return "\(f.title): \(f.files.count.formatted()) files" }
         guard [ManualRule.uninstall, ManualRule.removedApp].contains(f.ruleID), f.url.pathExtension.lowercased() != "app" else { return f.title }
         return "\(f.url.deletingLastPathComponent().lastPathComponent): \(f.title)"
+    }
+    /// "3 items", with every file of a find that stands for many.
+    static func items(_ list: [Finding]) -> String {
+        let n = list.reduce(0) { $0 + $1.count }
+        return "\(n.formatted()) item\(n == 1 ? "" : "s")"
+    }
+    /// Long lists show this many rows and then say how many more there are: thousands of rows would freeze the window.
+    static let longList = 200
+    static func more(_ total: Int) -> String? {
+        total > longList ? "and \((total - longList).formatted()) more" : nil
     }
     /// Every file, for a dialog with no list of its own.
     static func fileList(_ data: [Finding]) -> String {

@@ -32,6 +32,7 @@ public struct PathGuard: Sendable {
     private let exactlyProtected: Set<String>
     private let protectedTrees: [(String, String)]
     private let mailRoot: String
+    private let preferencesRoot: String
     private let safariRoot: String
     private let appleContainerRoots: [String]
     /// The only places inside Apple's own app data that a rule may touch, exactly.
@@ -61,6 +62,7 @@ public struct PathGuard: Sendable {
         exact.insert(h.path)
         for app in applicationFolders.map(PathGuard.resolve) { exact.insert(app.path) }
         self.exactlyProtected = Set(exact.map { $0.lowercased() })
+        self.preferencesRoot = h.appendingPathComponent(TestSettings.folder).path.lowercased()
         self.mailRoot = h.appendingPathComponent("Library/Mail").path.lowercased()
         self.safariRoot = h.appendingPathComponent("Library/Safari").path.lowercased()
         self.appleContainerRoots = ["Library/Containers", "Library/Group Containers"].map { h.appendingPathComponent($0).path.lowercased() }
@@ -214,6 +216,12 @@ public struct PathGuard: Sendable {
                 return r
             }
             throw GuardError.protectedFolder("that's your mail")
+        }
+        // Your settings stay, except files named the way test runs name theirs (`TestSettings.parse`), directly in the
+        // folder. Only a real file may go: never a folder or a link with such a name.
+        if (lp as NSString).deletingLastPathComponent == preferencesRoot, TestSettings.parse(r.lastPathComponent) != nil {
+            guard destination || Cleaner.isRegularFile(p) else { throw GuardError.protectedFolder("those are your settings") }
+            return r
         }
         for (tree, why) in protectedTrees where lp == tree || PathGuard.isInside(lp, tree) {
             throw GuardError.protectedFolder(why)

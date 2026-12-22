@@ -54,7 +54,7 @@ final class RulesSafetyTests: XCTestCase {
         try h.plantPrivate()
         let found = await h.scan()
         XCTAssertFalse(found.isEmpty)
-        for f in found { XCTAssertNoThrow(try h.pathGuard.check(f.url), f.url.path) }
+        for f in found.flatMap(\.each) { XCTAssertNoThrow(try h.pathGuard.check(f.url), f.url.path) }
     }
 
     func testPrivateThingsAreNeverOffered() async throws {

@@ -178,6 +178,18 @@ The check from H2 hashed as many bytes as removing the group's first file frees.
 
 The "Keep one" menu only changes what is picked; both checks before cleaning go by the picks, whichever rule made them. Similar Images still has no button that picks in every group (A-L4).
 
+## Settings files of test runs (phase 15, 2026-12-22)
+
+The maintainer agreed to loosen `PathGuard` for one kind of file in `Library/Preferences`. It may go only when all of this holds, on the resolved path:
+
+- it's directly in `Library/Preferences`, not in `ByHost` or another folder below;
+- it's a regular file, not a folder or a link;
+- its name is a name without a dot, then a whole random ID (UUID version 4), then `.plist`. Apps name their settings after their bundle ID, which has dots, so `com.example.app.<ID>.plist` stays.
+
+The guard can't tell a test's file from an app's file with the same kind of name. The rule narrows it further (at least 3 files with one name, unchanged for a day, no installed app with that name), and the finds are "Check first", never picked. A file with such a name that is big enough for the Space Map to list can also be picked there by hand.
+
+One row can stand for tens of thousands of files. Each is checked and moved on its own, and has its own line in History. Saving History after every move would take hours there, so once a save takes over 10 ms it's done less often, using about a tenth of the time. A quit or crash in between can leave the last few seconds' items in the Trash without a line in History; Finder's own Put Back is then the way back.
+
 ## Not verified
 
 Updated in phase 23 (2026-12-07). What could be automated now has tests; the rest is checked by hand.

@@ -23,6 +23,8 @@ public struct Rule: Sendable, Identifiable {
         case mailAttachments
         /// Library items left by apps that are no longer on this Mac.
         case orphans
+        /// Settings files left by test runs (`TestSettings`), one find per name.
+        case testSettings
         /// Browser files of one kind ("history", "cookies", "forms").
         case browserData(String)
         /// Every item inside your own folder `<prefix><uid>` in the system's temporary folder (`/private/tmp`).
@@ -238,6 +240,10 @@ public enum Rules {
         Rule(id: "orphans", title: "Left by removed apps",
              why: "Data from apps that are no longer on this Mac, as far as macOS knows. Command-line tools can keep data here too, so check the names.",
              symbol: "puzzlepiece.extension", area: .leftovers, safety: .review, kind: .orphans, minBytes: 0),
+
+        Rule(id: "test-settings", title: "Left by test runs",
+             why: "Settings files that automated tests seem to leave behind: at least \(TestSettings.fewest) with the same name and a random ID, untouched for a day, and no app here has that name. An app could name its files this way too, so check the names.",
+             symbol: "testtube.2", area: .leftovers, safety: .review, kind: .testSettings, minBytes: 0),
 
         Rule(id: "project-artifacts", title: "Dependencies and build folders",
              why: "node_modules and build output in projects untouched for 30+ days, and caches like .next or .turbo in any project. Reinstall with npm install, swift build or cargo build.",

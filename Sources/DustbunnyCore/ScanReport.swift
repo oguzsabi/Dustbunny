@@ -30,6 +30,8 @@ public struct ScanReport: Codable, Equatable, Sendable {
         public let needsPassword: Bool
         public let lastUsed: Date?
         public let note: String?
+        /// For a find that stands for many files, how many; `path` is then the pattern their names share.
+        public let files: Int?
 
         // Missing values are written as null, so every item has every key.
         public func encode(to encoder: Encoder) throws {
@@ -46,6 +48,7 @@ public struct ScanReport: Codable, Equatable, Sendable {
             try c.encode(needsPassword, forKey: .needsPassword)
             try c.encode(lastUsed, forKey: .lastUsed)
             try c.encode(note, forKey: .note)
+            try c.encode(files, forKey: .files)
         }
     }
 
@@ -72,7 +75,8 @@ public struct ScanReport: Codable, Equatable, Sendable {
         let items = shown.map { f in
             Item(path: f.url.path, rule: f.ruleID, area: f.area.commandLineName, title: f.title, detail: f.detail,
                  bytes: f.bytes, safety: f.safety.commandLineName, preselected: preselected.contains(f.id),
-                 lockedBy: lockedBy(f), needsPassword: needsPassword(f), lastUsed: f.lastUsed, note: f.note)
+                 lockedBy: lockedBy(f), needsPassword: needsPassword(f), lastUsed: f.lastUsed, note: f.note,
+                 files: f.files.isEmpty ? nil : f.files.count)
         }
         schemaVersion = ScanReport.currentSchema
         app = "dustbunny"

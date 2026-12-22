@@ -43,6 +43,14 @@ struct FakeHome {
         return u
     }
 
+    /// A settings file in Library/Preferences, last changed `days` before `now`.
+    @discardableResult
+    func putSettings(_ name: String, days: Double = 30) throws -> URL {
+        let u = try put("Library/Preferences/\(name)", bytes: 42)
+        try fm.setAttributes([.modificationDate: now.addingTimeInterval(-days * 86400)], ofItemAtPath: u.path)
+        return u
+    }
+
     /// A symlink at `rel` in the home folder pointing at `target`.
     func link(_ rel: String, to target: URL) throws {
         let u = home.appendingPathComponent(rel)
@@ -121,6 +129,7 @@ struct FakeHome {
         try put(".lmstudio/models/x/model.gguf", big: true)
         // Leftovers, Old Projects, Unused Apps
         try put("Library/Application Support/com.example.gone/data")
+        for _ in 0..<3 { try putSettings("SampleTests-\(UUID().uuidString).plist") }
         try put("www/site/package.json", bytes: 10)
         try put("www/site/node_modules/pkg/blob", big: true)
         try makeApp("Unused", id: "com.example.unused", big: true)
@@ -139,7 +148,10 @@ struct FakeHome {
     /// Things no rule may offer, next to what the rules look for. Paths relative to home.
     static let privateFiles = [
         "Documents/report.pdf", "Desktop/notes.txt", ".ssh/id_ed25519", "Library/Keychains/login.keychain-db",
-        "Library/Preferences/com.example.app.plist", "Library/Mail/V10/ACC/INBOX.mbox/UUID/Data/Messages/1.emlx",
+        "Library/Preferences/com.example.app.plist",
+        "Library/Preferences/com.example.app.Flags-1B4E28BA-2FA1-41D2-883F-0016D3CCA427.plist",
+        "Library/Preferences/ByHost/SampleTests-1B4E28BA-2FA1-41D2-883F-0016D3CCA427.plist",
+        "Library/Mail/V10/ACC/INBOX.mbox/UUID/Data/Messages/1.emlx",
         "Library/Application Support/Google/Chrome/Default/Bookmarks",
         "Library/Application Support/Google/Chrome/Default/Login Data",
         "Library/Application Support/Firefox/Profiles/abc.default/places.sqlite",

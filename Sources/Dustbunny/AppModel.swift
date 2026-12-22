@@ -189,9 +189,9 @@ final class AppModel {
 
     private func refreshPuttableBack() {
         let now = Dictionary(uniqueKeysWithValues: history.map { s in
-            let states = s.records.map(Cleaner.putBackState)
-            return (s.id, PutBackSummary(inTrash: Cleaner.puttableBack(s),
-                                         allOthersOut: !states.contains(.unknown)))
+            // Nothing to ask the disk about once it's put back.
+            (s.id, PutBackSummary(inTrash: Cleaner.puttableBack(s),
+                                  allOthersOut: s.restored || !s.records.contains { Cleaner.putBackState($0) == .unknown }))
         })
         if now != putBack { putBack = now }
     }
@@ -365,7 +365,7 @@ final class AppModel {
 
     /// The open app that blocks `f`, asked of macOS right now (right before each move), not the cached list.
     nonisolated static func openAppNow(_ f: Finding) -> String? {
-        blockingApp(for: f, running: runningApps())
+        f.ownerHints.isEmpty ? nil : blockingApp(for: f, running: runningApps())
     }
 
     /// Why a find can't be picked, the same in the app and the command line: its app is open, or only Finder
@@ -739,8 +739,9 @@ final class AppModel {
                 return
             }
         }
-        let all = confirmPicks
-        let picked = Cleaner.withoutNested(all)
+        let all = confirmPicks.flatMap(\.each)
+        // Off the main thread: a find can stand for thousands of files.
+        let picked = await Task.detached { Cleaner.withoutNested(all) }.value
         guard !picked.isEmpty else { cleaning = false; return }
         // Last line of defence: never every copy of a group, also when a picked folder holds the last one.
         // Checked on every pick, before nested ones are folded into their folder.
@@ -770,11 +771,11 @@ final class AppModel {
         // An app's data goes only if the app itself went.
         var dependsOn: [String: String] = [:]
         for (app, files) in uninstallFiles { for file in files { dependsOn[file] = app } }
-        // History is written after every move, not only at the end.
-        let store = self.store, before = history
+        // History is written as items move, not only at the end.
+        let saving = HistoryProgress(store: store, before: history)
         let session = await cleaner.clean(all, dependsOn: dependsOn,
                                           blockedBy: { AppModel.openAppNow($0) },
-                                          recorded: { so_far in store.save([so_far] + before) }) { i in
+                                          recorded: { saving.save($0) }) { i in
             Task { @MainActor in self.cleanProgress = Double(i) / count }
         }
         finishClean(session, appData: uninstallData)
@@ -791,7 +792,7 @@ final class AppModel {
         refreshRunning()
         if let app = blockedBy(f) { notice = "\(app) is open. Quit it and try again."; return }
         startPasswordRemoval()
-        let store = self.store, before = history
+        let saving = HistoryProgress(store: store, before: history)
         var trasher = OneByFinderTrasher(finderPath: PathGuard.resolveParent(f.url).path)
         let helper = HelperModel.shared
         await helper.refresh()
@@ -801,7 +802,7 @@ final class AppModel {
         let session = await Cleaner(pathGuard: pathGuard, trasher: trasher)
             .clean([f] + data, dependsOn: Dictionary(data.map { ($0.id, f.id) }, uniquingKeysWith: { a, _ in a }),
                    blockedBy: { AppModel.openAppNow($0) },
-                   recorded: { so_far in store.save([so_far] + before) })
+                   recorded: { saving.save($0) })
         finishClean(session, appData: [f.id: Set(data.map(\.id))])
     }
 
@@ -824,8 +825,8 @@ final class AppModel {
         duplicates.removeTrashed(gone, model: self)
         similar.removeTrashed(gone, model: self)
         // Also whatever sat inside a moved folder.
-        findings.removeAll { Cleaner.isGone(PathGuard.resolveParent($0.url).path, in: gone) }
-        extra.removeAll { Cleaner.isGone(PathGuard.resolveParent($0.url).path, in: gone) }
+        findings = findings.compactMap { $0.without(gone) }
+        extra = extra.compactMap { $0.without(gone) }
         pruneSelection()
         if !session.records.isEmpty {
             history.insert(session, at: 0)
@@ -994,7 +995,7 @@ extension AppModel {
     /// Finds that still exist when the scan ends (or are links, which may point nowhere). The Scan button and
     /// `dustbunny scan` both show only these.
     nonisolated static func stillThere(_ found: [Finding]) -> [Finding] {
-        found.filter { FileManager.default.fileExists(atPath: $0.url.path) || isSymlink($0.url) }
+        found.filter { !$0.files.isEmpty || FileManager.default.fileExists(atPath: $0.url.path) || isSymlink($0.url) }
     }
 
     nonisolated static func isSymlink(_ url: URL) -> Bool {

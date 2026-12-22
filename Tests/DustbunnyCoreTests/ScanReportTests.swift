@@ -39,7 +39,7 @@ final class ScanReportTests: XCTestCase {
         XCTAssertEqual(Set(totals.keys), ["count", "bytes", "preselectedBytes"])
         let item = try XCTUnwrap((top["findings"] as? [[String: Any]])?.first)
         XCTAssertEqual(Set(item.keys), ["path", "rule", "area", "title", "detail", "bytes", "safety", "preselected",
-                                        "lockedBy", "needsPassword", "lastUsed", "note"])
+                                        "lockedBy", "needsPassword", "lastUsed", "note", "files"])
         XCTAssertEqual(item["needsPassword"] as? Bool, false)
         XCTAssertEqual(item["path"] as? String, "/Users/me/Library/Caches/a")
         XCTAssertEqual(item["rule"] as? String, "rule-a")
