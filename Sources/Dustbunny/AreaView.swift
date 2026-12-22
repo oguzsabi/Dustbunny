@@ -113,7 +113,7 @@ struct AreaView: View {
         case .mail:
             return ("Mail attachments", "I'll find attachments Mail has downloaded. With iCloud, Gmail, Exchange or IMAP they stay on your mail server and Mail fetches them again; with a POP account they may be the only copy. Needs Full Disk Access.", "Find attachments")
         default:
-            return ("Find big files", "I'll look in Downloads, Desktop, Documents, Movies, Music and Pictures for files over \(Bytes.format(Rules.largeFileBytes)) and old installers. macOS will ask whether I may look in each folder; that's expected.", "Look for big files")
+            return ("Find big files", "I'll look in Downloads, Desktop, Documents, Movies, Music, Pictures and your other home folders (not Library) for files over \(Bytes.format(Rules.largeFileBytes)) and old installers. macOS will ask whether I may look in each folder; that's expected.", "Look for big files")
         }
     }
 }

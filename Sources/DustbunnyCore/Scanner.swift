@@ -256,18 +256,33 @@ public struct Scanner: Sendable {
     static let largeFileFolders = ["Downloads", "Desktop", "Documents", "Movies", "Music", "Pictures"]
     static let installerExtensions: Set<String> = ["dmg", "pkg", "xip", "iso", "mpkg"]
 
+    /// In the home folder but not looked in for large files: the first have their own tools, the rest are above.
+    static let notLargeFileFolders: Set<String> = Set(["Library", "Applications"] + largeFileFolders)
+
+    /// The personal folders whole, then the rest of home. There, folders tools fill by themselves (dependencies, build
+    /// output) and apps are left out: Old Projects and the Uninstaller list those.
     func largeFiles(_ rule: Rule) -> [Finding] {
         var out: [Finding] = []
+        var projects: [String: String?] = [:]
         let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .contentAccessDateKey,
                                       .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
-        for folder in Scanner.largeFileFolders {
-            let root = env.home.appendingPathComponent(folder)
+        for folder in Scanner.largeFileFolders + [""] {
+            let restOfHome = folder.isEmpty
+            let root = restOfHome ? env.home : env.home.appendingPathComponent(folder)
             guard let e = fm.enumerator(at: root, includingPropertiesForKeys: keys,
                                         options: [.skipsHiddenFiles, .skipsPackageDescendants],
                                         errorHandler: { _, _ in true }) else { continue }
             while let url = e.nextObject() as? URL { autoreleasepool {
                 guard let v = try? url.resourceValues(forKeys: Set(keys)), v.isSymbolicLink != true else { return }
                 let ext = url.pathExtension.lowercased()
+                if restOfHome, v.isDirectory == true {
+                    let name = url.lastPathComponent
+                    if Scanner.neverDescend.contains(name) || (e.level == 1 && Scanner.notLargeFileFolders.contains(name)) {
+                        e.skipDescendants()
+                        return
+                    }
+                    if ext == "app" { return }
+                }
                 if PathGuard.mediaLibraryExtensions.contains(ext) { return }
                 let isInstaller = folder == "Downloads" && Scanner.installerExtensions.contains(ext)
                 var size: Int64
@@ -283,10 +298,26 @@ public struct Scanner: Sendable {
                                    // When it was last opened, as Spotlight knows it. The access date also moves when
                                    // a backup or a search for duplicates reads the file.
                                    lastUsed: env.appLastUsed(url) ?? v.contentAccessDate,
-                                   note: isInstaller ? "Installer. Once the app is installed you don't need this." : nil))
+                                   note: isInstaller ? "Installer. Once the app is installed you don't need this."
+                                       : project(holding: url.deletingLastPathComponent(), below: restOfHome ? e.level - 1 : e.level,
+                                                 known: &projects)
+                                           .map { "Part of the project “\($0)”, which may need it." }))
             } }
         }
         return out
+    }
+
+    /// The name of the nearest project folder at or above `folder`, inside home: one with a Git repository or a project
+    /// file. `below` is how many folders there are up to home, which itself never counts (some keep their settings files
+    /// in Git there). `known` remembers the answers, as big files often sit together.
+    func project(holding folder: URL, below: Int, known: inout [String: String?]) -> String? {
+        guard below > 0 else { return nil }
+        if let answer = known[folder.path] { return answer }
+        let names = Set((try? fm.contentsOfDirectory(atPath: folder.path)) ?? [])
+        let answer = names.contains(".git") || Scanner.hasMarker(names) ? folder.lastPathComponent
+            : project(holding: folder.deletingLastPathComponent(), below: below - 1, known: &known)
+        known[folder.path] = .some(answer)
+        return answer
     }
 
     // MARK: caches inside app data

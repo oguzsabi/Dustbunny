@@ -48,6 +48,46 @@ final class FileGroupsTests: XCTestCase {
         }
     }
 
+    /// Large Files looks through the whole home folder, but not in what belongs to other tools, apps or macOS.
+    func testLargeFilesLooksInTheRestOfHome() async throws {
+        let h = try FakeHome()
+        defer { h.remove() }
+        let listed = ["disk.raw", "Documents/paper/figures/plot.tiff", "Personal/clips/a.mp4", "Personal/site/data/video.mp4", "Personal/tool/model.bin", "Movies/b.mov"]
+        let left = ["Library/Application Support/X/big.db", "Applications/Game.app/Contents/big", "Personal/.cache/big",
+                    "Personal/site/node_modules/pkg/big", "Personal/tool/build/big.o", "Personal/Old.app/Contents/big",
+                    "Personal/Pics.photoslibrary/database/big"]
+        for path in listed + left where !path.hasPrefix("Documents/") { try sixtyMB(h, path) }
+        try h.put("Personal/site/package.json", bytes: 10)
+        try h.put("Personal/tool/.git/HEAD", bytes: 10)
+        try h.put(".git/HEAD", bytes: 10)   // settings files kept in Git: home isn't a project
+        try sixtyMB(h, "Documents/paper/figures/plot.tiff")
+        try h.put("Documents/paper/.git/HEAD", bytes: 10)
+        try h.put("Movies/.git/HEAD", bytes: 10)
+        // A linked folder is the same files again.
+        try h.link("shortcut", to: h.home.appendingPathComponent("Personal/clips"))
+
+        let found = await Scanner(env: h.env()).scan([Rules.rule("large-files")!])
+        XCTAssertEqual(found.map { $0.url.path.components(separatedBy: "/home/").last ?? "" }.sorted(), listed.sorted())
+        XCTAssertTrue(found.allSatisfy { $0.safety == .review })
+        for f in found { XCTAssertNoThrow(try h.pathGuard.check(f.url), f.url.path) }
+        let notes = Dictionary(found.map { ($0.title, $0.note) }, uniquingKeysWith: { a, _ in a })
+        XCTAssertEqual(notes["video.mp4"], "Part of the project “site”, which may need it.")
+        XCTAssertEqual(notes["model.bin"], "Part of the project “tool”, which may need it.")
+        XCTAssertEqual(notes["plot.tiff"], "Part of the project “paper”, which may need it.")
+        XCTAssertEqual(notes["b.mov"], "Part of the project “Movies”, which may need it.")
+        XCTAssertEqual(notes["a.mp4"], .some(nil), "in no project")
+        XCTAssertEqual(notes["disk.raw"], .some(nil))
+    }
+
+    /// 60 MB really on disk, written once and cloned.
+    private func sixtyMB(_ h: FakeHome, _ path: String) throws {
+        let fm = FileManager.default, master = h.root.appendingPathComponent("sixty.bin")
+        if !fm.fileExists(atPath: master.path) { try Data(count: 60_000_000).write(to: master) }
+        let to = h.home.appendingPathComponent(path)
+        try fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.copyItem(at: master, to: to)
+    }
+
     /// Spotlight's "last opened" counts, not the access date, which a backup or our own search for duplicates moves.
     func testLastUseIsWhenItWasOpened() async throws {
         let h = try FakeHome()
