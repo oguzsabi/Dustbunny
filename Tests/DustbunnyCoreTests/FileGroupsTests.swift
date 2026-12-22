@@ -52,11 +52,11 @@ final class FileGroupsTests: XCTestCase {
     func testLargeFilesLooksInTheRestOfHome() async throws {
         let h = try FakeHome()
         defer { h.remove() }
-        let listed = ["disk.raw", "Documents/paper/figures/plot.tiff", "Personal/clips/a.mp4", "Personal/site/data/video.mp4", "Personal/tool/model.bin", "Movies/b.mov"]
-        let left = ["Library/Application Support/X/big.db", "Applications/Game.app/Contents/big", "Personal/.cache/big",
+        let listed = ["disk.raw", "Documents/paper/figures/plot.tiff", "Personal/clips/a.mp4", "Documents/vendor/scan.pdf", "Personal/site/data/video.mp4", "Personal/tool/model.bin", "Movies/b.mov"]
+        let left = ["Documents/paper/node_modules/x/tool", "Library/Application Support/X/big.db", "Applications/Game.app/Contents/big", "Personal/.cache/big",
                     "Personal/site/node_modules/pkg/big", "Personal/tool/build/big.o", "Personal/Old.app/Contents/big",
                     "Personal/Pics.photoslibrary/database/big"]
-        for path in listed + left where !path.hasPrefix("Documents/") { try sixtyMB(h, path) }
+        for path in listed + left where path != "Documents/paper/figures/plot.tiff" { try sixtyMB(h, path) }
         try h.put("Personal/site/package.json", bytes: 10)
         try h.put("Personal/tool/.git/HEAD", bytes: 10)
         try h.put(".git/HEAD", bytes: 10)   // settings files kept in Git: home isn't a project
@@ -92,11 +92,19 @@ final class FileGroupsTests: XCTestCase {
     func testLastUseIsWhenItWasOpened() async throws {
         let h = try FakeHome()
         defer { h.remove() }
-        try h.put("Downloads/Setup.dmg", big: true)
+        let file = try h.put("Downloads/Setup.dmg", big: true)
         let opened = now.addingTimeInterval(-500 * 86_400)
+        func changed(_ days: Double) throws {
+            try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-days * 86_400)], ofItemAtPath: file.path)
+        }
+        try changed(600)
         var env = h.env()
         env.appLastUsed = { _ in opened }
         let found = await Scanner(env: env).scan([Rules.rule("large-files")!])
         XCTAssertEqual(found.map(\.lastUsed), [opened])
+        // A program writes to it without opening it the way Spotlight sees.
+        try changed(2)
+        let later = await Scanner(env: env).scan([Rules.rule("large-files")!])
+        XCTAssertEqual(FileGrouping.lastUsed.groups(later, now: now).map(\.title), ["In the last week"])
     }
 }

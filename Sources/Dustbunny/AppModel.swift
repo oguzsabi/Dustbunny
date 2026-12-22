@@ -821,8 +821,8 @@ final class AppModel {
         LeftoverWatcher.shared.noteMoved(gone, appsWithTheirFiles: AppModel.appsWithTheirData(moved: gone, data: appData))
         spaceMap.removeTrashed(gone)
         uninstaller.removeTrashed(gone)
-        duplicates.removeTrashed(gone)
-        similar.removeTrashed(gone)
+        duplicates.removeTrashed(gone, model: self)
+        similar.removeTrashed(gone, model: self)
         // Also whatever sat inside a moved folder.
         findings.removeAll { Cleaner.isGone(PathGuard.resolveParent($0.url).path, in: gone) }
         extra.removeAll { Cleaner.isGone(PathGuard.resolveParent($0.url).path, in: gone) }

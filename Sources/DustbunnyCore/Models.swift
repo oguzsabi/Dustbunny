@@ -49,7 +49,7 @@ public enum Area: String, CaseIterable, Codable, Sendable, Identifiable {
         case .mail: return "Attachments Mail downloaded. With iCloud, Gmail, Exchange or IMAP they stay on the mail server and Mail fetches them again; with a POP account they may be the only copy."
         case .apps: return "Apps you haven't opened in months."
         case .leftovers: return "Settings and data left behind by apps that are no longer on this Mac."
-        case .largeFiles: return "Big files in your personal folders. Only you know if you still need them."
+        case .largeFiles: return "Big files in your home folder. Only you know if you still need them."
         case .downloads: return "Things you downloaded a while ago and haven't opened since."
         // These have screens of their own, with their own header.
         case .spaceMap, .uninstall, .duplicates, .similarImages, .loginItems: return ""

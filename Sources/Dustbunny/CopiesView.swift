@@ -93,10 +93,13 @@ final class CopiesModel {
         groups.contains { g in g.files.contains { $0.path == path } && g.files.allSatisfy { $0.path == path || selected.contains($0.path) } }
     }
 
-    func removeTrashed(_ paths: Set<String>) {
+    func removeTrashed(_ paths: Set<String>, model: AppModel) {
+        let before = groups
         groups = groups.compactMap { g in
             g.without({ Cleaner.isGone(PathGuard.resolveParent($0).path, in: paths) }, identical: kind == .duplicates)
         }
+        // With a copy gone, the others may free something else.
+        if groups != before { show(in: model) }
     }
 }
 

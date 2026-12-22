@@ -259,12 +259,12 @@ public struct Scanner: Sendable {
     /// In the home folder but not looked in for large files: the first have their own tools, the rest are above.
     static let notLargeFileFolders: Set<String> = Set(["Library", "Applications"] + largeFileFolders)
 
-    /// The personal folders whole, then the rest of home. There, folders tools fill by themselves (dependencies, build
-    /// output) and apps are left out: Old Projects and the Uninstaller list those.
+    /// The personal folders, then the rest of home without apps, which the Uninstaller lists. Folders tools fill by
+    /// themselves (dependencies, build output) are left out: Old Projects lists those.
     func largeFiles(_ rule: Rule) -> [Finding] {
         var out: [Finding] = []
         var projects: [String: String?] = [:]
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .contentAccessDateKey,
+        let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .contentAccessDateKey, .contentModificationDateKey,
                                       .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
         for folder in Scanner.largeFileFolders + [""] {
             let restOfHome = folder.isEmpty
@@ -275,13 +275,17 @@ public struct Scanner: Sendable {
             while let url = e.nextObject() as? URL { autoreleasepool {
                 guard let v = try? url.resourceValues(forKeys: Set(keys)), v.isSymbolicLink != true else { return }
                 let ext = url.pathExtension.lowercased()
-                if restOfHome, v.isDirectory == true {
+                let above = restOfHome ? e.level - 1 : e.level   // folders from here up to home
+                if v.isDirectory == true {
                     let name = url.lastPathComponent
-                    if Scanner.neverDescend.contains(name) || (e.level == 1 && Scanner.notLargeFileFolders.contains(name)) {
+                    // In a personal folder, "build" or "vendor" may be a folder of your own: only a project's are left out.
+                    if (Scanner.neverDescend.contains(name)
+                            && (restOfHome || project(holding: url.deletingLastPathComponent(), below: above, known: &projects) != nil))
+                        || (restOfHome && e.level == 1 && Scanner.notLargeFileFolders.contains(name)) {
                         e.skipDescendants()
                         return
                     }
-                    if ext == "app" { return }
+                    if restOfHome, ext == "app" { return }
                 }
                 if PathGuard.mediaLibraryExtensions.contains(ext) { return }
                 let isInstaller = folder == "Downloads" && Scanner.installerExtensions.contains(ext)
@@ -294,13 +298,14 @@ public struct Scanner: Sendable {
                 }
                 let threshold: Int64 = isInstaller ? 20_000_000 : rule.minBytes
                 guard size >= threshold else { return }
+                // When it was last opened, as Spotlight knows it. The access date also moves when a backup or a search
+                // for duplicates reads the file. Spotlight misses programs that write to it (a virtual machine's disk).
+                let opened = env.appLastUsed(url) ?? v.contentAccessDate
+                let changed = v.isDirectory == true ? DiskSize.newestModification(in: url, depth: 2, skipping: []) : v.contentModificationDate
                 out.append(finding(rule, url, title: url.lastPathComponent, bytes: size, detail: url.deletingLastPathComponent(),
-                                   // When it was last opened, as Spotlight knows it. The access date also moves when
-                                   // a backup or a search for duplicates reads the file.
-                                   lastUsed: env.appLastUsed(url) ?? v.contentAccessDate,
+                                   lastUsed: [opened, changed].compactMap { $0 }.max(),
                                    note: isInstaller ? "Installer. Once the app is installed you don't need this."
-                                       : project(holding: url.deletingLastPathComponent(), below: restOfHome ? e.level - 1 : e.level,
-                                                 known: &projects)
+                                       : project(holding: url.deletingLastPathComponent(), below: above, known: &projects)
                                            .map { "Part of the project “\($0)”, which may need it." }))
             } }
         }

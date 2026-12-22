@@ -85,6 +85,8 @@ final class SelectionTests: XCTestCase {
         XCTAssertEqual(picked(), ["a.mov", "c.mov", "yy"])
         copies.keep(nil, of: copies.groups[0], model: model)
         XCTAssertEqual(picked(), ["yy"], "only this group's")
+        copies.removeTrashed([f[1].path], model: model)
+        XCTAssertEqual(size(f[0]), 10, "the copy it shared its data with is gone")
         model.similar.groups = copies.groups
         model.similar.keepOneOfEach(model: model)
         XCTAssertEqual(picked(), ["yy"], "look-alikes are never picked in one go")
