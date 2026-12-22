@@ -32,12 +32,14 @@ final class SelectionTests: XCTestCase {
                                       blockedBy: { $0.ownerHints == ["com.example.open"] ? "Open" : nil },
                                       ignored: [hidden.id])
         XCTAssertEqual(picks, [safe.id])
+        let tool = Finding(ruleID: "x", area: .downloads, url: URL(fileURLWithPath: "/u/Downloads/a"), title: "a", detail: "", bytes: 1, safety: .safe)
+        XCTAssertEqual(AppModel.prePicks([tool], blockedBy: { _ in nil }, ignored: []), [], "a tool with its own scan picks nothing")
 
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dustbunny-sel-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let model = AppModel(store: HistoryStore(directory: dir))
-        model.setExtra(.junk, [safe, review], preselectSafe: true)
-        XCTAssertEqual(model.selected, [safe.id])
+        model.setExtra(.downloads, [tool])
+        XCTAssertEqual(model.selected, [], "its screen opens with nothing picked")
     }
 
     func testCleanRefusesWhenEveryCopyIsPicked() async {

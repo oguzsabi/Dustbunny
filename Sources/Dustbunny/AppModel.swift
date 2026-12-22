@@ -320,18 +320,18 @@ final class AppModel {
         return source.filter { $0.area == area && !ignored.contains($0.id) }
     }
 
-    /// Replaces the findings of one on-demand area.
-    func setExtra(_ area: Area, _ list: [Finding], preselectSafe: Bool = false) {
+    /// Replaces the findings of one on-demand area. Picks none of them: only Smart Scan picks for you (phase 12).
+    func setExtra(_ area: Area, _ list: [Finding]) {
         extra.removeAll { $0.area == area }
         extra += list
         pruneSelection()
-        if preselectSafe { selected.formUnion(AppModel.prePicks(list, blockedBy: pickLock, ignored: ignored)) }
         scannedAreas.insert(area)
     }
 
-    /// What a scan picks for you: Safe finds whose app isn't open and that you haven't hidden.
+    /// What Smart Scan picks for you: Safe finds (caches, logs and build data that rebuild themselves) whose app isn't
+    /// open and that you haven't hidden. Never anything from an area with its own scan.
     nonisolated static func prePicks(_ found: [Finding], blockedBy: (Finding) -> String?, ignored: Set<String>) -> Set<String> {
-        Set(found.filter { $0.safety == .safe && blockedBy($0) == nil && !ignored.contains($0.id) }.map(\.id))
+        Set(found.filter { $0.safety == .safe && $0.area.inSmartScan && blockedBy($0) == nil && !ignored.contains($0.id) }.map(\.id))
     }
 
     func blockedBy(_ f: Finding) -> String? {
@@ -697,7 +697,7 @@ final class AppModel {
         let scanner = Scanner(env: environment())
         let rules = Rules.all.filter { $0.area == area }
         let found = await Task.detached { await scanner.scan(rules) }.value
-        setExtra(area, found, preselectSafe: true)
+        setExtra(area, found)
         scanningAreas.remove(area)
     }
 

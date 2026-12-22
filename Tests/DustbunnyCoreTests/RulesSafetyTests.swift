@@ -13,15 +13,32 @@ final class RulesSafetyTests: XCTestCase {
     /// The only rules whose finds are picked for you: data that rebuilds itself. Adding one here must be a decision.
     static let safeRules: Set<String> = [
         "app-caches", "logs", "app-data-caches", "derived-data", "simulator-caches", "npm-cache", "gradle-cache",
-        "vscode-caches", "cursor-caches", "claude-cli-versions", "codex-runtime-leftovers",
+        "vscode-caches", "cursor-caches",
         // Phase 11, AI tools. Claude's caches, its logs and Claude Code's logs were Safe before under app-data-caches,
         // logs and app-caches. Claude Code's temp files are not: running sessions use them.
-        "claude-code-logs", "claude-desktop-caches", "claude-desktop-logs", "codex-caches", "cursor-agent-versions",
+        "claude-code-logs", "claude-desktop-caches", "claude-desktop-logs", "codex-caches",
         "opencode-logs", "ai-browser-caches",
     ]
 
     func testOnlyRebuildableRulesAreSafe() {
         XCTAssertEqual(Set(Rules.all.filter { $0.safety == .safe }.map(\.id)), RulesSafetyTests.safeRules)
+    }
+
+    /// Phase 12: old versions and half-done installs don't come back by themselves, and a session in Terminal may still
+    /// run on one, which the open-app check can't see.
+    func testOldVersionsAndInstallsAreCheckFirst() async throws {
+        try h.plantEveryRule()
+        let found = await h.scan()
+        for rule in ["claude-cli-versions", "cursor-agent-versions", "codex-runtime-leftovers", "nvm-versions"] {
+            let finds = found.filter { $0.ruleID == rule }
+            XCTAssertFalse(finds.isEmpty, rule)
+            XCTAssertTrue(finds.allSatisfy { $0.safety == .review }, rule)
+        }
+    }
+
+    /// A tool's own screen opens with nothing picked: only Smart Scan's areas may have Safe rules.
+    func testOnlySmartScanAreasHaveSafeRules() {
+        XCTAssertEqual(Rules.all.filter { $0.safety == .safe && !$0.area.inSmartScan }.map(\.id), [])
     }
 
     func testEveryRuleFindsItsExample() async throws {
