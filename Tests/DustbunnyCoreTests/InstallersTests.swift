@@ -25,7 +25,7 @@ final class InstallersTests: XCTestCase {
         let inDownloads = try h.put("Downloads/Paint.dmg", big: true)
         var asked = [near, inDownloads]
         for no in ["Documents/Holiday.dmg", "Library/Caches/Paint-2.dmg", ".hidden/Paint-3.dmg", "work/build/Paint-4.dmg", "Documents/Paint.txt",
-                   "Tools/Kit.app/Contents/Paint-6.dmg", "Applications/Paint-7.dmg"] { asked.append(try h.put(no)) }
+                   "Tools/Kit.app/Contents/Paint-6.dmg", "Applications/Paint-7.dmg", "Documents/Notes.rtfd/Paint-10.dmg", "Documents/Notes.rtfd/more/Paint-11.dmg"] { asked.append(try h.put(no)) }
         try h.put("site/package.json", bytes: 10)
         asked.append(try h.put("site/Paint-5.dmg"))                                   // the project's own
         asked.append(try h.put("Paint-8.dmg", in: h.root))                            // outside home

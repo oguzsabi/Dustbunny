@@ -327,7 +327,7 @@ public struct Scanner: Sendable {
             let folders = url.path.dropFirst(home.count + 1).split(separator: "/").dropLast().map(String.init)
             guard let note = installed(url), !url.lastPathComponent.hasPrefix("."),
                   !folders.contains(where: { $0.hasPrefix(".") || Scanner.neverDescend.contains($0) || $0.lowercased().hasSuffix(".app") }),
-                  folders.first != "Applications",
+                  folders.first != "Applications", !insidePackage(url, below: folders.count),
                   // One a project makes or needs is the project's.
                   project(holding: url.deletingLastPathComponent(), below: folders.count, known: &projects) == nil,
                   let v = try? url.resourceValues(forKeys: Set(keys)), v.isSymbolicLink != true,
@@ -339,6 +339,15 @@ public struct Scanner: Sendable {
                                note: note))
         }
         return out
+    }
+
+    /// Whether one of the `below` folders above `url` is a package: what's in it is part of one document or app.
+    private func insidePackage(_ url: URL, below: Int) -> Bool {
+        var folder = url
+        return (0..<below).contains { _ in
+            folder.deleteLastPathComponent()
+            return (try? folder.resourceValues(forKeys: [.isPackageKey]).isPackage) == true
+        }
     }
 
     /// The name of the nearest project folder at or above `folder`, inside home: one with a Git repository or a project

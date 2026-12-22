@@ -200,8 +200,8 @@ Checks app versions against Sparkle feeds and the App Store, notes quarantined a
   - Some rows show 0 KB (possibly empty folders; not opened).
 - **Updater:** shows the source (App Store or Sparkle), the old and new version, the release date, the update size and the release notes.
 
-**Dustbunny has:** uninstaller with exact bundle-ID leftovers (name matches marked "check"), orphaned leftovers (review only), unused apps, old installers in Downloads.
-**Missing:** vendor/store groups, 32-bit and suspicious groups, audio plugins, plugin types, Dock icon removal, launch agent unload, pkg receipts, reset, trashed-app watcher, Finder menu item, installers on the Desktop. **Left out on purpose:** updater.
+**Dustbunny has:** uninstaller with exact bundle-ID leftovers (name matches marked "check"), orphaned leftovers (review only), unused apps, installers of apps you already have anywhere in home (phase 16) and old ones in Downloads.
+**Missing:** vendor/store groups, 32-bit and suspicious groups, audio plugins, plugin types, Dock icon removal, launch agent unload, pkg receipts, reset, Finder menu item. **Left out on purpose:** updater.
 
 ---
 
@@ -336,7 +336,7 @@ Reads `TCC.db` (`access` table) for camera, microphone, screen recording, access
 - **Removing:** each app has a checkbox and there is one Remove button.
 - **Malware Removal:** reported nothing, after a scan of 461K files.
 
-**Dustbunny has:** history, cookies, form data for Chromium, Firefox, Safari (to the Trash; never bookmarks, passwords or Firefox `places.sqlite`), a read-only permissions viewer. **Missing:** row-level history deletion, sessions/tabs, local storage, recent items, Wi-Fi list, revoking permissions with `tccutil`. **Left out on purpose:** malware, saved logins.
+**Dustbunny has:** history, cookies, form data for Chromium, Firefox, Safari, last tabs for Chromium and Firefox, and recent items (to the Trash; never bookmarks, passwords or Firefox `places.sqlite`), a read-only permissions viewer. **Missing:** row-level history deletion, Safari's last tabs and local storage, Wi-Fi list, revoking permissions with `tccutil`. **Left out on purpose:** malware, saved logins.
 
 ---
 
@@ -374,7 +374,7 @@ Notifications (each can be turned off): hung apps, Trash over a size you set, Ch
   - Regular Smart Care reminder (Weekly when turned on).
   - Low free RAM.
 
-**Dustbunny has:** storage, memory (pressure, swap, top), CPU (load, top, uptime, temperature), battery, network (throughput, interface). **Missing:** energy per app, Bluetooth and iPhone batteries, external drives card, SMART, hung apps, notifications.
+**Dustbunny has:** storage, memory (pressure, swap, top), CPU (load, top, uptime, temperature), battery, network (throughput, interface), notes when the Trash is over 2 GB or free space is low (phase 19). **Missing:** energy per app, Bluetooth and iPhone batteries, external drives card, SMART, hung apps.
 
 ---
 
