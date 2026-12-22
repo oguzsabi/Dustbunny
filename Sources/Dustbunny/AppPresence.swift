@@ -40,16 +40,7 @@ enum AppPresence {
         DispatchQueue.main.async { update() }
     }
 
-    // MARK: Open at login
-
-    /// macOS's own login item for the app (System Settings → General → Login Items).
-    static var opensAtLogin: Bool { SMAppService.mainApp.status == .enabled }
-    /// Turned on, but the person must still allow it in System Settings.
-    static var loginNeedsApproval: Bool { SMAppService.mainApp.status == .requiresApproval }
-
-    static func setOpensAtLogin(_ on: Bool) throws {
-        if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-    }
+    // MARK: Open at login (the switch itself is in `SystemAccess`)
 
     static func openLoginItemsSettings() { SMAppService.openSystemSettingsLoginItems() }
 

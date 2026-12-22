@@ -10,17 +10,14 @@ struct SettingsView: View {
     @AppStorage(UsageRecorder.enabledKey) private var recordsUsage = true
     @AppStorage(LeftoverWatcher.offerKey) private var offerLeftovers = true
     @State private var confirmClearUsage = false
-    @State private var opensAtLogin = AppPresence.opensAtLogin || AppPresence.loginNeedsApproval
-    @State private var loginNeedsApproval = AppPresence.loginNeedsApproval
-    @State private var loginError: String?
+    private let access = SystemAccess.shared
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header
                 UpdatesSettingsCard()
-                startingUp
-                HelperSettingsCard()
+                permissions
                 menuBar
                 deletedApps
                 usageHistory
@@ -54,30 +51,46 @@ struct SettingsView: View {
         .padding(.bottom, 4)
     }
 
-    private var startingUp: some View {
-        SettingsCard(symbol: "power", color: Theme.peach, title: "Starting up",
-                     note: "At login only the menu bar helper starts; click it to open Dustbunny. Without “Show in the Dock”, the Dock icon shows only while a Dustbunny window is open\(showMenuBarMonitor ? "" : ", and always while the menu bar helper is off, so you can still reach the app").") {
-            Toggle("Open at login", isOn: $opensAtLogin)
-                .onChange(of: opensAtLogin) { _, on in setOpensAtLogin(on) }
-            if loginNeedsApproval {
-                SettingsRow("Allow Dustbunny in Login Items to finish.", muted: true) {
-                    Button("Open Login Items") { AppPresence.openLoginItemsSettings() }.buttonStyle(SoftButtonStyle(tint: Theme.peach))
+    /// Every switch macOS keeps for Dustbunny, in one place and always as macOS has it now.
+    private var permissions: some View {
+        SettingsCard(symbol: "hand.raised.fill", color: Theme.mint, title: "Permissions",
+                     note: "macOS keeps these switches too, in System Settings. They follow it while this window is open. Where macOS wants you to change one there yourself, Dustbunny opens the right page and shows you what to do.") {
+            SystemSwitch(title: "Full Disk Access",
+                         note: "Lets Dustbunny measure and clean places macOS guards: Mail attachments, browser data, other apps' containers. It works without it.",
+                         isOn: access.isOn(.fullDiskAccess)) { await access.press(.fullDiskAccess, on: $0) }
+            ReopenRow()
+            Divider()
+            HelperSettingsRows()
+            Divider()
+            SystemSwitch(title: "Open at login", note: "At login only the menu bar helper starts; click it to open Dustbunny.",
+                         isOn: access.isOn(.login)) { await access.press(.login, on: $0) }
+            if access.now.login == .waitingForApproval {
+                SettingsRow("Not allowed in Login Items.", muted: true) {
+                    Button("Show me") { SettingsGuidePanel.show(.login) }.buttonStyle(SoftButtonStyle(tint: Theme.peach))
                 }
             }
-            if let loginError { Text(loginError).font(.rounded(12.5)).foregroundStyle(Theme.muted) }
-            Toggle("Show in the Dock", isOn: $showInDock)
+            if let problem = access.loginProblem { Text(problem).font(.rounded(12.5)).foregroundStyle(Theme.muted) }
+            Divider()
+            SystemSwitch(title: "Notifications", note: "Only to tell you a deleted app left files behind, when the menu bar icon is hidden.",
+                         isOn: access.isOn(.notifications)) { await access.press(.notifications, on: $0) }
+            Divider()
+            SystemSwitch(title: "Ask Finder to move things",
+                         note: "To empty the Trash, and to move items macOS protects while the helper is off. Finder asks for your password itself.",
+                         isOn: access.isOn(.finder)) { await access.press(.finder, on: $0) }
         }
+        .task { access.follow() }
     }
 
     private var menuBar: some View {
-        SettingsCard(symbol: "menubar.rectangle", color: Theme.lavender, title: "Menu bar",
-                     note: "A quick look at storage, memory, CPU, battery and network. It measures while you have it open. Figures in the menu bar are read every few seconds (free space once a minute, battery every 30 seconds), and nothing at all when none is shown.") {
+        SettingsCard(symbol: "menubar.rectangle", color: Theme.lavender, title: "Menu bar and Dock",
+                     note: "A quick look at storage, memory, CPU, battery and network. It measures while you have it open. Figures in the menu bar are read every few seconds (free space once a minute, battery every 30 seconds), and nothing at all when none is shown. Without “Show in the Dock”, the Dock icon shows only while a Dustbunny window is open\(showMenuBarMonitor ? "" : ", and always while the menu bar helper is off, so you can still reach the app").") {
             Toggle("Show Dustbunny in the menu bar", isOn: $showMenuBarMonitor)
             VStack(alignment: .leading, spacing: 8) {
                 MenuBarChoices(hasBattery: MonitorSampler.shared.hasBattery)
             }
             .padding(.leading, 14)
             .disabled(!showMenuBarMonitor)
+            Toggle("Show in the Dock", isOn: $showInDock)
         }
     }
 
@@ -131,18 +144,6 @@ struct SettingsView: View {
         }
     }
 
-    private func setOpensAtLogin(_ on: Bool) {
-        guard on != (AppPresence.opensAtLogin || AppPresence.loginNeedsApproval) else { return }
-        do {
-            try AppPresence.setOpensAtLogin(on)
-            loginError = nil
-        } catch {
-            loginError = "macOS didn't allow it: \(error.localizedDescription)"
-            opensAtLogin = AppPresence.opensAtLogin
-        }
-        loginNeedsApproval = AppPresence.loginNeedsApproval
-    }
-
     private func addFolder() {
         for u in chooseFolders() where !model.projectRoots.contains(u) { model.projectRoots.append(u) }
     }
@@ -171,6 +172,26 @@ struct SettingsCard<Content: View>: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// A switch macOS also has a say in: it shows what's so now, and a press only asks for a change. When the press
+/// doesn't change it (System Settings opened, macOS said no), it's drawn again as it was.
+struct SystemSwitch: View {
+    let title: String
+    let note: String
+    let isOn: Bool
+    let press: (Bool) async -> Void
+    @State private var drawn = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(title, isOn: Binding(get: { isOn }, set: { on in Task { await press(on); drawn += 1 } }))
+                .id(drawn)
+            Text(note).font(.rounded(11.5)).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.trailing, 60)
         }
     }
 }

@@ -9,7 +9,7 @@ This page is for AI agents (Claude, Codex and others) that help a person on thei
 - It has no accounts or analytics. Its only network code is its updater, which asks GitHub for the latest release (once a day only if the person agreed, otherwise when they press Check now) and installs it when they press Install.
 - Scanning only reads. Cleaning moves things to the Trash, never deletes them, and History can put them back.
 - The person stays in charge. Help them scan and understand the results. Move nothing without their yes.
-- From 2.4.0 the person can allow an optional root helper (Settings → Without a password). It only answers the Dustbunny app signed by the same developer, so an agent can't call it, and the command line doesn't use it. Never turn it on or off for the person, and never approve it in System Settings: that's theirs. Never run `sfltool resetbtm` to fix it: that removes every app's login items. If the card says to install a fresh copy, tell the person what it says.
+- From 2.4.0 the person can allow an optional root helper (Settings → Permissions, “Remove protected items without a password”). It only answers the Dustbunny app signed by the same developer, so an agent can't call it, and the command line doesn't use it. Never turn it on or off for the person, and never approve it in System Settings: that's theirs. Never run `sfltool resetbtm` to fix it: that removes every app's login items. If the card says to install a fresh copy, tell the person what it says.
 
 ## Install
 
@@ -187,7 +187,7 @@ The person can change settings in the app (⌘,): project folders, the menu bar 
 | `showInDock` | bool | Always show the Dock icon (default: only while a window is open) |
 | `updateChecks` | string | `automatic` (check GitHub once a day), `manual` (only Check now); unset until the person answers. Only the person decides this |
 
-Open at login is a macOS login item, not a setting here: the person turns it on in the app's Settings or in System Settings → General → Login Items.
+Open at login is a macOS login item, not a setting here: the person turns it on in the app's Settings → Permissions or in System Settings → General → Login Items.
 
 For example, to make Old Projects look in `~/code` and `~/work`:
 

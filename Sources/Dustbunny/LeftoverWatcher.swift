@@ -43,7 +43,8 @@ final class LeftoverWatcher {
 
     @ObservationIgnored private var folders: [URL] = []
     @ObservationIgnored private var home = FileManager.default.homeDirectoryForCurrentUser
-    @ObservationIgnored private var fullDiskAccess = false
+    /// Kept up to date by `SystemAccess`.
+    @ObservationIgnored var fullDiskAccess = false
     @ObservationIgnored private var sources: [DispatchSourceFileSystemObject] = []
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var checking = false
@@ -310,7 +311,8 @@ enum LeftoverAlert {
         return (title, "\(items) item\(items == 1 ? "" : "s")\(size) still in your Library. Nothing moves until you pick and confirm.")
     }
 
-    private static var canNotify: Bool { Bundle.main.bundleURL.pathExtension == "app" }
+    /// Only a real app may use notifications: without a bundle (tests, the command line) asking macOS would crash.
+    nonisolated static var canNotify: Bool { Bundle.main.bundleURL.pathExtension == "app" }
 
     private static func notify(_ offers: [LeftoverOffer]) {
         guard canNotify else { return }

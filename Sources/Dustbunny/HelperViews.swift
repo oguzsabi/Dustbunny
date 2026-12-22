@@ -2,17 +2,18 @@ import SwiftUI
 import AppKit
 import DustbunnyHelperKit
 
-/// Settings card for the root helper (phase 35): "Without a password".
-struct HelperSettingsCard: View {
+/// The root helper's switch in Settings → Permissions (phase 35), with what macOS says about it.
+struct HelperSettingsRows: View {
     private let helper = HelperModel.shared
 
     var body: some View {
-        SettingsCard(symbol: "lock.open.fill", color: Theme.mint, title: "Without a password",
-                     note: "After an administrator allows it once in System Settings, a small helper moves apps and files macOS protects to your Trash, puts them back from History, and runs Maintenance's tasks, without asking for your password each time. It runs as macOS's system account, does only those things, checks every request itself, and never deletes anything. Only administrators of this Mac can use it. Turn it off here or in System Settings → General → Login Items; with it off, Dustbunny asks for your password as before.") {
-            Toggle("Remove protected items without a password", isOn: Binding(
-                get: { HelperSettingsCard.looksOn(helper.state) },
-                set: { on in Task { if on { await helper.turnOn() } else { await helper.turnOff() } } }))
-                .disabled(helper.busy || HelperSettingsCard.isUnavailable(helper.state) || helper.state == .stoppedByMacOS)
+        VStack(alignment: .leading, spacing: 8) {
+            SystemSwitch(title: "Remove protected items without a password",
+                         note: "After an administrator allows it once, a small helper moves apps and files macOS protects to your Trash, puts them back from History, and runs Maintenance's tasks, without asking for your password each time. It runs as macOS's system account, does only those things, checks every request itself, and never deletes anything. Only administrators of this Mac can use it. With it off, Dustbunny asks for your password as before.",
+                         isOn: HelperSettingsRows.looksOn(helper.state)) { on in
+                if on { await helper.turnOn() } else { await helper.turnOff() }
+            }
+            .disabled(helper.busy || HelperSettingsRows.isUnavailable(helper.state) || helper.state == .stoppedByMacOS)
             status
             if let problem = helper.problem { Text(problem).font(.rounded(12.5)).foregroundStyle(Theme.muted) }
         }
@@ -50,7 +51,7 @@ struct HelperSettingsCard: View {
             if helper.reinstallAdvised { reinstallAdvice }
         case .waitingForApproval:
             SettingsRow("Not allowed in Login Items.", muted: true) {
-                Button("Open Login Items") { helper.openLoginItems() }.buttonStyle(SoftButtonStyle(tint: Theme.mint))
+                Button("Show me") { helper.openLoginItems() }.buttonStyle(SoftButtonStyle(tint: Theme.mint))
             }
             if helper.reinstallAdvised { reinstallAdvice }
         case .checking:

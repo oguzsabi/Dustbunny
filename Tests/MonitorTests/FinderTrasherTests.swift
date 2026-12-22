@@ -8,7 +8,8 @@ final class FinderTrasherTests: XCTestCase {
 
     func testEachRefusalSaysWhatHappened() {
         XCTAssertTrue(says(.finder(-128)).contains("cancelled"), "the password dialog's Cancel")
-        XCTAssertTrue(says(.finder(-1743)).contains("Automation"), "Automation permission turned off")
+        XCTAssertTrue(says(.finder(-1743)).contains("“Ask Finder to move things” in Dustbunny's Settings"),
+                      "Automation permission turned off: names the switch in Settings")
         XCTAssertTrue(says(.finder(-1712)).contains("in time"))
         XCTAssertTrue(says(.notMoved).contains("didn't move it"), "Finder answered, but the item is still there")
         XCTAssertTrue(says(.finder(-10000)).contains("-10000"), "anything else keeps its number for a bug report")

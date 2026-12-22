@@ -45,6 +45,12 @@ final class HelperModel {
     private var answeredAt: Date?
 
     private let service = SMAppService.daemon(plistName: HelperNames.plistName)
+    /// macOS's status for the helper, read anywhere.
+    nonisolated static func registeredStatus() -> SMAppService.Status {
+        SMAppService.daemon(plistName: HelperNames.plistName).status
+    }
+    /// macOS's status when the state was last worked out.
+    @ObservationIgnored private var seenStatus: SMAppService.Status?
     private let defaults = UserDefaults.standard
     /// The build that last registered the helper. Another build here means an update: register again.
     static let registeredBuildKey = "helperRegisteredBuild"
@@ -59,6 +65,7 @@ final class HelperModel {
     /// Starts from what macOS says, without asking the helper: "checking" only while it's allowed.
     private init() {
         state = .off
+        seenStatus = service.status
         state = HelperModel.decide(unavailable: unavailable, status: service.status, answer: nil,
                                    stoppedBefore: stoppedBefore)
     }
@@ -162,7 +169,19 @@ final class HelperModel {
         await refreshNow()
     }
 
+    /// Told macOS's status about once a second while Settings is open. Works the state out again, asking the helper,
+    /// only when the status changed: asking starts the helper, so it isn't done every second.
+    func follow(_ status: SMAppService.Status) async {
+        guard !busy, HelperModel.changedOutside(seen: seenStatus, now: status) else { return }
+        await refresh()
+    }
+
+    nonisolated static func changedOutside(seen: SMAppService.Status?, now: SMAppService.Status) -> Bool {
+        seen != now
+    }
+
     private func refreshNow() async {
+        defer { seenStatus = service.status }
         let flagged = defaults.string(forKey: HelperModel.reinstallKey) != nil
         reinstallAdvised = flagged
         if defaults.string(forKey: HelperModel.stoppedKey) != nil, !stoppedBefore {
@@ -239,7 +258,7 @@ final class HelperModel {
             defaults.set(currentBuild, forKey: HelperModel.registeredBuildKey)
         }
         await refreshNow()
-        if state == .waitingForApproval { SMAppService.openSystemSettingsLoginItems() }
+        if state == .waitingForApproval { openLoginItems() }
     }
 
     /// Unregisters the helper: macOS stops it and removes it from Login Items.
@@ -279,7 +298,7 @@ final class HelperModel {
         defaults.removeObject(forKey: HelperModel.registeredBuildKey)
     }
 
-    func openLoginItems() { SMAppService.openSystemSettingsLoginItems() }
+    func openLoginItems() { SettingsGuidePanel.show(.helper) }
 
     // MARK: Talking to it
 

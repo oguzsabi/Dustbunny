@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             UsageHistoryModel.shared.update()
             UpdateModel.shared.start()
             HelperModel.shared.launched()
+            SystemAccess.shared.start()
             LeftoverAlert.listenForClicks()
             LeftoverWatcher.shared.start(folders: AppModel.applicationFolders(home: AppModel.home), home: AppModel.home,
                                          fullDiskAccess: FullDiskAccess.isGranted(home: AppModel.home))
@@ -193,6 +194,7 @@ struct RootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             model.refreshAccess()
+            SystemAccess.shared.follow()
         }
     }
 

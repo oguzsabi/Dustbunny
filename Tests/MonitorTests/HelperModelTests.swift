@@ -87,10 +87,10 @@ final class HelperModelTests: XCTestCase {
     /// off in Dustbunny too").
     func testTheSwitch() {
         for state in [M.State.off, .unavailable("x"), .waitingForApproval, .stoppedByMacOS] {
-            XCTAssertFalse(HelperSettingsCard.looksOn(state), "\(state)")
+            XCTAssertFalse(HelperSettingsRows.looksOn(state), "\(state)")
         }
         for state in [M.State.checking, .on, .refusing(.newerHelperSeen), .otherVersion] {
-            XCTAssertTrue(HelperSettingsCard.looksOn(state), "\(state)")
+            XCTAssertTrue(HelperSettingsRows.looksOn(state), "\(state)")
         }
     }
 

@@ -158,6 +158,18 @@ protected items move without a password, so it's held to these rules, each with 
   that hadn't stubbed it; with the password typed, Flush DNS, a Spotlight rebuild and `purge` ran on the
   maintainer's Mac. `MaintenanceView.runAdmin` now has no default way, so every test passes a stub.
 
+## The permission switches and their guide (phase 38)
+
+Read through on 2026-12-22 by the same agent that wrote it (no independent reviewer); no finding. What it touches:
+
+- It opens only fixed System Settings pages, and never changes a privacy permission: macOS doesn't let an app, and the
+  switch moves only when macOS says so. It registers or unregisters only Dustbunny's own login item.
+- Checking whether Finder may be asked never makes macOS ask the person; only turning that switch on does.
+- The guide reads the position and size of System Settings' window (`CGWindowListCopyWindowInfo`), not its title or
+  content. An app with no permissions gets those too, so no new permission or entitlement. Checked with a throwaway app.
+- The icon it offers to drag is Dustbunny's own app, never as a move.
+- "Quit and reopen" is the updater's own reopening, and is off during a clean.
+
 ## Not verified
 
 Updated in phase 23 (2026-12-07). What could be automated now has tests; the rest is checked by hand.

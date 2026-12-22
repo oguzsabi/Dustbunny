@@ -40,20 +40,19 @@ struct FullDiskAccessSheet: View {
             DustBunny(mood: model.hasFullDiskAccess ? .happy : .calm, size: 90)
             Text(model.hasFullDiskAccess ? "Full Disk Access is on" : "Give Dustbunny Full Disk Access")
                 .font(.rounded(22, .bold)).foregroundStyle(Theme.ink)
-            Text("Dustbunny works without it. With it, it can also measure and clean protected places: Mail attachments, browser data, Messages, and other apps' containers. Same as CleanMyMac and other cleaners ask for.")
+            Text("Dustbunny works without it. With it, it can also measure and clean protected places: Mail attachments, browser data, Messages, and other apps' containers. Other Mac cleaners ask for it too.")
                 .font(.rounded(13)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
 
             if !model.hasFullDiskAccess {
                 VStack(alignment: .leading, spacing: 12) {
-                    step(1, "Open Privacy & Security → Full Disk Access.") {
-                        Button("Open Settings") { NSWorkspace.shared.open(FullDiskAccess.settingsURL) }
+                    step(1, "Open System Settings. A small guide with Dustbunny's icon comes with it.") {
+                        Button("Open and guide me") { Task { await SystemAccess.shared.press(.fullDiskAccess, on: true) } }
                             .buttonStyle(SoftButtonStyle(tint: Theme.lavender))
                     }
-                    step(2, "Turn on Dustbunny. If it isn't listed, drag this icon into the list:") {
-                        DraggableAppIcon()
-                    }
-                    step(3, "macOS asks to quit and reopen Dustbunny. Say yes.") { EmptyView() }
+                    step(2, "Drag the icon into the list, or turn Dustbunny on if it's already there.") { EmptyView() }
+                    step(3, "If macOS asks to quit and reopen Dustbunny, say yes.") { EmptyView() }
+                    ReopenRow()
                 }
                 .padding(16)
                 .background(Theme.wash.opacity(0.6), in: RoundedRectangle(cornerRadius: 14))
@@ -63,9 +62,6 @@ struct FullDiskAccessSheet: View {
                     text: "Full Disk Access lets Dustbunny read file names and sizes in those places. It still only moves what you pick, and nothing ever leaves your Mac.")
 
             HStack {
-                if !model.hasFullDiskAccess {
-                    Button("Check again") { model.refreshAccess() }.buttonStyle(SoftButtonStyle())
-                }
                 Spacer()
                 Button("Done") { dismiss() }.buttonStyle(BubbleButtonStyle()).keyboardShortcut(.defaultAction)
             }
@@ -86,14 +82,17 @@ struct FullDiskAccessSheet: View {
     }
 }
 
-/// The app's own icon, draggable into System Settings' permission lists.
-struct DraggableAppIcon: View {
+/// After the guide to Full Disk Access, while the switch hasn't moved: macOS may only tell Dustbunny once it's opened
+/// again.
+struct ReopenRow: View {
+    @Environment(AppModel.self) private var model
     var body: some View {
-        let url = Bundle.main.bundleURL
-        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-            .resizable().frame(width: 40, height: 40)
-            .onDrag { NSItemProvider(object: url as NSURL) }
-            .help("Drag me into the Full Disk Access list")
+        if SystemAccess.shared.fullDiskAccessPending {
+            SettingsRow("Changed it, but nothing happened here? Reopen Dustbunny.", muted: true) {
+                Button("Quit and reopen") { UpdateInstaller.relaunch() }
+                    .buttonStyle(SoftButtonStyle(tint: Theme.peach)).disabled(model.cleaning)
+            }
+        }
     }
 }
 

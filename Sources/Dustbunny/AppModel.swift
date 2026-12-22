@@ -44,7 +44,7 @@ struct FinderTrasher: Trasher {
             case .noTrash: return "This drive has no Trash, so Finder would delete it for good. Dustbunny left it alone."
             case .notMoved: return "Finder didn't move it. Drag it to the Trash in Finder."
             case .finder(-128): return "You cancelled, so it stayed."
-            case .finder(-1743): return "Dustbunny isn't allowed to ask Finder. Turn on Finder for Dustbunny in System Settings → Privacy & Security → Automation, or drag it to the Trash in Finder."
+            case .finder(-1743): return "Dustbunny isn't allowed to ask Finder. Turn on “Ask Finder to move things” in Dustbunny's Settings, or drag it to the Trash in Finder."
             case .finder(-1712): return "Finder didn't answer in time. Look in the Trash, or drag it there in Finder."
             case .finder(let code): return "Finder couldn't move it (error \(code)). Drag it to the Trash in Finder."
             }
@@ -198,7 +198,8 @@ final class AppModel {
     var running: [RunningApp] = []
     var disk: (free: Int64, total: Int64)?
 
-    var hasFullDiskAccess = FullDiskAccess.isGranted()
+    /// Followed live by `SystemAccess`, like the switches in Settings.
+    var hasFullDiskAccess: Bool { SystemAccess.shared.now.fullDiskAccess }
     var fdaBannerDismissed = false
     var showFullDiskAccessHelp = false
     var showPrivacy = false
@@ -292,9 +293,13 @@ final class AppModel {
     }
 
     func refreshAccess() {
-        let had = hasFullDiskAccess
-        hasFullDiskAccess = FullDiskAccess.isGranted(home: home)
-        if hasFullDiskAccess != had { refreshTrash() }
+        SystemAccess.shared.refreshFullDiskAccess()
+        spaceMap.avoid = SpaceMapScanner.avoided(home: home, fullDiskAccess: hasFullDiskAccess)
+    }
+
+    /// Called by `SystemAccess` when Full Disk Access was turned on or off, in Dustbunny or in System Settings.
+    func fullDiskAccessChanged() {
+        refreshTrash()
         spaceMap.avoid = SpaceMapScanner.avoided(home: home, fullDiskAccess: hasFullDiskAccess)
     }
 
