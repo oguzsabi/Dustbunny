@@ -92,7 +92,7 @@ final class UpdaterTests: XCTestCase {
     }
 
     private func model(_ consent: UpdateConsent?) throws -> (UpdateModel, CountingTransport) {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "UpdaterTests-\(UUID())"))
+        let defaults = try temporaryDefaults()
         if let consent { defaults.set(consent.rawValue, forKey: UpdateConsent.key) }
         let t = CountingTransport(reply: answer())
         return (UpdateModel(transport: t, defaults: defaults, current: current), t)

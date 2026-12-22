@@ -22,7 +22,9 @@ struct LeftoverOffer: Identifiable, Equatable {
 final class LeftoverWatcher {
     static let shared = LeftoverWatcher()
     /// The apps seen last time, as JSON.
-    static let knownKey = "knownApps"
+    nonisolated static let knownKey = "knownApps"
+    /// The name of every app seen, by bundle ID in lowercase, kept after the app is gone to name what it left.
+    nonisolated static let namesKey = "appNames"
     /// Settings: tell the person when a deleted app left files (on by default). Off, they're still listed in
     /// Leftovers, only without the note or notification.
     static let offerKey = "offerLeftovers"
@@ -234,7 +236,22 @@ final class LeftoverWatcher {
     }
 
     static func saveKnown(_ apps: [KnownApp], _ d: UserDefaults = .standard) {
+        // Before the list is replaced: the names in it are the ones about to be forgotten.
+        let names = loadNames(d).merging(apps.map { ($0.bundleID.lowercased(), $0.name) }) { _, new in new }
+        if names != d.dictionary(forKey: namesKey) as? [String: String] { d.set(names, forKey: namesKey) }
         if let data = try? JSONEncoder().encode(apps) { d.set(data, forKey: knownKey) }
+    }
+
+    nonisolated static func loadNames(_ d: UserDefaults = .standard) -> [String: String] {
+        let names = d.dictionary(forKey: namesKey) as? [String: String] ?? [:]
+        guard let data = d.data(forKey: knownKey), let known = try? JSONDecoder().decode([KnownApp].self, from: data) else { return names }
+        return names.merging(known.map { ($0.bundleID.lowercased(), $0.name) }) { _, new in new }
+    }
+
+    /// The name of an app that is gone: as Dustbunny last saw it, else as it's called in the Trash.
+    nonisolated static func goneAppName(_ bundleID: String, names: [String: String]) -> String? {
+        names[bundleID.lowercased()]
+            ?? NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID).first?.deletingPathExtension().lastPathComponent
     }
 }
 

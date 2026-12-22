@@ -175,7 +175,7 @@ final class CLITests: XCTestCase {
     func testSettingsDefaultsWhenNeverSaved() throws {
         let home = URL(fileURLWithPath: "/Users/nobody-\(UUID().uuidString)")
         // An app id that never saved anything: read, never written.
-        let empty = try XCTUnwrap(UserDefaults(suiteName: "dustbunny-cli-test-\(UUID().uuidString)"))
+        let empty = try temporaryDefaults()
         XCTAssertEqual(AppModel.savedProjectRoots(empty.stringArray(forKey:), home: home),
                        ScanEnvironment.defaultProjectRoots(home: home))
         XCTAssertEqual(AppModel.savedIgnored(empty.stringArray(forKey:)), [])

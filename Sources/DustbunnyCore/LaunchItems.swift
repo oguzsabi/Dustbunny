@@ -46,11 +46,15 @@ public enum LaunchItems {
                           disabled: dict["Disabled"] as? Bool ?? false)
     }
 
+    /// The name of the app bundle its program is in, if it's in one.
+    static func appName(_ item: LaunchItem) -> String? {
+        guard let p = item.program, let r = p.range(of: ".app/") else { return nil }
+        return URL(fileURLWithPath: String(p[..<r.lowerBound])).lastPathComponent
+    }
+
     /// A friendlier name: the app bundle it lives in, else the last part of the label.
     public static func displayName(_ item: LaunchItem) -> String {
-        if let p = item.program, let r = p.range(of: ".app/") {
-            return URL(fileURLWithPath: String(p[..<r.lowerBound])).lastPathComponent
-        }
+        if let name = appName(item) { return name }
         let parts = item.label.split(separator: ".")
         return parts.count >= 3 ? parts.dropFirst(2).joined(separator: ".") : item.label
     }

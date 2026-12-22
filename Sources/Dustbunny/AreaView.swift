@@ -47,6 +47,8 @@ struct AreaView: View {
         ForEach(groups(items), id: \.rule.id) { group in
             if group.rule.area == .largeFiles {
                 LargeFilesSections(rule: group.rule, items: group.items)
+            } else if group.rule.id == ManualRule.orphans {
+                LeftoverSections(rule: group.rule, items: group.items)
             } else {
                 FindingSection(title: group.rule.title, text: group.rule.why, safety: group.rule.safety, items: group.items)
             }
@@ -167,6 +169,35 @@ struct LargeFilesSections: View {
 
     static func summary(_ items: [Finding]) -> String {
         "\(items.count) file\(items.count == 1 ? "" : "s"), \(Bytes.format(items.reduce(0) { $0 + $1.bytes }))"
+    }
+}
+
+/// Leftovers: what the list is, then a card per removed app, named when its name is known (phase 15).
+struct LeftoverSections: View {
+    let rule: Rule
+    let items: [Finding]
+
+    var body: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(rule.title).font(.rounded(16, .bold)).foregroundStyle(Theme.ink)
+                    SafetyPill(safety: rule.safety)
+                }
+                Text(rule.why).font(.rounded(13)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        ForEach(LeftoverGroup.groups(items)) { group in
+            FindingSection(title: group.name ?? group.id, text: LeftoverSections.summary(group), items: group.items)
+        }
+    }
+
+    /// "com.example.app · 2 items, 5 MB"; without the ID when it's the title already.
+    static func summary(_ group: LeftoverGroup) -> String {
+        let count = "\(group.items.count) item\(group.items.count == 1 ? "" : "s"), \(Bytes.format(group.bytes))"
+        return group.name == nil ? count : "\(group.id) · \(count)"
     }
 }
 

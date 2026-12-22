@@ -91,7 +91,7 @@ final class NavigationTests: XCTestCase {
     }
 
     func testRecentsLoadBackAndDropUnknownOrPinnedNames() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "NavigationTests-\(UUID())"))
+        let defaults = try temporaryDefaults()
         SidebarLayout.save([.area(.aiClutter), .privacy], defaults)
         XCTAssertEqual(SidebarLayout.loadRecents(defaults), [.area(.aiClutter), .privacy])
         defaults.set(["area.gone", "home", "tips", "tips", "trash", "maintenance", "duplicates"], forKey: SidebarLayout.recentsKey)

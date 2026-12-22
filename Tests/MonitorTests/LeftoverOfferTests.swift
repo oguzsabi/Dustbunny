@@ -57,7 +57,7 @@ final class LeftoverOfferTests: XCTestCase {
     }
 
     @MainActor func testOffersAreKeptAcrossARestart() throws {
-        let d = try XCTUnwrap(UserDefaults(suiteName: "LeftoverOfferTests-\(UUID())"))
+        let d = try temporaryDefaults()
         let p = LeftoverWatcher.Pending(app: KnownApp(bundleID: "com.spotify.client", name: "Spotify", path: "/Applications/Spotify.app"),
                                         date: Date(timeIntervalSince1970: 1_000))
         LeftoverWatcher.savePending([p], d)
@@ -96,11 +96,22 @@ final class LeftoverOfferTests: XCTestCase {
     }
 
     @MainActor func testTheAppsSeenAreRememberedAcrossLaunches() throws {
-        let d = try XCTUnwrap(UserDefaults(suiteName: "LeftoverOfferTests-\(UUID())"))
+        let d = try temporaryDefaults()
         XCTAssertNil(LeftoverWatcher.loadKnown(d), "nothing known before the first look")
         let apps = [KnownApp(bundleID: "com.spotify.client", name: "Spotify", path: "/Applications/Spotify.app")]
         LeftoverWatcher.saveKnown(apps, d)
         XCTAssertEqual(LeftoverWatcher.loadKnown(d), apps)
+        // Its name stays after it's gone.
+        LeftoverWatcher.saveKnown([], d)
+        XCTAssertEqual(LeftoverWatcher.loadKnown(d), [])
+        XCTAssertEqual(LeftoverWatcher.loadNames(d), ["com.spotify.client": "Spotify"])
+        XCTAssertEqual(LeftoverWatcher.goneAppName("com.Example.Gone", names: ["com.example.gone": "Gone"]), "Gone")
+        XCTAssertNil(LeftoverWatcher.goneAppName("com.example.nobody-knows", names: [:]))
+        // A list saved before names were kept (2.5.0 and earlier) still gives its names.
+        let older = try temporaryDefaults()
+        older.set(try JSONEncoder().encode(apps), forKey: LeftoverWatcher.knownKey)
+        LeftoverWatcher.saveKnown([], older)
+        XCTAssertEqual(LeftoverWatcher.loadNames(older), ["com.spotify.client": "Spotify"])
     }
 
     // MARK: found by the security review of phase 34

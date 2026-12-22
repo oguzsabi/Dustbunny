@@ -289,7 +289,7 @@ final class RulesTests: XCTestCase {
         e.tempRoot = root.appendingPathComponent("tmp")
         e.appExists = { $0 == "com.example.known" }
         let found = await Scanner(env: e).scan([Rules.rule("orphans")!])
-        XCTAssertEqual(Set(found.map(\.title)), ["com.example.gone", "com.example.gone.agent.plist"])
+        XCTAssertEqual(Set(found.map(\.title)), ["com.example.gone · App data", "Gone · Login item"])
         XCTAssertTrue(found.allSatisfy { $0.safety == .review && $0.area == .leftovers })
     }
 

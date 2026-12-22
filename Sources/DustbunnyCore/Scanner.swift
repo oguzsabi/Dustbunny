@@ -11,6 +11,8 @@ public struct ScanEnvironment: Sendable {
     public var appAdded: @Sendable (URL) -> Date?
     /// Whether macOS knows an app with this bundle ID (anywhere on disk).
     public var appExists: @Sendable (String) -> Bool = { _ in false }
+    /// The name of an app that is gone, by its bundle ID; nil when nobody knows it any more.
+    public var goneAppName: @Sendable (String) -> String? = { _ in nil }
     /// Without Full Disk Access, looking inside other apps' containers makes macOS ask each time, so those are left out.
     public var fullDiskAccess = true
     /// Where `.userTemp` rules look: `/private/tmp`, or a fake one in tests.
@@ -507,10 +509,13 @@ public struct Scanner: Sendable {
             // Launch agents are tiny but matter: they try to start the missing app at every login.
             let isAgent = folder == "LaunchAgents"
             // A launch agent counts only when the program it starts is really gone; your own scripts stay.
-            if isAgent && LaunchItems.read(url, scope: .user)?.isBroken != true { return nil }
+            let agent = isAgent ? LaunchItems.read(url, scope: .user) : nil
+            if isAgent && agent?.isBroken != true { return nil }
             guard isAgent || size >= max(rule.minBytes, 10_000) else { return nil }
-            return finding(rule, url, title: url.lastPathComponent, bytes: size, ownerHints: [url.lastPathComponent],
-                           note: isAgent ? "Starts at login, but its app is gone." : folder == "Containers" || folder == "Group Containers"
+            let id = LeftoverKind.bundleID(of: url)
+            let name = env.goneAppName(id) ?? agent.flatMap(LaunchItems.appName)
+            return finding(rule, url, title: "\(name ?? id) · \(LeftoverKind(of: url).title)", bytes: size, ownerHints: [url.lastPathComponent],
+                           appName: name, note: isAgent ? "Starts at login, but its app is gone." : folder == "Containers" || folder == "Group Containers"
                                ? "Can hold documents you made in that app. macOS may ask before Dustbunny can move this." : nil)
         }
     }
@@ -580,9 +585,9 @@ public struct Scanner: Sendable {
 
     /// A finding for `rule`: its area and safety, and the item's path (or `detail`'s) shown under the title.
     private func finding(_ rule: Rule, _ url: URL, title: String, bytes: Int64, detail: URL? = nil, safety: Safety? = nil,
-                         lastUsed: Date? = nil, ownerHints: [String] = [], note: String? = nil) -> Finding {
+                         lastUsed: Date? = nil, ownerHints: [String] = [], appName: String? = nil, note: String? = nil) -> Finding {
         Finding(ruleID: rule.id, area: rule.area, url: url, title: title, detail: (detail ?? url).tildePath(home: env.home),
-                bytes: bytes, safety: safety ?? rule.safety, lastUsed: lastUsed, ownerHints: ownerHints, note: note)
+                bytes: bytes, safety: safety ?? rule.safety, lastUsed: lastUsed, ownerHints: ownerHints, note: note, appName: appName)
     }
 
     private func isSymlink(_ url: URL) -> Bool {

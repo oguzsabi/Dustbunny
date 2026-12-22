@@ -48,7 +48,7 @@ public enum Area: String, CaseIterable, Codable, Sendable, Identifiable {
         case .projects: return "Dependencies and build folders in projects you haven't touched in a while."
         case .mail: return "Attachments Mail downloaded. With iCloud, Gmail, Exchange or IMAP they stay on the mail server and Mail fetches them again; with a POP account they may be the only copy."
         case .apps: return "Apps you haven't opened in months."
-        case .leftovers: return "Settings and data left behind by apps that are no longer on this Mac."
+        case .leftovers: return "Data left behind by apps that are no longer on this Mac."
         case .largeFiles: return "Big files in your home folder. Only you know if you still need them."
         case .downloads: return "Things you downloaded a while ago and haven't opened since."
         // These have screens of their own, with their own header.
@@ -98,9 +98,12 @@ public struct Finding: Identifiable, Hashable, Sendable {
     /// Bundle IDs or app names that must not be running when this is cleaned.
     public let ownerHints: [String]
     public let note: String?
+    /// For what a removed app left behind: the app's name, when it's known.
+    public let appName: String?
 
     public init(ruleID: String, area: Area, url: URL, title: String, detail: String,
-                bytes: Int64, safety: Safety, lastUsed: Date? = nil, ownerHints: [String] = [], note: String? = nil) {
+                bytes: Int64, safety: Safety, lastUsed: Date? = nil, ownerHints: [String] = [], note: String? = nil,
+                appName: String? = nil) {
         self.ruleID = ruleID
         self.area = area
         self.url = url
@@ -111,6 +114,7 @@ public struct Finding: Identifiable, Hashable, Sendable {
         self.lastUsed = lastUsed
         self.ownerHints = ownerHints
         self.note = note
+        self.appName = appName
     }
 }
 

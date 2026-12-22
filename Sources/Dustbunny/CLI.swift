@@ -134,9 +134,10 @@ enum CLI {
         case .version: out("dustbunny \(version)\n"); return ok
         case .scan(let json, let areas):
             let home = AppModel.home
-            let r = report(areas: areas, home: home,
-                           settings: settings(bundleID: Bundle.main.bundleIdentifier).stringArray(forKey:),
-                           fullDiskAccess: FullDiskAccess.isGranted(home: home), running: AppModel.runningApps())
+            let saved = settings(bundleID: Bundle.main.bundleIdentifier)
+            let r = report(areas: areas, home: home, settings: saved.stringArray(forKey:),
+                           fullDiskAccess: FullDiskAccess.isGranted(home: home), running: AppModel.runningApps(),
+                           appNames: LeftoverWatcher.loadNames(saved))
             guard json else { out(r.text()); return ok }
             do {
                 out(String(decoding: try r.json(), as: UTF8.self) + "\n")
@@ -151,12 +152,14 @@ enum CLI {
     /// The same scan, filters and picks as the app's Scan button (`AppModel.scan`). Reads only.
     static func report(areas: [Area], home: URL, settings: AppModel.SettingsReader, fullDiskAccess: Bool,
                        running: [RunningApp], applicationFolders: [URL]? = nil, tempRoot: URL = Rules.systemTemp,
+                       appNames: [String: String] = [:],
                        protected: @escaping (URL) -> Bool = MoveCheck.needsPassword, now: Date = Date()) -> ScanReport {
         let roots = AppModel.savedProjectRoots(settings, home: home)
         let hidden = AppModel.savedIgnored(settings)
         let env = ScanEnvironment.live(home: home,
                                        applicationFolders: applicationFolders ?? AppModel.applicationFolders(home: home),
-                                       projectRoots: roots, fullDiskAccess: fullDiskAccess, tempRoot: tempRoot)
+                                       projectRoots: roots, fullDiskAccess: fullDiskAccess, tempRoot: tempRoot,
+                                       appNames: appNames)
         let rules = Rules.all.filter { areas.contains($0.area) }
         let found = AppModel.stillThere(wait { await Scanner(env: env).scan(rules) })
         let lockedBy = { (f: Finding) in AppModel.blockingApp(for: f, running: running) }

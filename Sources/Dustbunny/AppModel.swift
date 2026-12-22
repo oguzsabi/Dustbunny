@@ -640,7 +640,7 @@ final class AppModel {
 
     private func environment() -> ScanEnvironment {
         .live(home: home, applicationFolders: applicationFolders, projectRoots: projectRoots,
-              fullDiskAccess: hasFullDiskAccess)
+              fullDiskAccess: hasFullDiskAccess, appNames: LeftoverWatcher.loadNames())
     }
 
     func scan() async {

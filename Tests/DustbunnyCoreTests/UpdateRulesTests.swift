@@ -30,7 +30,7 @@ final class UpdateRulesTests: XCTestCase {
     }
 
     func testConsentReadsBackAndStartsUnanswered() throws {
-        let d = try XCTUnwrap(UserDefaults(suiteName: "UpdateRulesTests-\(UUID())"))
+        let d = try temporaryDefaults()
         XCTAssertEqual(UpdateConsent.read(d), .unanswered)
         d.set("automatic", forKey: UpdateConsent.key)
         XCTAssertEqual(UpdateConsent.read(d), .automatic)
