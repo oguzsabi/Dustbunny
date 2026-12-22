@@ -21,7 +21,7 @@ public enum FileGrouping: String, CaseIterable, Sendable {
             name = { FileKind(of: $0.url).title }
         case .size:
             let limit = Bytes.format(Rules.largeFileBytes)
-            names = ["Over 1 GB", "\(limit) to 1 GB", "Under \(limit)"]   // the last: installers in Downloads
+            names = ["Over 1 GB", "\(limit) to 1 GB", "Under \(limit)"]   // the last: installers
             name = { $0.bytes >= 1_000_000_000 ? names[0] : $0.bytes >= Rules.largeFileBytes ? names[1] : names[2] }
         case .lastUsed:
             names = ["Over a year ago", "Over a month ago", "Over a week ago", "In the last week", "Not known"]

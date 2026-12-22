@@ -196,7 +196,7 @@ struct LeftoverSections: View {
 
     /// "com.example.app · 2 items, 5 MB"; without the ID when it's the title already.
     static func summary(_ group: LeftoverGroup) -> String {
-        let count = "\(group.items.count) item\(group.items.count == 1 ? "" : "s"), \(Bytes.format(group.bytes))"
+        let count = "\(Wording.items(group.items)), \(Bytes.format(group.bytes))"
         return group.name == nil ? count : "\(group.id) · \(count)"
     }
 }

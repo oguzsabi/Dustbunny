@@ -582,6 +582,11 @@ public struct Scanner: Sendable {
     ]
 
     static let sessionNote = "Pinned tabs and tab groups that aren't saved elsewhere go too."
+    /// What else a Chromium browser keeps in the files of a kind.
+    static let chromiumNotes = [
+        "forms": "Also holds saved addresses and cards for autofill, and search engines you added.",
+        "sessions": sessionNote,
+    ]
 
     /// The lists behind the Apple menu's Recent Items, by the start of their file names. The same folder holds the
     /// Finder sidebar's favourites, which are never offered.
@@ -625,7 +630,7 @@ public struct Scanner: Sendable {
                 for file in Scanner.browserFiles[kind] ?? [] {
                     let label = profiles.count > 1 ? "\(name) (\(profile))" : name
                     add(base.appendingPathComponent(profile).appendingPathComponent(file), "\(label) · \(file)", [bid],
-                        note: kind == "sessions" ? Scanner.sessionNote : kind == "forms" ? "Also holds saved addresses and cards for autofill, and search engines you added." : nil)
+                        note: Scanner.chromiumNotes[kind])
                 }
             }
         }

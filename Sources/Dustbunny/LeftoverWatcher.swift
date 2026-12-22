@@ -283,10 +283,14 @@ enum LeftoverAlert {
         }
         guard canNotify,
               await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized else { return false }
+        return (try? await UNUserNotificationCenter.current().add(request(text, id: kind.notificationID))) != nil
+    }
+
+    private nonisolated static func request(_ text: (title: String, body: String), id: String) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         content.title = text.title
         content.body = text.body
-        return (try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: kind.notificationID, content: content, trigger: nil))) != nil
+        return UNNotificationRequest(identifier: id, content: content, trigger: nil)
     }
 
     static func dismiss() {
@@ -366,10 +370,7 @@ enum LeftoverAlert {
         let t = text(offers)
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { granted, _ in
             guard granted else { return }
-            let content = UNMutableNotificationContent()
-            content.title = t.title
-            content.body = t.body
-            UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "leftovers", content: content, trigger: nil))
+            UNUserNotificationCenter.current().add(request(t, id: "leftovers"))
         }
     }
 
