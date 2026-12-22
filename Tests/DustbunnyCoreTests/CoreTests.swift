@@ -374,6 +374,14 @@ final class CoreTests: XCTestCase {
         store.save([s])
         XCTAssertEqual(store.load().first?.records, s.records)
     }
+    /// Found on the maintainer's Mac, 2026-12-22: with the ChatGPT app open, its "Codex" caches were picked.
+    func testAFolderNamedLikeTheEndOfABundleIDBelongsToThatApp() {
+        let running = [RunningApp(bundleID: "com.openai.codex", name: "ChatGPT"), RunningApp(bundleID: "com.spotify.client", name: "Spotify")]
+        XCTAssertEqual(RunningAppMatcher.blockingApp(for: ["Codex"], running: running), "ChatGPT")
+        XCTAssertNil(RunningAppMatcher.blockingApp(for: ["dex"], running: running))
+        XCTAssertNil(RunningAppMatcher.blockingApp(for: ["MyCodex"], running: running))
+        XCTAssertNil(RunningAppMatcher.blockingApp(for: ["Client"], running: running), "says nothing about whose it is")
+    }
     func testShortAppNamesMatchOnlyAtWordStart() {
         let running = [RunningApp(bundleID: "dev.pencil.desktop", name: "Pen")]
         XCTAssertEqual(RunningAppMatcher.blockingApp(for: ["pen-updater"], running: running), "Pen")

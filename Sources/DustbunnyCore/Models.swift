@@ -159,11 +159,16 @@ public enum RunningAppMatcher {
         return out
     }
 
+    /// Bundle ID endings that say nothing about whose app it is (com.spotify.client).
+    private static let genericEndings: Set<String> = ["agent", "client", "desktop", "helper", "launcher", "macos", "main", "updater"]
+
     /// `hint` is `raw` in lowercase.
     private static func matches(_ raw: String, _ hint: String, _ app: RunningApp) -> Bool {
         guard hint.count >= 3 else { return false }
         let bid = app.lowerBundleID, name = app.lowerName
         if bid == hint || bid.hasPrefix(hint + ".") || hint.hasPrefix(bid + ".") { return true }
+        // A folder named like the end of a bundle ID: the ChatGPT app is com.openai.codex and keeps "Codex" folders.
+        if hint.count >= 4 && !genericEndings.contains(hint) && bid.hasSuffix("." + hint) { return true }
         // Short names ("Pen") only match whole words at the start ("pen-updater").
         if name.count >= 3 && (name == hint || ["-", ".", " ", "_"].contains(where: { hint.hasPrefix(name + $0) })) {
             return true
