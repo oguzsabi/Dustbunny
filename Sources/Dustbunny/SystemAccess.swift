@@ -46,6 +46,9 @@ final class SystemAccess {
     /// Dustbunny once it's opened again.
     private(set) var fullDiskAccessPending = false
 
+    /// macOS is asking about notifications: a banner in the corner of the screen, easy to miss.
+    private(set) var askingNotifications = false
+
     @ObservationIgnored private let system: System
     @ObservationIgnored private var loop: Task<Void, Never>?
     /// Goes up with every change Dustbunny makes, so an older reading still on its way isn't shown after it.
@@ -120,7 +123,15 @@ final class SystemAccess {
             if s == .fullDiskAccess { fullDiskAccessPending = true }
             system.guide(guide)
         case .askMacOS:
-            if s == .notifications { await system.askNotifications() } else { await system.askFinder() }
+            if s == .notifications {
+                // The banner may be gone while macOS still waits for the answer: a second press opens the page.
+                guard !askingNotifications else { return system.guide(.notifications(on: true)) }
+                askingNotifications = true
+                await system.askNotifications()
+                askingNotifications = false
+            } else {
+                await system.askFinder()
+            }
             changes += 1
             await refresh()
         case .setLogin(let on):

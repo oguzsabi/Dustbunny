@@ -32,6 +32,8 @@ enum Theme {
     static let muted = Color.dynamic(light: 0x6E6688, dark: 0xB3AACB)
     static let card = Color.dynamic(light: 0xFFFFFF, dark: 0x2A2338)
     static let cardLine = Color.dynamic(light: 0xEDE6F7, dark: 0x3A3150)
+    /// The track of a switch that's off.
+    static let switchOff = Color.dynamic(light: 0xB3A9C8, dark: 0x5D5278)
     static let bgTop = Color.dynamic(light: 0xFBF6FF, dark: 0x1C1727)
     static let bgBottom = Color.dynamic(light: 0xFFF3F1, dark: 0x221A2B)
     static let wash = Color.dynamic(light: 0xF4EEFF, dark: 0x302744)

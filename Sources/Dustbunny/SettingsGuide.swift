@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import ServiceManagement
+import notify
 import DustbunnyCore
 
 /// A switch only the person can change, in System Settings: which page to open and what to do there.
@@ -24,6 +25,9 @@ enum SettingsGuide: Equatable, Sendable {
 
     /// Only the Full Disk Access list takes an app dragged into it. Dustbunny adds itself to the others.
     var dragsIcon: Bool { self == .fullDiskAccess(on: true) }
+
+    /// Notifications open on Dustbunny's own page, with its one switch at the top: nothing to point at.
+    var showsPanel: Bool { if case .notifications = self { return false } else { return true } }
 
     var title: String {
         switch self {
@@ -62,8 +66,30 @@ enum SettingsGuide: Equatable, Sendable {
     }
 }
 
+/// What the panel does next. Pure, for tests.
+enum GuideStep: Equatable {
+    case stay, done, reopen, close
+
+    /// How long Dustbunny gets to see a change macOS reported, before the guide says to reopen it.
+    static let patience: TimeInterval = 3
+
+    /// - Parameters:
+    ///   - isDone: macOS says the switch is where the guide wanted it.
+    ///   - changedAgo: seconds since macOS said some permission changed, or nil.
+    ///   - visited: System Settings has been in front since the guide opened.
+    static func next(_ guide: SettingsGuide, isDone: Bool, changedAgo: TimeInterval?, visited: Bool,
+                     settingsRunning: Bool, dustbunnyInFront: Bool) -> GuideStep {
+        if isDone { return .done }
+        if visited, !settingsRunning || dustbunnyInFront { return .close }
+        // macOS may tell a running app about Full Disk Access only once it's opened again.
+        if case .fullDiskAccess = guide, let changedAgo, changedAgo >= patience { return .reopen }
+        return .stay
+    }
+}
+
 /// The small panel next to the System Settings window. It goes where that window goes, hides while another app is in
-/// front, and closes once the switch has moved or System Settings is closed.
+/// front, and closes by itself: once the switch has moved, when the person comes back to Dustbunny, or when System
+/// Settings is closed.
 ///
 /// Only the window's position is read (macOS gives it to any app); never its content or title, so no permission.
 @MainActor
@@ -72,20 +98,43 @@ enum SettingsGuidePanel {
     private static var panel: NSPanel?
     private static var following: Task<Void, Never>?
     private static let model = GuideModel()
+    /// When macOS last said a permission changed, any app's, since the guide opened.
+    private static var changed: Date?
+    private static var token: Int32?
 
     static func show(_ guide: SettingsGuide) {
         close()
+        if let url = guide.url { NSWorkspace.shared.open(url) } else { SMAppService.openSystemSettingsLoginItems() }
+        guard guide.showsPanel else { return SystemAccess.shared.follow() }
         shown = guide
         model.guide = guide
-        model.done = false
-        if let url = guide.url { NSWorkspace.shared.open(url) } else { SMAppService.openSystemSettingsLoginItems() }
+        model.ending = nil
+        changed = nil
+        listen()
         let p = makePanel()
         panel = p
         SystemAccess.shared.follow()
         following = Task { await follow(p, guide) }
     }
 
+    /// macOS posts this when any app's permission changes. It isn't documented and says nothing about which, so it's
+    /// only a hint: without it the guide still closes in the other ways.
+    private static func listen() {
+        guard token == nil else { return }
+        var new: Int32 = 0
+        let status = notify_register_dispatch("com.apple.tcc.access.changed", &new, .main) { _ in
+            MainActor.assumeIsolated {
+                guard shown != nil else { return }
+                changed = Date()
+                Task { await SystemAccess.shared.refresh() }
+            }
+        }
+        if status == UInt32(NOTIFY_STATUS_OK) { token = new }
+    }
+
     static func close() {
+        if let token { notify_cancel(token) }
+        token = nil
         following?.cancel()
         following = nil
         panel?.orderOut(nil)
@@ -113,19 +162,20 @@ enum SettingsGuidePanel {
         // The last reading may be from long ago: only a fresh one can say it's done.
         await SystemAccess.shared.refresh()
         let start = Date()
-        var seen = false
+        var visited = false
         while !Task.isCancelled {
-            if guide.isDone(SystemAccess.shared.now) {
-                model.done = true
-                try? await Task.sleep(for: .seconds(1.6))
-                if !Task.isCancelled { close() }
-                return
-            }
-            let running = !NSRunningApplication.runningApplications(withBundleIdentifier: SystemAccess.systemSettingsID).isEmpty
-            if seen, !running { return close() }
-            seen = seen || running
-            let window = systemSettingsWindow()
             let front = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+            visited = visited || front == SystemAccess.systemSettingsID
+            let running = !NSRunningApplication.runningApplications(withBundleIdentifier: SystemAccess.systemSettingsID).isEmpty
+            switch GuideStep.next(guide, isDone: guide.isDone(SystemAccess.shared.now),
+                                  changedAgo: changed.map { Date().timeIntervalSince($0) }, visited: visited,
+                                  settingsRunning: running, dustbunnyInFront: front == Bundle.main.bundleIdentifier) {
+            case .stay: break
+            case .close: return close()
+            case .done: return await end(.done, after: 1.6)
+            case .reopen: return await end(.reopen, after: 6)
+            }
+            let window = systemSettingsWindow()
             if GuidePlacement.visible(frontmost: front, own: Bundle.main.bundleIdentifier, windowFound: window != nil,
                                       waited: Date().timeIntervalSince(start)) {
                 let screen = window.flatMap { w in NSScreen.screens.max { overlap($0.frame, w) < overlap($1.frame, w) } } ?? NSScreen.main
@@ -138,6 +188,12 @@ enum SettingsGuidePanel {
             }
             try? await Task.sleep(for: .milliseconds(50))
         }
+    }
+
+    private static func end(_ ending: GuideModel.Ending, after seconds: Double) async {
+        model.ending = ending
+        try? await Task.sleep(for: .seconds(seconds))
+        if !Task.isCancelled { close() }
     }
 
     private static func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat {
@@ -166,6 +222,8 @@ enum GuidePlacement {
     /// Which side of the System Settings window the panel is on. `over`: inside it, along its bottom edge.
     enum Side: Equatable { case below, right, left, over }
     static let gap: CGFloat = 10
+    /// The width of System Settings' sidebar. The panel is centred on the page next to it, where the list is.
+    static let sidebar: CGFloat = 248
 
     /// The window that counts: the biggest one, past the size of a dialog.
     static func mainWindow(_ frames: [CGRect]) -> CGRect? {
@@ -182,12 +240,13 @@ enum GuidePlacement {
     static func place(_ size: CGSize, by window: CGRect?, on screen: CGRect) -> (origin: CGPoint, side: Side) {
         func x(_ mid: CGFloat) -> CGFloat { max(screen.minX, min(mid - size.width / 2, screen.maxX - size.width)) }
         guard let window else { return (CGPoint(x: x(screen.midX), y: screen.minY + 40), .below) }
+        let page = window.midX + sidebar / 2
         let below = window.minY - gap - size.height
-        if below >= screen.minY { return (CGPoint(x: x(window.midX), y: min(below, screen.maxY - size.height)), .below) }
+        if below >= screen.minY { return (CGPoint(x: x(page), y: min(below, screen.maxY - size.height)), .below) }
         let y = max(screen.minY, min(window.midY - size.height / 2, screen.maxY - size.height))
         if window.maxX + gap + size.width <= screen.maxX { return (CGPoint(x: window.maxX + gap, y: y), .right) }
         if window.minX - gap - size.width >= screen.minX { return (CGPoint(x: window.minX - gap - size.width, y: y), .left) }
-        return (CGPoint(x: x(window.midX), y: max(screen.minY, window.minY) + gap), .over)
+        return (CGPoint(x: x(page), y: max(screen.minY, window.minY) + gap), .over)
     }
 
     /// Shown while System Settings or Dustbunny is in front; macOS's password prompt and other apps get the room.
@@ -202,7 +261,25 @@ enum GuidePlacement {
 final class GuideModel {
     var guide = SettingsGuide.login
     var side = GuidePlacement.Side.below
-    var done = false
+    /// How the guide ended, shown for a moment before it closes.
+    enum Ending { case done, reopen }
+    var ending: Ending?
+
+    var title: String {
+        switch ending {
+        case nil: return guide.title
+        case .done: return "Done, thank you!"
+        case .reopen: return "Almost there"
+        }
+    }
+
+    var detail: String {
+        switch ending {
+        case nil: return guide.detail
+        case .done: return "Dustbunny has noticed the change."
+        case .reopen: return "If you changed it, Dustbunny sees it after it's opened again: Quit and reopen, in its Settings."
+        }
+    }
 }
 
 struct SettingsGuideView: View {
@@ -214,9 +291,9 @@ struct SettingsGuideView: View {
         HStack(spacing: 16) {
             picture.frame(width: 64, height: 84)
             VStack(alignment: .leading, spacing: 4) {
-                Text(model.done ? "Done, thank you!" : model.guide.title)
+                Text(model.title)
                     .font(.rounded(15, .bold)).foregroundStyle(Theme.ink)
-                Text(model.done ? "Dustbunny has noticed the change." : model.guide.detail)
+                Text(model.detail)
                     .font(.rounded(12.5)).foregroundStyle(Theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -237,7 +314,7 @@ struct SettingsGuideView: View {
     }
 
     @ViewBuilder private var picture: some View {
-        if model.done {
+        if model.ending != nil {
             DustBunny(mood: .happy, size: 60, animated: false)
         } else if model.guide.dragsIcon {
             VStack(spacing: 6) {

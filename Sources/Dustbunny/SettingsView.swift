@@ -73,6 +73,11 @@ struct SettingsView: View {
             Divider()
             SystemSwitch(title: "Notifications", note: "Only to tell you a deleted app left files behind, when the menu bar icon is hidden.",
                          isOn: access.isOn(.notifications)) { await access.press(.notifications, on: $0) }
+            if access.askingNotifications && !access.isOn(.notifications) {
+                Text("macOS is asking in the top right corner of your screen. Choose Allow there.")
+                    .font(.rounded(12.5, .bold)).foregroundStyle(Theme.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Divider()
             SystemSwitch(title: "Ask Finder to move things",
                          note: "To empty the Trash, and to move items macOS protects while the helper is off. Finder asks for your password itself.",
@@ -176,19 +181,16 @@ struct SettingsCard<Content: View>: View {
     }
 }
 
-/// A switch macOS also has a say in: it shows what's so now, and a press only asks for a change. When the press
-/// doesn't change it (System Settings opened, macOS said no), it's drawn again as it was.
+/// A switch macOS also has a say in: it shows what's so now, and a press only asks for a change.
 struct SystemSwitch: View {
     let title: String
     let note: String
     let isOn: Bool
     let press: (Bool) async -> Void
-    @State private var drawn = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Toggle(title, isOn: Binding(get: { isOn }, set: { on in Task { await press(on); drawn += 1 } }))
-                .id(drawn)
+            Toggle(title, isOn: Binding(get: { isOn }, set: { on in Task { await press(on) } }))
             Text(note).font(.rounded(11.5)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.trailing, 60)
@@ -217,7 +219,8 @@ struct SettingsRow<Trailing: View>: View {
     }
 }
 
-/// A switch on the right of its label, in the app's colours.
+/// A switch on the right of its label, in the app's colours. Drawn here because macOS greys its own switch while the
+/// window isn't in front, so with System Settings open every switch looked turned off or disabled.
 struct SettingsToggleStyle: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Row(configuration: configuration)
@@ -226,13 +229,27 @@ struct SettingsToggleStyle: ToggleStyle {
     private struct Row: View {
         let configuration: Configuration
         @Environment(\.isEnabled) private var enabled
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         var body: some View {
             HStack {
                 configuration.label.font(.rounded(13)).foregroundStyle(enabled ? Theme.ink : Theme.muted)
                 Spacer(minLength: 12)
-                Toggle("", isOn: configuration.$isOn).labelsHidden().toggleStyle(.switch)
-                    .controlSize(.small).tint(Theme.lavender)
+                Button { configuration.isOn.toggle() } label: { knob }
+                    .buttonStyle(.plain)
+                    .contentShape(.focusEffect, Capsule())
             }
+            .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+        }
+
+        private var knob: some View {
+            Capsule().fill(configuration.isOn ? Theme.lavender : Theme.switchOff)
+                .frame(width: 36, height: 21)
+                .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                    Circle().fill(.white).shadow(color: .black.opacity(0.25), radius: 1, y: 0.5).padding(2)
+                }
+                .contentShape(Capsule())
+                .opacity(enabled ? 1 : 0.45)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: configuration.isOn)
         }
     }
 }

@@ -167,6 +167,8 @@ Read through on 2026-12-22 by the same agent that wrote it (no independent revie
 - Checking whether Finder may be asked never makes macOS ask the person; only turning that switch on does.
 - The guide reads the position and size of System Settings' window (`CGWindowListCopyWindowInfo`), not its title or
   content. An app with no permissions gets those too, so no new permission or entitlement. Checked with a throwaway app.
+- It listens for macOS's undocumented "a permission changed" signal while it's open. The signal says neither which app
+  nor which permission, and only makes the guide read the switches again and close.
 - The icon it offers to drag is Dustbunny's own app, never as a move.
 - "Quit and reopen" is the updater's own reopening, and is off during a clean.
 

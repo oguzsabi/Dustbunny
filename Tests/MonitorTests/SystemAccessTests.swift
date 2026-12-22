@@ -18,6 +18,7 @@ final class SystemAccessTests: XCTestCase {
         var loginError: Error?
         /// What the login item becomes when it's turned on.
         var loginAfterOn = A.Login.on
+        var whileAsking: (@MainActor () async -> Void)?
         var whileReading: (@MainActor () async -> Void)?
 
         var system: A.System {
@@ -33,7 +34,10 @@ final class SystemAccessTests: XCTestCase {
                     if let loginError { if on { reading.login = loginAfterOn }; throw loginError }
                     reading.login = on ? loginAfterOn : .off
                 },
-                askNotifications: { [self] in asked.append("notifications") },
+                askNotifications: { [self] in
+                    asked.append("notifications")
+                    if let pause = whileAsking { whileAsking = nil; await pause() }
+                },
                 askFinder: { [self] in asked.append("finder") },
                 guide: { [self] in guides.append($0) })
         }
@@ -214,16 +218,32 @@ final class SystemAccessTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.contentView = host
         host.layoutSubtreeIfNeeded()
-        let control = try XCTUnwrap(Self.find(NSSwitch.self, in: host))
-        control.performClick(nil)
+        // A real click on the drawn switch, at the right end of the first line. The window has to be on screen for
+        // clicks to arrive: here it's see-through and far away.
+        window.alphaValue = 0
+        window.setFrameOrigin(NSPoint(x: -3000, y: -3000))
+        window.orderFrontRegardless()
+        defer { window.orderOut(nil) }
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: 382, y: 49), modifierFlags: [], timestamp: 0,
+                                                              windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        }
         await fulfillment(of: [pressed], timeout: 5)
         try await Task.sleep(for: .milliseconds(200))
         host.layoutSubtreeIfNeeded()
-        XCTAssertEqual(try XCTUnwrap(Self.find(NSSwitch.self, in: host)).state, .off)
+        XCTAssertEqual(try Self.purple(in: host), 0, "still drawn as off")
     }
 
-    private static func find<V: NSView>(_ type: V.Type, in view: NSView) -> V? {
-        (view as? V) ?? view.subviews.lazy.compactMap { find(type, in: $0) }.first
+    /// How many pixels have the vivid purple of a switch that's on.
+    private static func purple(in host: NSView) throws -> Int {
+        let rep = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        var count = 0
+        for x in 0..<rep.pixelsWide { for y in 0..<rep.pixelsHigh {
+            guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.alphaComponent > 0.9 else { continue }
+            if c.saturationComponent > 0.4, c.brightnessComponent > 0.9 { count += 1 }
+        } }
+        return count
     }
 
     // MARK: When it looks
@@ -263,6 +283,61 @@ final class SystemAccessTests: XCTestCase {
         XCTAssertFalse(SettingsGuide.helper.isDone(.init(helper: .requiresApproval)))
     }
 
+    /// Pressing Notifications looked like it did nothing: macOS's question is a banner in the corner.
+    func testWhileMacOSAsksAboutNotificationsSettingsSaysSo() async {
+        let mac = Fake()
+        let access = SystemAccess(system: mac.system)
+        mac.whileAsking = {
+            XCTAssertTrue(access.askingNotifications)
+            await access.press(.notifications, on: true)
+            XCTAssertTrue(access.askingNotifications, "still waiting for the first answer")
+        }
+        await access.press(.notifications, on: true)
+        XCTAssertFalse(access.askingNotifications)
+        XCTAssertEqual(mac.asked, ["notifications"], "asked once")
+        XCTAssertEqual(mac.guides, [.notifications(on: true)], "a second press opens the page")
+    }
+
+    func testNotificationsNeedNoPanel() {
+        XCTAssertFalse(SettingsGuide.notifications(on: true).showsPanel, "the page is Dustbunny's own")
+        XCTAssertFalse(SettingsGuide.notifications(on: false).showsPanel)
+        for guide in [SettingsGuide.fullDiskAccess(on: true), .fullDiskAccess(on: false), .login, .helper, .finder(on: true)] {
+            XCTAssertTrue(guide.showsPanel, "\(guide)")
+        }
+    }
+
+    func testTheGuideClosesByItself() {
+        func next(_ guide: SettingsGuide = .fullDiskAccess(on: false), done: Bool = false, changed: TimeInterval? = nil,
+                  visited: Bool = true, running: Bool = true, own: Bool = false) -> GuideStep {
+            GuideStep.next(guide, isDone: done, changedAgo: changed, visited: visited, settingsRunning: running, dustbunnyInFront: own)
+        }
+        XCTAssertEqual(next(), .stay)
+        XCTAssertEqual(next(done: true), .done)
+        XCTAssertEqual(next(done: true, changed: 10, own: true), .done, "seeing the change comes first")
+        XCTAssertEqual(next(own: true), .close, "back in Dustbunny")
+        XCTAssertEqual(next(running: false), .close, "System Settings closed")
+        XCTAssertEqual(next(visited: false, running: false, own: true), .stay, "System Settings is still opening")
+        XCTAssertEqual(next(changed: 1), .stay, "Dustbunny may still see it")
+        XCTAssertEqual(next(changed: 3), .reopen, "changed, but macOS hasn't told this running copy")
+        XCTAssertEqual(next(.finder(on: true), changed: 10), .stay, "macOS tells a running app about Finder")
+    }
+
+    /// macOS greys its own switches while another app is in front; Dustbunny's keep their colours.
+    func testSwitchesKeepTheirColourBehindSystemSettings() throws {
+        func colours(on: Bool) throws -> Int {
+            let host = NSHostingView(rootView: Toggle("x", isOn: .constant(on)).toggleStyle(SettingsToggleStyle())
+                .frame(width: 200, height: 40).environment(\.controlActiveState, .inactive))
+            host.frame = CGRect(x: 0, y: 0, width: 200, height: 40)
+            let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            return try Self.purple(in: host)
+        }
+        XCTAssertGreaterThan(try colours(on: true), 100)
+        XCTAssertEqual(try colours(on: false), 0)
+    }
+
     func testOnlyTheListThatTakesAnAppOffersTheDrag() {
         XCTAssertTrue(SettingsGuide.fullDiskAccess(on: true).dragsIcon)
         for guide in [SettingsGuide.fullDiskAccess(on: false), .login, .helper, .notifications(on: true), .finder(on: true)] {
@@ -275,7 +350,7 @@ final class SystemAccessTests: XCTestCase {
         let roomBelow = CGRect(x: 600, y: 300, width: 760, height: 760)
         let below = GuidePlacement.place(size, by: roomBelow, on: screen)
         XCTAssertEqual(below.side, .below)
-        XCTAssertEqual(below.origin, CGPoint(x: 745, y: 166))
+        XCTAssertEqual(below.origin, CGPoint(x: 869, y: 166), "centred on the page next to the sidebar")
         XCTAssertEqual(GuidePlacement.place(size, by: CGRect(x: 100, y: 50, width: 760, height: 1000), on: screen).side, .right)
         XCTAssertEqual(GuidePlacement.place(size, by: CGRect(x: 1000, y: 50, width: 760, height: 1000), on: screen).side, .left)
         let small = CGRect(x: 0, y: 0, width: 1000, height: 700)
