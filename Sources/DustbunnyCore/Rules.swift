@@ -25,7 +25,9 @@ public struct Rule: Sendable, Identifiable {
         case orphans
         /// Settings files left by test runs (`TestSettings`), one find per name.
         case testSettings
-        /// Browser files of one kind ("history", "cookies", "forms").
+        /// The Apple menu's Recent Items lists.
+        case recentItems
+        /// Browser files of one kind ("history", "cookies", "forms", "sessions").
         case browserData(String)
         /// Every item inside your own folder `<prefix><uid>` in the system's temporary folder (`/private/tmp`).
         /// The only place outside home a rule looks; `PathGuard` allows it through `Rules.tempFolders`.
@@ -276,8 +278,15 @@ public enum Rules {
              why: "Things you typed into forms, which browsers suggest again. In Chrome, Edge, Brave and Arc the same file holds saved addresses and cards and the search engines you added, so those go too. Passwords stay.",
              symbol: "character.cursor.ibeam", area: .privacy, safety: .review, kind: .browserData("forms"), minBytes: 0),
 
+        Rule(id: "browser-sessions", title: "Tabs from last time",
+             why: "The windows and tabs your browsers had open, so they can open them again. Without them a browser starts with a new window. Safari's stay.",
+             symbol: "square.on.square", area: .privacy, safety: .review, kind: .browserData("sessions"), minBytes: 0),
+        Rule(id: "recent-items", title: "Recent items",
+             why: "The apps, documents and servers in the Apple menu's Recent Items. Only the lists go, never what's in them.",
+             symbol: "clock.arrow.circlepath", area: .privacy, safety: .review, kind: .recentItems, minBytes: 0),
+
         Rule(id: "large-files", title: "Large files",
-             why: "Files over \(Bytes.format(largeFileBytes)), and installers in Downloads. Check each one: this may be the only copy.",
+             why: "Files over \(Bytes.format(largeFileBytes)), installers in Downloads, and installers of apps you already have. Check each one: this may be the only copy.",
              symbol: "doc.zipper", area: .largeFiles, safety: .review, kind: .largeFiles, minBytes: largeFileBytes),
     ]
 

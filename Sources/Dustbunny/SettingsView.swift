@@ -9,7 +9,10 @@ struct SettingsView: View {
     @AppStorage(AppPresence.showInDockKey) private var showInDock = false
     @AppStorage(UsageRecorder.enabledKey) private var recordsUsage = true
     @AppStorage(LeftoverWatcher.offerKey) private var offerLeftovers = true
+    @AppStorage(StorageAlerts.Kind.trash.settingKey) private var alertTrash = true
+    @AppStorage(StorageAlerts.Kind.space.settingKey) private var alertSpace = true
     @State private var confirmClearUsage = false
+    @State private var openHidden: Set<String> = []
     private let access = SystemAccess.shared
 
     var body: some View {
@@ -20,6 +23,7 @@ struct SettingsView: View {
                 permissions
                 menuBar
                 deletedApps
+                storageAlerts
                 usageHistory
                 projects
                 hiddenItems
@@ -71,7 +75,7 @@ struct SettingsView: View {
             }
             if let problem = access.loginProblem { Text(problem).font(.rounded(12.5)).foregroundStyle(Theme.muted) }
             Divider()
-            SystemSwitch(title: "Notifications", note: "Only to tell you a deleted app left files behind, when the menu bar icon is hidden.",
+            SystemSwitch(title: "Notifications", note: "Only to tell you a deleted app left files behind, the Trash is big or the disk is nearly full, when the menu bar icon is hidden.",
                          isOn: access.isOn(.notifications)) { await access.press(.notifications, on: $0) }
             if access.askingNotifications && !access.isOn(.notifications) {
                 Text("macOS is asking in the top right corner of your screen. Choose Allow there.")
@@ -103,6 +107,17 @@ struct SettingsView: View {
         SettingsCard(symbol: "puzzlepiece.fill", color: Theme.peach, title: "When you delete an app",
                      note: "Dustbunny notices an app leaving the Applications folder, however you delete it, while it runs in the menu bar or with a window open, and at its next start otherwise. It then offers to look at what the app left in your Library: a note under the menu bar icon, or a macOS notification when the icon is hidden. Nothing moves until you pick and confirm. With this off there's no note, and the files are still listed in Leftovers.") {
             Toggle("Offer to clean up what deleted apps leave behind", isOn: $offerLeftovers)
+        }
+    }
+
+    private var storageAlerts: some View {
+        SettingsCard(symbol: "externaldrive.fill.badge.exclamationmark", color: Theme.pink, title: "When space runs low",
+                     note: "Looked at once an hour while Dustbunny runs, and told once: a note under the menu bar icon, or a notification when the icon is hidden and notifications are allowed. Nothing is emptied or cleaned by itself.") {
+            Toggle("Tell me when the Trash holds over \(Bytes.format(StorageAlerts.trashLimit))", isOn: $alertTrash)
+            if !model.hasFullDiskAccess {
+                Text("Needs Full Disk Access: macOS doesn't show the Trash without it.").font(.rounded(11.5)).foregroundStyle(Theme.muted)
+            }
+            Toggle("Tell me when less than \(Bytes.format(StorageAlerts.spaceLimit(total: model.disk?.total ?? .max))) is free", isOn: $alertSpace)
         }
     }
 
@@ -143,8 +158,30 @@ struct SettingsView: View {
     private var hiddenItems: some View {
         SettingsCard(symbol: "eye.slash.fill", color: Theme.butter, title: "Hidden items", note: nil) {
             SettingsRow("\(model.ignored.count) item\(model.ignored.count == 1 ? "" : "s") hidden with “Never show this again”") {
-                Button("Show them again") { model.ignored = [] }.buttonStyle(SoftButtonStyle())
+                Button("Show all again") { model.ignored = [] }.buttonStyle(SoftButtonStyle())
                     .disabled(model.ignored.isEmpty)
+            }
+            ForEach(model.hiddenGroups) { group in
+                Divider()
+                SettingsRow("\(group.title): \(group.paths.count)") {
+                    let open = openHidden.contains(group.id)
+                    Button(open ? "Close" : "List") { if open { openHidden.remove(group.id) } else { openHidden.insert(group.id) } }
+                        .buttonStyle(.borderless).accessibilityLabel("\(open ? "Close" : "List") hidden items in \(group.title)")
+                    Button("Show again") { model.ignored.subtract(group.paths) }.buttonStyle(SoftButtonStyle())
+                        .accessibilityLabel("Show hidden items in \(group.title) again")
+                }
+                if openHidden.contains(group.id) {
+                    ForEach(group.paths.prefix(Wording.longList), id: \.self) { path in
+                        HStack(spacing: 10) {
+                            Text(URL(fileURLWithPath: path).tildePath()).font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle).help(path)
+                            Spacer()
+                            Button { model.ignored.remove(path) } label: { Image(systemName: "eye") }
+                                .buttonStyle(.borderless).help("Show this again").accessibilityLabel("Show \((path as NSString).lastPathComponent) again")
+                        }
+                    }
+                    if let more = Wording.more(group.paths.count) { Text(more).font(.rounded(12)).foregroundStyle(Theme.muted) }
+                }
             }
         }
     }

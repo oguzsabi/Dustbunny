@@ -99,6 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             HelperModel.shared.launched()
             SystemAccess.shared.start()
             LeftoverAlert.listenForClicks()
+            StorageAlerts.shared.start()
             LeftoverWatcher.shared.start(folders: AppModel.applicationFolders(home: AppModel.home), home: AppModel.home,
                                          fullDiskAccess: FullDiskAccess.isGranted(home: AppModel.home))
         }

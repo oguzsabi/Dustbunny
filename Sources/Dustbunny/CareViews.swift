@@ -219,7 +219,12 @@ struct MaintenanceView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 ScreenHeader(screen: .maintenance, subtitle: "Small fixes macOS has tools for. Each runs only when you press it.") { EmptyView() }
-                ForEach(Task_.allCases.filter { $0 != .simulators || Self.hasDevTools }) { t in card(t) }
+                let shown = Self.shown(hasDevTools: Self.hasDevTools, snapshots: snapshots, sims: unavailableSims,
+                                       keep: Set(model.maintenanceResults.keys))
+                ForEach(shown) { t in card(t) }
+                if let line = Self.hiddenLine(shown: shown, hasDevTools: Self.hasDevTools) {
+                    Text(line).font(.rounded(12)).foregroundStyle(Theme.muted)
+                }
             }
             .padding(28)
             .frame(maxWidth: 820)
@@ -282,6 +287,25 @@ struct MaintenanceView: View {
                 }
             }
         }
+    }
+
+    /// The tasks with something to do on this Mac. A removal goes once it's known there's nothing to remove; while that
+    /// isn't known (or couldn't be found out) it stays, and so does one that ran, with its result.
+    static func shown(hasDevTools: Bool, snapshots: [String]?, sims: [Simulators.Device]?, keep: Set<Task_>) -> [Task_] {
+        Task_.allCases.filter { t in
+            switch t {
+            case .snapshots: return snapshots?.isEmpty != true || keep.contains(t)
+            case .simulators: return hasDevTools && (sims?.isEmpty != true || keep.contains(t))
+            default: return true
+            }
+        }
+    }
+
+    static func hiddenLine(shown: [Task_], hasDevTools: Bool) -> String? {
+        // Without Apple's developer tools there are no simulators to speak of.
+        let none = [(Task_.snapshots, "local snapshots")] + (hasDevTools ? [(.simulators, "unavailable simulators")] : [])
+        let names = none.filter { !shown.contains($0.0) }.map(\.1)
+        return names.isEmpty ? nil : "Nothing to remove on this Mac: \(names.joined(separator: ", "))."
     }
 
     /// Run is off while another task runs (here or from an earlier visit to this screen), and for the

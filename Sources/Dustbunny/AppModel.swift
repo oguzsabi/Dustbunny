@@ -151,7 +151,15 @@ final class AppModel {
     /// Of those, the ones that are surely no other app's: what "Also move its data" takes.
     private(set) var uninstallData: [String: Set<String>] = [:]
     var ignored: Set<String> {
-        didSet { UserDefaults.standard.set(Array(ignored), forKey: AppModel.ignoredKey) }
+        didSet {
+            UserDefaults.standard.set(Array(ignored), forKey: AppModel.ignoredKey)
+            let kept = ignoredAreas.filter { ignored.contains($0.key) }
+            if kept != ignoredAreas { ignoredAreas = kept }
+        }
+    }
+    /// The area each hidden item was hidden in, to list them by category. Items hidden before categories were kept have none.
+    private(set) var ignoredAreas: [String: String] {
+        didSet { UserDefaults.standard.set(ignoredAreas, forKey: AppModel.ignoredAreasKey) }
     }
     var projectRoots: [URL] {
         didSet { UserDefaults.standard.set(projectRoots.map(\.path), forKey: AppModel.projectRootsKey) }
@@ -246,6 +254,7 @@ final class AppModel {
         self.store = store
         pathGuard = PathGuard(home: AppModel.home, applicationFolders: applicationFolders, tempFolders: Rules.tempFolders())
         ignored = AppModel.savedIgnored(UserDefaults.standard.stringArray(forKey:))
+        ignoredAreas = UserDefaults.standard.dictionary(forKey: AppModel.ignoredAreasKey) as? [String: String] ?? [:]
         projectRoots = AppModel.savedProjectRoots(UserDefaults.standard.stringArray(forKey:), home: AppModel.home)
         history = store.load()
         AppModel.shared = self
@@ -410,7 +419,27 @@ final class AppModel {
         }
     }
 
+    /// Hidden items of one category; `area` is nil for those whose category isn't known.
+    struct HiddenGroup: Identifiable, Equatable {
+        let area: Area?
+        let paths: [String]
+        var id: String { area?.rawValue ?? "other" }
+        var title: String { area?.title ?? "Other" }
+    }
+
+    /// By category, in the app's order, the unknown ones last. What a scan found since tells an old item's category.
+    nonisolated static func hiddenGroups(_ hidden: Set<String>, areas: [String: String], found: [Finding]) -> [HiddenGroup] {
+        let now = Dictionary(found.filter { hidden.contains($0.id) }.map { ($0.id, $0.area) }, uniquingKeysWith: { a, _ in a })
+        let by = Dictionary(grouping: hidden) { areas[$0].flatMap(Area.init(rawValue:)) ?? now[$0] }
+        return (Area.allCases.map(Optional.some) + [nil]).compactMap { area in
+            by[area].map { HiddenGroup(area: area, paths: $0.sorted()) }
+        }
+    }
+
+    var hiddenGroups: [HiddenGroup] { AppModel.hiddenGroups(ignored, areas: ignoredAreas, found: allFindings) }
+
     func ignore(_ f: Finding) {
+        ignoredAreas[f.id] = f.area.rawValue
         ignored.insert(f.id)
         selected.remove(f.id)
     }
@@ -972,6 +1001,7 @@ enum SpaceMapOwners {
 extension AppModel {
     // Settings the command line reads too (CLI.swift), so both scan with the same choices.
     nonisolated static let ignoredKey = "ignored"
+    nonisolated static let ignoredAreasKey = "ignoredAreas"
     nonisolated static let projectRootsKey = "projectRoots"
 
     nonisolated static func applicationFolders(home: URL) -> [URL] {

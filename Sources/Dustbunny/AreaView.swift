@@ -111,7 +111,7 @@ struct AreaView: View {
         case .downloads:
             return ("Tidy your Downloads", "I'll list things in Downloads you haven't opened in 3 months. macOS will ask whether I may look in Downloads; that's expected.", "Look in Downloads")
         case .privacy:
-            return ("Browser traces", "I'll list the history, cookies and form data your browsers keep. Bookmarks and saved passwords are never touched. Quit a browser before cleaning it. Safari's needs Full Disk Access.", "Look at my browsers")
+            return ("Browser traces", "I'll list the history, cookies, form data and last tabs your browsers keep, and the Apple menu's recent items. Bookmarks and saved passwords are never touched. Quit a browser before cleaning it. Safari's data and recent items need Full Disk Access.", "Look at my browsers")
         case .mail:
             return ("Mail attachments", "I'll find attachments Mail has downloaded. With iCloud, Gmail, Exchange or IMAP they stay on your mail server and Mail fetches them again; with a POP account they may be the only copy. Needs Full Disk Access.", "Find attachments")
         default:

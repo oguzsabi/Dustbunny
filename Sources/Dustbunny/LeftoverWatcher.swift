@@ -262,7 +262,27 @@ enum LeftoverAlert {
     private static var panel: NSPanel?
 
     static func show(_ offers: [LeftoverOffer]) {
-        if let icon = menuBarIconFrame() { showPanel(offers, under: icon) } else { notify(offers) }
+        if let icon = menuBarIconFrame() {
+            showPanel(text(offers), button: "Review…", action: review, under: icon)
+        } else {
+            notify(offers)
+        }
+    }
+
+    /// Another short note, told the same way (`StorageAlerts`). It never replaces a note that's up, and never makes
+    /// macOS ask about notifications. False when it wasn't shown.
+    static func note(_ text: (title: String, body: String), id: String, button: String, action: @escaping () -> Void) async -> Bool {
+        if let icon = menuBarIconFrame() {
+            guard panel == nil else { return false }
+            showPanel(text, button: button, action: { dismiss(); action() }, under: icon)
+            return true
+        }
+        guard canNotify,
+              await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized else { return false }
+        let content = UNMutableNotificationContent()
+        content.title = text.title
+        content.body = text.body
+        return (try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))) != nil
     }
 
     static func dismiss() {
@@ -273,7 +293,12 @@ enum LeftoverAlert {
     /// Opens the Leftovers screen with the deleted apps' files listed.
     static func review() {
         dismiss()
-        AppModel.shared?.reviewLeftovers()
+        openMain { $0.reviewLeftovers() }
+    }
+
+    /// Shows the main window, on what `show` opens.
+    static func openMain(_ show: (AppModel) -> Void) {
+        if let model = AppModel.shared { show(model) }
         if let open = MonitorWindows.opener {
             MonitorWindows.openMain(open)
         } else if let window = NSApp.windows.first(where: { MonitorWindows.isMainWindow($0, includeClosed: true) }) {
@@ -292,9 +317,9 @@ enum LeftoverAlert {
         }?.frame
     }
 
-    private static func showPanel(_ offers: [LeftoverOffer], under icon: NSRect) {
+    private static func showPanel(_ text: (title: String, body: String), button: String, action: @escaping () -> Void, under icon: NSRect) {
         dismiss()
-        let view = LeftoverAlertView(text: text(offers), review: review, close: dismiss)
+        let view = LeftoverAlertView(text: text, button: button, review: action, close: dismiss)
         let host = NSHostingView(rootView: view)
         host.frame.size = host.fittingSize
         let p = NSPanel(contentRect: NSRect(origin: .zero, size: host.fittingSize),
@@ -355,7 +380,11 @@ final class LeftoverNotificationClicks: NSObject, UNUserNotificationCenterDelega
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        Task { @MainActor in LeftoverAlert.review() }
+        let id = response.notification.request.identifier
+        Task { @MainActor in
+            if let kind = StorageAlerts.Kind.allCases.first(where: { $0.notificationID == id }) { StorageAlerts.open(kind) }
+            else { LeftoverAlert.review() }
+        }
         completionHandler()
     }
 
@@ -368,6 +397,7 @@ final class LeftoverNotificationClicks: NSObject, UNUserNotificationCenterDelega
 /// The note under the menu bar icon.
 struct LeftoverAlertView: View {
     let text: (title: String, body: String)
+    var button = "Review…"
     let review: () -> Void
     let close: () -> Void
 
@@ -384,7 +414,7 @@ struct LeftoverAlertView: View {
             HStack {
                 Spacer()
                 Button("Not now", action: close).buttonStyle(SoftButtonStyle())
-                Button("Review…", action: review).buttonStyle(SoftButtonStyle(tint: Theme.peach))
+                Button(button, action: review).buttonStyle(SoftButtonStyle(tint: Theme.peach))
             }
         }
         .padding(16)

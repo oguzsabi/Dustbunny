@@ -142,6 +142,9 @@ struct FakeHome {
         for f in ["History", "Cookies", "Web Data"] { try put("Library/Application Support/Google/Chrome/Default/\(f)", bytes: 100) }
         for f in ["cookies.sqlite", "formhistory.sqlite"] { try put("Library/Application Support/Firefox/Profiles/abc.default/\(f)", bytes: 100) }
         try put("Library/Safari/History.db", bytes: 100)
+        try put("Library/Application Support/Google/Chrome/Default/Sessions/Tabs_1", bytes: 100)
+        try put("Library/Application Support/Firefox/Profiles/abc.default/sessionstore.jsonlz4", bytes: 100)
+        try put("Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.RecentDocuments.sfl3", bytes: 100)
         try put("Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies", bytes: 100)
     }
 
@@ -155,7 +158,9 @@ struct FakeHome {
         "Library/Application Support/Google/Chrome/Default/Bookmarks",
         "Library/Application Support/Google/Chrome/Default/Login Data",
         "Library/Application Support/Firefox/Profiles/abc.default/places.sqlite",
-        "Library/Safari/Bookmarks.plist", "Library/Mobile Documents/com~apple~CloudDocs/file.txt",
+        "Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.FavoriteItems.sfl3",
+        "Library/Application Support/com.apple.sharedfilelist/com.apple.LSSharedFileList.FavoriteVolumes.sfl3",
+        "Library/Safari/LastSession.plist", "Library/Safari/Bookmarks.plist", "Library/Mobile Documents/com~apple~CloudDocs/file.txt",
         "Library/Group Containers/group.com.apple.notes/NoteStore.sqlite",
         "Library/Caches/com.apple.Safari/blob", "Library/Caches/com.oguzsabitay.dustbunny/blob",
         "Library/Application Support/Dustbunny/history.json",

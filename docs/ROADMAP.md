@@ -81,21 +81,19 @@ These come from the "Seen at runtime" blocks in [CLEANMYMAC-REFERENCE.md](CLEANM
     - Side finding on this Mac: about 49,000 test-suite plists (`SnappingSettingsTests.<UUID>`, `MeasureToolTests…`, ~199 MB) sit in `~/Library/Preferences`. They slow every scan. Consider a "test leftovers" rule for `*Tests.<UUID>.plist`.
     - Done (2026-12-22): a card per removed app, the biggest first, with its helpers' files (`LeftoverGroup`); each row says what it is (`LeftoverKind`). The name comes from the apps Dustbunny has seen (now kept after an app is gone, in its own settings), from a copy in the Trash, or from the login item's program; else the bundle ID. Caches and logs stay with System Junk.
     - Settings files: only the ones test runs leave, by the maintainer's decision (2026-12-22): rule `test-settings`, one row per name (`TestSettings`, `Finding.files`), Check first. Settings of removed apps stay, as the Uninstaller promises, so a reinstall picks up where it left off.
-16. [ ] **Installers anywhere in home.** Find DMG/PKG files with Spotlight across the home folder (`mdfind -onlyin ~ "kMDItemContentType == 'com.apple.disk-image-udif'"`), not only Downloads, when the app is installed.
-17. [ ] **Maintenance list matches the Mac.**
-    - Show only tasks that apply. For example, hide snapshot thinning when `tmutil listlocalsnapshots /` is empty, and periodic scripts when `/usr/sbin/periodic` is missing.
-    - Candidates to add: Speed Up Mail (Envelope Index vacuum), Repair Disk Permissions, Free Up Purgeable Space.
-18. [ ] **Privacy items per source.**
-    - Recent Items lists (servers, apps, documents).
-    - Tabs from last session.
-    - Safari HTML5 local storage.
-    - Ask to quit a running browser first (reference 8.2).
-19. [ ] **Menu bar alerts.**
-    - Trash over 2 GB.
-    - Free space under 50 GB.
+16. [x] **Installers anywhere in home (2026-12-22).** Large Files also lists disk images and packages of any size that Spotlight knows of, when the app is installed. The file name tells which app (`Installers`): next to the app's name only versions, processors and words like "installer" may stand, so nothing is guessed and nothing is mounted. Left out: Library, hidden folders, build folders, and files in a project.
+17. [x] **Maintenance list matches the Mac (2026-12-22).**
+    - Removing local snapshots or unavailable simulators shows only when there are some; a line below says what isn't there. While that isn't known, the task stays.
+    - Not added: Repair Disk Permissions needs a new admin command, and a longer list needs the maintainer's yes. Speed Up Mail would rewrite Mail's own index, which `PathGuard` protects. Purgeable space has no command of its own; removing local snapshots is the part of it a person can ask for.
+18. [x] **Privacy items per source (2026-12-22).**
+    - "Tabs from last time" (Chromium browsers and Firefox) and "Recent items" (apps, documents, servers; needs Full Disk Access; never the Finder sidebar's favourites in the same folder).
+    - Quitting the browser first: done in phase 37.
+    - Not added: Safari's last tabs and local storage. `PathGuard` protects Safari's folder and container but for its history and cookies files; loosening it needs the maintainer's yes.
+19. [x] **Menu bar alerts (2026-12-22).**
+    - Trash over 2 GB (needs Full Disk Access) and free space under 50 GB, or a tenth of a smaller disk (`StorageAlerts`). Looked at once an hour, told once until it has clearly cleared, each with a switch in Settings. Never makes macOS ask about notifications.
     - Offer leftover cleanup when an app is put in the Trash (done in phase 34).
-    - Hung apps (reference section 9).
-20. [ ] **Ignore List per category**, with the user's own system languages added automatically to the language-files list (reference section 10).
+    - Not added: hung apps. macOS tells only its own Force Quit window which apps hang; reading it takes a private interface.
+20. [x] **Hidden items by category (2026-12-22).** Settings lists them by category, to show again one by one, per category or all. The language-files part doesn't apply: Dustbunny has no such list.
 
 Still unknown, so decide on our own: how Smartly chooses which duplicate to keep, Free Up RAM, purgeable space, and the exact paths behind most CleanMyMac categories.
 
@@ -247,3 +245,4 @@ Later, from the gap lists in [CLEANMYMAC-REFERENCE.md](CLEANMYMAC-REFERENCE.md):
 - 2026-12-22: v2.5.0 released with the maintainer's yes: phases 12, 13, 14 and 38, and the Duplicates check fix. `release.sh`: app and DMG notarized (Accepted) and stapled; Gatekeeper accepts both as Notarized Developer ID; app and helper universal. GitHub release v2.5.0 (latest, tag at 9ca8b2c, `Dustbunny-2.5.0.dmg`, sha256 `5e48fd91…b38e`, checked from the download URL). Cask 2.5.0 pushed; `brew style` clean, the online audit not run. Not checked: the in-app update from 2.4.2.
 - 2026-12-22: Phase 15 built but for settings files (see the phase), not released. Found on the way: Dustbunny's own tests left a settings file in the real `~/Library/Preferences` for each run (about 1,230 on the maintainer's Mac; not removed). They now use a temporary folder (`temporaryDefaults`), and `LeftoverGroupsTests.testNoTestLeavesSettingsFilesBehind` keeps it so; three full runs added none. 256 core, 257 monitor and 61 helper tests pass (5 skipped). Deliberate breaks: 4 of 6 caught at first; one showed the filter it broke wasn't needed (removed), the other that names were never saved (fixed, and the test no longer leans on an app this Mac knows); both parts' breaks are caught now. The screen was looked at in rendered pictures with made-up files.
 - 2026-12-22: Phase 15 done, not released: "Left by test runs" in Leftovers, with a narrow exception in `PathGuard` (SECURITY-AUDIT has the boundary). On the maintainer's Mac a read-only scan finds 35 names, about 56,500 files, 231 MB, in under a second; nothing was moved. 42,000 made-up files in a temporary home: moved in about 19 s with a fake Trash, put back in 7 s, History 24 MB (`DUSTBUNNY_BIG_TESTS=1`). The real Trash took 0.5 ms a file for 300 made-up files. For lists that long, History saves less often, long lists show 200 rows, and the checks before a clean run off the main thread. 263 core, 260 monitor and 62 helper tests pass (6 skipped, opt-in); all 18 deliberate breaks caught. A security review found no high or medium issue; the root helper keeps out of `Library/Preferences`. Not done: a real clean of that many files in the app, `/code-review` and `/simplify`.
+- 2026-12-22: Phases 16 to 20 done, not released; what was left out and why is in each phase. 266 core, 264 monitor and 62 helper tests pass (6 skipped, opt-in). Deliberate breaks: 10 of 12 caught at first; tests added for the other two. On the maintainer's Mac Spotlight knows 13 disk images, all in Dustbunny's own build folders, so none is listed. Not checked on a real Mac: recent items really clearing (the list may need a log out), and an alert showing by itself.

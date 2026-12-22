@@ -13,6 +13,8 @@ public struct ScanEnvironment: Sendable {
     public var appExists: @Sendable (String) -> Bool = { _ in false }
     /// The name of an app that is gone, by its bundle ID; nil when nobody knows it any more.
     public var goneAppName: @Sendable (String) -> String? = { _ in nil }
+    /// Every disk image and installer package in the home folder, as Spotlight knows them.
+    public var installers: @Sendable () -> [URL] = { [] }
     /// Without Full Disk Access, looking inside other apps' containers makes macOS ask each time, so those are left out.
     public var fullDiskAccess = true
     /// Where `.userTemp` rules look: `/private/tmp`, or a fake one in tests.
@@ -78,6 +80,7 @@ public struct Scanner: Sendable {
         case .mailAttachments: return mailAttachments(rule)
         case .orphans: return orphans(rule)
         case .testSettings: return testSettings(rule)
+        case .recentItems: return recentItems(rule)
         case .browserData(let kind): return browserData(rule, kind)
         case .userTemp(let prefix): return userTemp(rule, Rules.userTempFolder(prefix, in: env.tempRoot))
         case .chromiumCaches(let folders):
@@ -267,6 +270,11 @@ public struct Scanner: Sendable {
     func largeFiles(_ rule: Rule) -> [Finding] {
         var out: [Finding] = []
         var projects: [String: String?] = [:]
+        let apps = AppTraces.installedApps(in: env.applicationFolders).map(\.name)
+        func installed(_ url: URL) -> String? {
+            guard Scanner.installerExtensions.contains(url.pathExtension.lowercased()) else { return nil }
+            return Installers.app(for: url.lastPathComponent, among: apps).map { "\($0) is installed, so you may not need its installer." }
+        }
         let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .isSymbolicLinkKey, .contentAccessDateKey, .contentModificationDateKey,
                                       .totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
         for folder in Scanner.largeFileFolders + [""] {
@@ -307,10 +315,28 @@ public struct Scanner: Sendable {
                 let changed = v.isDirectory == true ? DiskSize.newestModification(in: url, depth: 2, skipping: []) : v.contentModificationDate
                 out.append(finding(rule, url, title: url.lastPathComponent, bytes: size, detail: url.deletingLastPathComponent(),
                                    lastUsed: [opened, changed].compactMap { $0 }.max(),
-                                   note: isInstaller ? "Installer. Once the app is installed you don't need this."
+                                   note: isInstaller ? installed(url) ?? "Installer. Once the app is installed you don't need this."
                                        : project(holding: url.deletingLastPathComponent(), below: above, known: &projects)
-                                           .map { "Part of the project “\($0)”, which may need it." }))
+                                           .map { "Part of the project “\($0)”, which may need it." } ?? installed(url)))
             } }
+        }
+        // Smaller installers anywhere in home, only of apps that are installed.
+        var listed = Set(out.map { PathGuard.resolveParent($0.url).path })
+        let home = PathGuard.resolve(env.home).path
+        for url in env.installers().map(PathGuard.resolveParent) where PathGuard.isInside(url.path, home) {
+            let folders = url.path.dropFirst(home.count + 1).split(separator: "/").dropLast().map(String.init)
+            guard let note = installed(url), !url.lastPathComponent.hasPrefix("."),
+                  !folders.contains(where: { $0.hasPrefix(".") || Scanner.neverDescend.contains($0) || $0.lowercased().hasSuffix(".app") }),
+                  folders.first != "Applications",
+                  // One a project makes or needs is the project's.
+                  project(holding: url.deletingLastPathComponent(), below: folders.count, known: &projects) == nil,
+                  let v = try? url.resourceValues(forKeys: Set(keys)), v.isSymbolicLink != true,
+                  listed.insert(url.path).inserted else { continue }
+            let size = v.isDirectory == true ? DiskSize.allocated(url) : v.allocatedBytes
+            guard size > 0 else { continue }                      // only in the cloud
+            out.append(finding(rule, url, title: url.lastPathComponent, bytes: size, detail: url.deletingLastPathComponent(),
+                               lastUsed: [env.appLastUsed(url) ?? v.contentAccessDate, v.contentModificationDate].compactMap { $0 }.max(),
+                               note: note))
         }
         return out
     }
@@ -551,7 +577,38 @@ public struct Scanner: Sendable {
         "history": ["History", "Visited Links", "Top Sites"],
         "cookies": ["Cookies", "Network/Cookies"],
         "forms": ["Web Data"],
+        // The open tabs and windows, for "continue where you left off". "Sessions" is a folder; older versions kept files.
+        "sessions": ["Sessions", "Current Session", "Current Tabs", "Last Session", "Last Tabs"],
     ]
+
+    static let sessionNote = "Pinned tabs and tab groups that aren't saved elsewhere go too."
+
+    /// The lists behind the Apple menu's Recent Items, by the start of their file names. The same folder holds the
+    /// Finder sidebar's favourites, which are never offered.
+    static let recentLists: [(file: String, title: String)] = [
+        ("RecentApplications", "Recent apps"), ("RecentDocuments", "Recent documents"),
+        ("RecentServers", "Recent servers"), ("RecentHosts", "Recent servers (by address)"),
+    ]
+
+    func recentItems(_ rule: Rule) -> [Finding] {
+        // macOS guards this folder; without Full Disk Access it can't be read.
+        guard env.fullDiskAccess else { return [] }
+        let dir = env.home.appendingPathComponent("Library/Application Support/com.apple.sharedfilelist")
+        guard !isSymlink(dir) else { return [] }
+        let names = ((try? fm.contentsOfDirectory(atPath: dir.path)) ?? []).sorted()
+        return Scanner.recentLists.flatMap { list in
+            names.filter { n in
+                let parts = n.split(separator: ".", omittingEmptySubsequences: false)
+                return parts.count == 5 && n.hasPrefix("com.apple.LSSharedFileList.\(list.file).sfl")
+                    && parts[4].dropFirst(3).allSatisfy(\.isNumber)
+            }.compactMap { n in
+                let url = dir.appendingPathComponent(n)
+                guard Cleaner.isRegularFile(url.path) else { return nil }
+                return finding(rule, url, title: list.title, bytes: DiskSize.allocated(url),
+                               note: "The Apple menu may show the old list until you log out.")
+            }
+        }
+    }
 
     func browserData(_ rule: Rule, _ kind: String) -> [Finding] {
         let support = env.home.appendingPathComponent("Library/Application Support")
@@ -568,16 +625,18 @@ public struct Scanner: Sendable {
                 for file in Scanner.browserFiles[kind] ?? [] {
                     let label = profiles.count > 1 ? "\(name) (\(profile))" : name
                     add(base.appendingPathComponent(profile).appendingPathComponent(file), "\(label) · \(file)", [bid],
-                        note: kind == "forms" ? "Also holds saved addresses and cards for autofill, and search engines you added." : nil)
+                        note: kind == "sessions" ? Scanner.sessionNote : kind == "forms" ? "Also holds saved addresses and cards for autofill, and search engines you added." : nil)
                 }
             }
         }
         // Firefox keeps history and bookmarks in one file, so only cookies and form history are offered.
         let firefox = support.appendingPathComponent("Firefox/Profiles")
-        let ffFiles = ["cookies": ["cookies.sqlite"], "forms": ["formhistory.sqlite"]][kind] ?? []
+        let ffFiles = ["cookies": ["cookies.sqlite"], "forms": ["formhistory.sqlite"],
+                       "sessions": ["sessionstore.jsonlz4", "sessionstore-backups"]][kind] ?? []
         for profile in ((try? fm.contentsOfDirectory(atPath: firefox.path)) ?? []).sorted() {
             for file in ffFiles {
-                add(firefox.appendingPathComponent(profile).appendingPathComponent(file), "Firefox · \(file)", Scanner.firefoxOwners)
+                add(firefox.appendingPathComponent(profile).appendingPathComponent(file), "Firefox · \(file)", Scanner.firefoxOwners,
+                    note: kind == "sessions" ? Scanner.sessionNote : nil)
             }
         }
         // Safari: only with Full Disk Access. Without it, peeking into Safari's container makes macOS ask.
