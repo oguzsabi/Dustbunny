@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 @testable import Dustbunny
 @testable import DustbunnyCore
 
@@ -325,6 +326,61 @@ final class ScheduledScanTests: XCTestCase {
         XCTAssertEqual(try leftOut("Library/Preferences"), ["test-settings"])
         // VS Code's rule stays: its folder isn't there, so there's nothing to look into.
         XCTAssertEqual(try leftOut("Library/Application Support"), ["app-data-caches", "orphans"])
+    }
+
+    /// Settings says so when the scan leaves out a project folder or a tool's linked folder, and only then.
+    func testSettingsSaysWhenSomethingIsLeftOut() throws {
+        let home = try temporaryHome()
+        func at(_ rel: String) -> URL { home.appendingPathComponent(rel) }
+        for rel in ["www", "Documents/models"] { try fm.createDirectory(at: at(rel), withIntermediateDirectories: true) }
+        func leavesOut(_ roots: [String], fullDiskAccess: Bool = false) -> Bool {
+            S.leavesOut(roots.map(at), home: home, fullDiskAccess: fullDiskAccess)
+        }
+        XCTAssertFalse(leavesOut([])); XCTAssertFalse(leavesOut(["www"]))
+        XCTAssertTrue(leavesOut(["www", "Documents/work"]))
+        XCTAssertFalse(leavesOut(["www", "Documents/work"], fullDiskAccess: true))
+        try fm.createSymbolicLink(at: at(".ollama"), withDestinationURL: at("Documents/models"))
+        XCTAssertTrue(leavesOut(["www"]), "a tool's folder that is a link into Documents")
+        XCTAssertFalse(leavesOut(["www"], fullDiskAccess: true))
+    }
+
+    /// More figures make the icon wider, and macOS can hide it behind the notch: Settings looks for it again then, and
+    /// when its switch changes.
+    @MainActor func testSettingsLooksForTheIconAgain() async throws {
+        let d = try temporaryDefaults()
+        let find = LeftoverAlert.findIcon
+        defer { LeftoverAlert.findIcon = find }
+        var looks = 0
+        LeftoverAlert.findIcon = { looks += 1; return nil }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 512, height: 300), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: ScheduledScanCard(opensAtLogin: true, notificationsOn: false, leavesOut: false,
+                                                                          iconLooks: [0, 0.05])
+            .defaultAppStorage(d))
+        window.contentView?.layoutSubtreeIfNeeded()
+        /// Each time it looks at once, and again a little later.
+        func looked(_ times: Int) async -> Bool {
+            for _ in 0..<100 where looks < times { try? await Task.sleep(for: .milliseconds(50)) }
+            return looks == times
+        }
+        let first = await looked(2)
+        XCTAssertTrue(first, "when Settings opens: \(looks)")
+        d.set("memory,battery", forKey: MenuBarMetric.storageKey)
+        let figures = await looked(4)
+        XCTAssertTrue(figures, "when the figures change: \(looks)")
+        d.set(false, forKey: AppPresence.showMenuBarKey)
+        let icon = await looked(6)
+        XCTAssertTrue(icon, "when the icon's switch changes: \(looks)")
+    }
+
+    func testLastScanInSettings() {
+        XCTAssertEqual(S.lastScanText(0, canTell: true), "The first scan is due within the hour.")
+        XCTAssertEqual(S.lastScanText(0, canTell: false), "No scan yet.", "nothing comes while nobody could be told")
+        func text(_ ago: TimeInterval) -> String { S.lastScanText(Date().timeIntervalSince1970 - ago, canTell: true) }
+        XCTAssertEqual(text(-7200), "Last scan: \(Date().formatted(.relative(presentation: .named)))", "the clock was set back")
+        XCTAssertNotEqual(text(3 * 86_400), text(-7200))
     }
 
     func testQuietScanCountsWhatTheCommandLineDoes() async throws {

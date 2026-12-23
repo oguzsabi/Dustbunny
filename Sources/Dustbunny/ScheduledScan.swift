@@ -163,6 +163,14 @@ final class ScheduledScan {
         }
     }
 
+    /// Whether the scan leaves something out for lack of Full Disk Access, so Settings can say so: a project folder, or a
+    /// tool's folder. Can wait on a slow drive, like `quietRoots`.
+    nonisolated static func leavesOut(_ roots: [URL], home: URL, fullDiskAccess: Bool) -> Bool {
+        let rules = Rules.all.filter { CLI.defaultAreas.contains($0.area) }
+        return quietRoots(roots, home: home, fullDiskAccess: fullDiskAccess).count < roots.count
+            || quietRules(rules, home: home, fullDiskAccess: fullDiskAccess).count < rules.count
+    }
+
     /// Whether macOS may ask before a folder is read without Full Disk Access: it is, is inside or holds a guarded or
     /// cloud folder, or is on another drive.
     private nonisolated static func asksAbout(home: URL) -> (URL) -> Bool {
@@ -176,6 +184,14 @@ final class ScheduledScan {
     }
 
     // MARK: Telling
+
+    /// Settings' line on the last scan, by itself or by hand. `last` is 0 when none is known: Dustbunny 2.6.0 and older
+    /// didn't note it, so it says what comes next instead of "never". Only "due": it may wait (`inTheWay`). Nothing comes while nobody could be told.
+    nonisolated static func lastScanText(_ last: Double, canTell: Bool) -> String {
+        guard last > 0 else { return canTell ? "The first scan is due within the hour." : "No scan yet." }
+        // Never "in 2 hours", after the clock was set back.
+        return "Last scan: \(min(Date(timeIntervalSince1970: last), Date()).formatted(.relative(presentation: .named)))"
+    }
 
     nonisolated static func worthTelling(_ t: ScanReport.Totals) -> Bool { t.preselectedBytes >= worthwhile }
 

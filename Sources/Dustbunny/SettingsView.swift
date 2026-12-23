@@ -13,8 +13,7 @@ struct SettingsView: View {
     @AppStorage(StorageAlerts.Kind.space.settingKey) private var alertSpace = true
     @State private var confirmClearUsage = false
     @State private var openHidden: Set<String> = []
-    @State private var iconShown = true
-    @State private var leavesOutProjects = false
+    @State private var leavesOut = false
     private let access = SystemAccess.shared
 
     var body: some View {
@@ -125,18 +124,12 @@ struct SettingsView: View {
     }
 
     private var scheduledScan: some View {
-        ScheduledScanCard(opensAtLogin: access.isOn(.login), canTell: iconShown || access.isOn(.notifications),
-                          leavesOutProjects: leavesOutProjects)
-            // The icon comes and goes a moment after its switch, and macOS can hide it behind the notch.
-            .task(id: showMenuBarMonitor) {
-                iconShown = LeftoverAlert.menuBarIconFrame() != nil
-                try? await Task.sleep(for: .seconds(1))
-                iconShown = LeftoverAlert.menuBarIconFrame() != nil
-            }
+        ScheduledScanCard(opensAtLogin: access.isOn(.login), notificationsOn: access.isOn(.notifications),
+                          leavesOut: leavesOut)
             .task(id: [model.projectRoots.map(\.path), [model.hasFullDiskAccess ? "on" : "off"]]) {
                 let roots = model.projectRoots, home = model.home, fullDiskAccess = model.hasFullDiskAccess
-                leavesOutProjects = await Task.detached {
-                    ScheduledScan.quietRoots(roots, home: home, fullDiskAccess: fullDiskAccess).count < roots.count
+                leavesOut = await Task.detached {
+                    ScheduledScan.leavesOut(roots, home: home, fullDiskAccess: fullDiskAccess)
                 }.value
             }
     }
@@ -214,34 +207,50 @@ struct SettingsView: View {
 /// How often Dustbunny scans by itself, when it last did, and what would keep it from scanning or telling.
 struct ScheduledScanCard: View {
     let opensAtLogin: Bool
-    let canTell: Bool
-    let leavesOutProjects: Bool
+    let notificationsOn: Bool
+    let leavesOut: Bool
+    /// When to look for the icon after something about it changed, in seconds after the look before. A figure just
+    /// turned on can take 4 seconds to show (`MonitorSampler`), and only then is the icon wider.
+    var iconLooks = [0.0, 1, 4]
     @AppStorage(ScheduledScan.key) private var every = ScheduledScan.Every.never
     /// 0 when there was none.
     @AppStorage(ScheduledScan.lastKey) private var last = 0.0
+    @AppStorage(AppPresence.showMenuBarKey) private var showMenuBarIcon = true
+    @AppStorage(MenuBarMetric.storageKey) private var menuBarFigures = MenuBarMetric.defaultValue
+    @State private var iconShown = true
+
+    /// As the scan decides it (`LeftoverAlert.canTell`).
+    private var canTell: Bool { iconShown || notificationsOn }
 
     var body: some View {
-        SettingsCard(symbol: "calendar", color: Theme.sky, title: "Scan by itself",
-                     note: "Runs the same scan as the Scan button while Dustbunny is open or in the menu bar, and tells you when there's over \(Bytes.format(ScheduledScan.worthwhile)) to clean. It looks once an hour whether it's time, and waits in Low Power Mode. It only looks: nothing is picked or moved until you do it.") {
-            Picker("Scan by itself", selection: $every) {
+        SettingsCard(symbol: "calendar", color: Theme.sky, title: "Scheduled scan",
+                     note: "The same scan as the Scan button, while Dustbunny runs. A note tells you when \(Bytes.format(ScheduledScan.worthwhile)) or more is safe to clean. It waits in Low Power Mode and never cleans by itself.") {
+            Picker("Scheduled scan", selection: $every) {
                 ForEach(ScheduledScan.Every.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden().fixedSize()
             if every != .never {
-                Text(lastScan).foregroundStyle(Theme.ink)
+                Text(ScheduledScan.lastScanText(last, canTell: canTell)).foregroundStyle(Theme.ink)
+                if !canTell {
+                    // Without this one nothing runs at all, so it stands out from the hints below.
+                    Text("It won't scan now, as it couldn't tell you: the menu bar icon is hidden and notifications are off. Turn on Notifications, above, or bring the icon back.")
+                        .font(.rounded(12.5, .bold)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+                }
                 if !opensAtLogin { hint("Dustbunny has to be running. Open at login, above, takes care of that.") }
-                if !canTell { hint("Dustbunny can't tell you: its menu bar icon is hidden and notifications are off.") }
-                if leavesOutProjects {
-                    hint("Without Full Disk Access it leaves out project folders in Documents, Desktop, Downloads, cloud folders and other drives.")
+                if leavesOut {
+                    hint("Without Full Disk Access it leaves out project and tool folders kept in Documents, Desktop, Downloads, a cloud folder or another drive.")
                 }
             }
         }
-    }
-
-    private var lastScan: String {
-        guard last > 0 else { return "No scan yet" }
-        // Never "in 2 hours", after the clock was set back.
-        return "Last scan: \(min(Date(timeIntervalSince1970: last), Date()).formatted(.relative(presentation: .named)))"
+        // The icon comes and goes a moment after its switch, and macOS can hide it behind the notch when its figures
+        // make it wider.
+        .task(id: "\(showMenuBarIcon) \(menuBarFigures)") {
+            for wait in iconLooks {
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled else { return }
+                iconShown = LeftoverAlert.findIcon() != nil
+            }
+        }
     }
 
     private func hint(_ text: String) -> some View {

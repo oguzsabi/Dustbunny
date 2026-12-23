@@ -1,10 +1,10 @@
 # Phase 26: scheduled scan
 
 ## Resume here
-- Stage: `/deep-test`, done (2026-12-23): two bugs fixed, 4 tests added, all tests pass
-- Next: `/deep-ui-test` (rendered pictures only; since the implementation no layout or text changed, only when the note closes), then `/deep-ux`
+- Stage: `/deep-ui-test` and `/deep-ux`, done (2026-12-23): two wrong hints fixed, the card's name and texts improved, all tests pass
+- Next: `/deep-review`, with `/code-review`, `/simplify` and `/security-review`
 - Open questions: none (every choice took the recommended option, see Decisions)
-- Working tree: v2 at 22a95f0 (the implementation, on top of 2.6.0); `/deep-test`'s edits are uncommitted
+- Working tree: v2 at f20525a (the implementation and `/deep-test`); the edits of these two steps are uncommitted
 
 ## Flow
 | Step | Status | Round | Outcome |
@@ -12,8 +12,8 @@
 | `/deep-plan` | done | 1 | this plan, no open questions |
 | implement | done | 1 | as planned, small deviations noted; 12 new tests, 32 of 33 breaks caught (the last: unneeded code, removed) |
 | `/deep-test` | done | 1 | 2 bugs fixed (links into guarded folders; an old note after a scan by hand), 4 tests added, 30 of 30 breaks caught |
-| `/deep-ui-test` | next | | no browser here: rendered pictures of the Settings card and the note, light and dark; the live run is a maintainer check |
-| `/deep-ux` | to do | | wording and place of the Settings card, the note's text |
+| `/deep-ui-test` | done | 1 | rendered pictures, no browser: 11 rows, 2 wrong hints fixed, 3 tests added, 10 of 10 breaks caught |
+| `/deep-ux` | done | 1 | 5 small changes to the card's name and texts; 5 suggestions left as they are or for later |
 | `/deep-review` | to do | | with `/code-review`, `/simplify`, `/security-review` as AGENTS.md asks |
 
 ## Plan
@@ -102,7 +102,7 @@ Details that are easy to miss:
 - **`quietScan` must not use** `pickLock` or `needsPassword` of the model: they fill `protectedPaths`, which the rows on screen use. Use the shared core with `AppModel.runningApps()` and `MoveCheck.needsPassword`, as the command line does.
 - **Click:** `openMain`, then Home and `scan()`. While a clean, a confirm or its result, or a Put back is up, it only brings the window forward.
 
-### The setting and the note (proposed text, for `/deep-ux`)
+### The setting and the note (proposed text; the card's was changed in `/deep-ux`, see UX review)
 - Card "Scan by itself", with a picker: Never, Every day, Every week, Every month.
 - Card note: "Runs the same scan as the Scan button while Dustbunny is open or in the menu bar, and tells you when there's over 1 GB to clean. It looks once an hour whether it's time, and waits in Low Power Mode. It only looks: nothing is picked or moved until you do it."
 - Under the picker, when it's on: "Last scan: yesterday" or "No scan yet".
@@ -273,6 +273,85 @@ Ruled out or left as decided:
 - The loop's timing (5 minutes, then hourly) and the click opening Home with a scan: a test would only repeat the two numbers, or scan the real home.
 - With an app in full screen or the menu bar hidden by itself, Dustbunny may not find its icon; with notifications off too, the scan would then wait. Leave one full-screen app open past a due time.
 
+## UI test pass (deep-ui-test, 2026-12-23)
+
+**Verdict:** what a picture or the code can show holds after two fixes; the running app stays a maintainer check.
+
+### Scope
+- Pictures drawn from the app's own views by a temporary test (removed), with made-up settings; not in the repo. No app was started.
+- Contexts: light and dark. Settings has one size, 560 x 640, so there is no wide window: the card is 512 wide, or 497 with a scroll bar that always shows. The note is always 330 wide. English only.
+- Neighbours: every other card in Settings, looked at in the same pictures. The app's other pickers were compared in the code: the same control.
+- Independent scenario pass: skipped, one card and one note.
+
+### Scenario matrix
+| ID | R# | Scenario | Context | Expected | Status |
+|----|----|----------|---------|----------|--------|
+| S1 | R1 | Card never touched | card, light and dark, 512 and 497 wide | Never is chosen, no last scan, no hint | pass |
+| S2 | R1 | Turned on, no scan stored | same | says what comes next | pass after U4 |
+| S3 | R2 | Last scan seconds, a day, weeks, over a year ago, and in the future | same | plain words, never "in 2 hours" | pass |
+| S4 | R2 | Open at login off | same | says Dustbunny has to run, and what helps | pass |
+| S5 | R5 | Icon hidden and notifications off | same | says it won't scan, and what to do | pass after U2 |
+| S6 | R5 | A project folder or a linked tool folder left out | same | says so; nothing with Full Disk Access | pass after B3 |
+| S7 | R1, R5 | All hints at once | same | nothing cut off, the important one stands out | pass after U2 |
+| S8 | R1 | Card in the whole Settings screen, off and on | 560 x 640, light and dark | in its place, lined up with its neighbours | pass |
+| S9 | R5 | Notifications row | same | names the scheduled scan, not cut off | pass |
+| S10 | R7 | Note: both figures, only the first, very long ones (123.45 GB and 1.11 TB) | 330 wide, light and dark | right figures, no name, nothing cut off | pass |
+| S11 | R5 | The hints follow the state the scan itself decides by | code, compared with `look`, `canTell`, `quietScan` | same answer | pass after B3 and B4 |
+
+R3, R4, R6, R8 and R9 have nothing to see in a picture: tests and the maintainer checks cover them. In S4 to S7 the card was handed the state. In S8 it came from the test process itself (no icon, Open at login and notifications off), and the card showed the matching hints.
+
+### Bugs
+- **B3 (S6, S11), fixed:** Settings looked only at project folders, so a tool's folder left out because it links into Documents or another drive went unsaid. `ScheduledScan.leavesOut` now asks the same two functions as the scan. Test: `testSettingsSaysWhenSomethingIsLeftOut`.
+- **B4 (S11), fixed:** whether the icon shows was looked at again only when its own switch changed. More figures make the icon wider and macOS can hide it behind the notch, so the "can't tell you" hint could be wrong until Settings opened again. Now the card looks itself, also when the figures change: at once, a second later and 4 seconds after that, as a figure just turned on can take that long to show. It uses `LeftoverAlert.findIcon`, as the scan does. Test: `testSettingsLooksForTheIconAgain`.
+
+Notifications: Settings counts provisional permission as allowed and `canTell` doesn't, but Dustbunny never asks for that kind, so they can't differ.
+
+### Tests
+- Added 3 to `ScheduledScanTests` (now 19): the two above and `testLastScanInSettings`. 10 deliberate breaks, 10 caught, all restored.
+- E2E: none in this repo, none added.
+
+### Checks
+| Check | Result |
+|-------|--------|
+| `swift build` from scratch, in a folder of its own | complete, no warnings |
+| `swift test` | 266 core (5 skipped), 285 monitor, 62 helper (1 skipped), 0 failures |
+
+### Not verified (maintainer checks, besides those above)
+- The picker with the window in front (pictures always show it as in a window behind), by keyboard and with VoiceOver.
+- The real note under the icon, and B4 on a Mac with a notch: turn on figures until the icon goes, with notifications off.
+
+## UX review (deep-ux, 2026-12-23)
+
+**Summary:** the card is quick to understand and fits its neighbours. The biggest problem was that the one hint that means "nothing will happen" looked like small print and didn't say so.
+
+### Scope
+- Screens: the card, the Notifications row, the note. Compared with "When you delete an app", "When space runs low", "Usage history" and the app's other pickers. Persona: someone who opens Settings for the first time.
+- Independent pass: skipped, one small component.
+
+### Tasks
+| Task | Done? | Friction |
+|------|-------|----------|
+| Have it scan every week | yes | "No scan yet" didn't say when, and was wrong after an update from 2.6.0 with scans by hand |
+| Find out why no note ever comes | partly | the hint didn't say that no scan runs, nor what to do |
+| Know that nothing gets cleaned | yes | it was the last of three lines |
+| Recognise the note as this setting | partly | the note says "scheduled scan", the card said "Scan by itself" |
+
+### Changes made
+| ID | Severity | Change |
+|----|----------|--------|
+| U1 | friction | One name: the card is "Scheduled scan", as in the note and the Notifications row. README and roadmap follow |
+| U2 | friction | "It won't scan now, as it couldn't tell you: the menu bar icon is hidden and notifications are off. Turn on Notifications, above, or bring the icon back.", first and in the bold used for other urgent lines in Settings |
+| U3 | friction | The Full Disk Access hint names project and tool folders (with B3) |
+| U4 | friction | With no date stored: "The first scan is due within the hour.", or "No scan yet." while it can't tell anyone |
+| U5 | polish | The card's text is two lines instead of three: "The same scan as the Scan button, while Dustbunny runs. A note tells you when 1 GB or more is safe to clean. It waits in Low Power Mode and never cleans by itself." "1 GB or more" is the real limit; it said "over". The hourly look isn't needed to use it |
+
+### Left as they are, or for later
+- **The picker's grey selection when the window isn't in front** (polish): kept. It still reads as chosen, unlike a grey switch, which reads as off; the app's three other pickers do the same. If changed, change all four.
+- **"Show me" in peach on the light note** (polish): low contrast, from `SoftButtonStyle`, used all over the app. For a pass over the whole app.
+- **The Notifications row** gets longer with every kind of note (polish): fine for now; with a fifth kind, reword it.
+- **"Last scan: 30 seconds ago"** stays as it was drawn while Settings is open (polish): the Updates card does the same.
+- **Home itself as a project folder** is left out whole, while the hint speaks of folders kept in Documents and the like (polish): rare, kept short.
+
 ## Decisions
 The maintainer's standing answer (2026-12-23): "pick suggested solutions, don't ask me anything unless absolutely needed". Each line is the recommended option taken on the maintainer's standing answer; none was answered one by one. No choice needs a new permission or touches a hard rule.
 
@@ -297,6 +376,12 @@ The maintainer's standing answer (2026-12-23): "pick suggested solutions, don't 
 | **Other tools at work** (Duplicates, Similar Images, Space Map, Maintenance; found in `/deep-test`) | A. don't wait for them; B. count them as a scan under way | A: the plan's list names scans of findings, a clean, a confirm and Put back; these only read or don't touch what is scanned, and the quiet scan takes seconds |
 | **A scan by hand while the note is up** (found in `/deep-test`) | A. close the note; B. leave it, only don't mark it owed | A: its figure is old, and it would hold back the next scan |
 | **Two notes at once** | A. a storage note takes the scheduled scan's place, not the other way round; B. first come, first served | A: a full disk matters more |
+| **The card's name** (`/deep-ux`) | A. "Scheduled scan", as the note and the Notifications row say; B. "Scan by itself" everywhere; C. keep both | A: one thing, one name |
+| **The hint that it can't tell you** (`/deep-ux`) | A. say that it won't scan and what to turn on, in bold; B. only reword it; C. keep | A: it's the one state where nothing happens at all |
+| **Tool folders left out** (`/deep-ui-test`) | A. Settings says so too; B. only the README | A: the hint should follow what the scan does |
+| **No date stored** (`/deep-ux`) | A. say when the first scan is due; B. keep "No scan yet" | A: B is wrong for someone who scanned with an older version |
+| **The card's length** (`/deep-ux`) | A. two lines, without the hourly look; B. keep three | A |
+| **The picker's look** (`/deep-ux`) | A. macOS's own, as elsewhere in the app; B. draw one, as the switches | A: still readable, and four pickers would have to change |
 
 ## Questions
 None open.
