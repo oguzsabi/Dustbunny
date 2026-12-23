@@ -106,7 +106,7 @@ You can open the app, explain each screen, and walk the person through a cleanup
 3. **Clean.** **Clean up** opens a confirm sheet listing what will move. **Move to Trash** moves it.
 4. **Undo.** **History** lists the last 50 cleanups. **Put back** returns an item from the Trash until the Trash is emptied.
 
-From the release after 2.6.0, the person can also right-click an app in Finder and choose **Uninstall with Dustbunny** (in the menu itself or under Services). It opens the Uninstaller with that app on top and picked, and moves nothing. The person chooses it: don't send that request for them, as it picks an app.
+From 2.7.0, the person can also right-click an app in Finder and choose **Uninstall with Dustbunny** (in the menu itself or under Services). It opens the Uninstaller with that app on top and picked, and moves nothing. The person chooses it: don't send that request for them, as it picks an app.
 
 Rules for agents:
 
