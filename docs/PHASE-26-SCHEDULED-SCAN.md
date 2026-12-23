@@ -1,10 +1,17 @@
 # Phase 26: scheduled scan
 
 ## Resume here
-- Stage: `/deep-review` round 1, done (2026-12-23): 7 findings fixed, all tests pass
-- Next: a short `/deep-test` on what the review changed (`quietRules`, `quietRoots`, the alias files, the clean that closes the note), then `/deep-ship`; a release needs the maintainer's yes
+- Stage: built, tested and reviewed (2026-12-23), not released. `/deep-test` round 2 on the review's fixes is done: 1 small bug fixed, all tests pass
+- Next: commit round 2 (`/deep-ship`). A push or a release needs the maintainer's yes
 - Open questions: none (every choice took the recommended option, see Decisions)
-- Working tree: v2 at 7411bde (everything up to `/deep-ux`); the review's edits are uncommitted
+- Working tree: v2 at 93d5908; round 2's edits (`Rules.swift`, two test files, this document, ROADMAP) are uncommitted
+- Maintainer checks still open, each described where it's linked:
+  - The note comes by itself about 5 minutes after start, Show me opens Home with a new scan, and Settings then says "Last scan: now" (Tests in the plan, round 1)
+  - The same as a notification, with the icon hidden, also clicked after quitting Dustbunny (plan)
+  - No question from macOS without Full Disk Access: with a project folder in Documents, a tool's folder linked there such as `~/.nvm`, and a network folder mounted inside a project folder (plan, round 1, Review)
+  - One full-screen app left open past a due time (round 1)
+  - A clean of "Safe" finds while the note is up closes it (Review)
+  - The Settings card by eye (plan)
 
 ## Flow
 | Step | Status | Round | Outcome |
@@ -15,6 +22,7 @@
 | `/deep-ui-test` | done | 1 | rendered pictures, no browser: 11 rows, 2 wrong hints fixed, 3 tests added, 10 of 10 breaks caught |
 | `/deep-ux` | done | 1 | 5 small changes to the card's name and texts; 5 suggestions left as they are or for later |
 | `/deep-review` | done | 1 | 7 findings fixed (3 on what is read without Full Disk Access), 7 tests added, 24 breaks tried and all caught; ready after a short `/deep-test` on the fixes |
+| `/deep-test` | done | 2 | the review's fixes only: 1 small bug fixed (leftovers skipped for a drive in a place the scan doesn't look), 5 tests made stricter, 28 of 28 breaks caught; the Scan button's finds differ from before only as intended |
 
 ## Plan
 
@@ -272,6 +280,43 @@ Ruled out or left as decided:
 - `AppModel.scan()` storing the date and closing the note: it always scans the real home, so no test calls it. Press Scan with a note up: it closes, and Settings says "Last scan: now".
 - The loop's timing (5 minutes, then hourly) and the click opening Home with a scan: a test would only repeat the two numbers, or scan the real home.
 - With an app in full screen or the menu bar hidden by itself, Dustbunny may not find its icon; with notifications off too, the scan would then wait. Leave one full-screen app open past a due time.
+
+### Round 2 (2026-12-23): the review's fixes
+
+**Verdict:** proven at code level after one small fix. The maintainer checks stay as they were.
+
+**Scope:** 93d5908 against 7411bde. Baseline: 267 core (5 skipped), 291 monitor, 62 helper (1 skipped), 0 failures. No independent edge-case pass: one commit, made from what two reviewers had found.
+
+**The Scan button and `dustbunny scan`.** Both commits were unpacked into temporary folders and ran every rule on the same made-up home: an example for each rule, private files, FaceTime's folder next to other apps' of the same shape, a leftover in each of the nine folders, and nine forms of nvm's alias file. Compared by rule, path, title, safety, size and owners:
+
+- With Full Disk Access: the same, but for FaceTime's two caches.
+- Without: the same, but for those two and the leftover in `Library/Cookies`.
+
+The code after the scanner (picks, locks, hidden items) isn't in the commit. Round 2's own fix touches only `Rule.fixedFolders`, which nothing but `quietRules` reads.
+
+**Edge cases**
+| # | Case, and what produces it | Test | Result |
+|---|----------------------------|------|--------|
+| E5 | An ordinary Mac: home under `/Users`, this Mac's real list of drives, no links | `testOtherDrivesAreLeftOutWhereverTheyAre` | pass, nothing left out |
+| E6 | Home on another drive, a project folder on the start-up disk | same | pass, both kept |
+| E7 | The same for real: home on one small disk image, a project folder on a second, one on the start-up disk | run once, not kept: the images were mounted in a temporary folder and removed | pass: all 33 rules and three of four folders kept; only the second drive and a link to it left out |
+| E8 | A drive mounted in `Library/Group Containers` or `Library/Containers` (some drive apps do that), or one of those folders is a link | same as E5, and `testQuietRulesLeaveOutOnlyWhatALinkLeadsAway` | bug B3, fixed |
+| E9 | nvm's alias file is a link into Documents and names one that isn't | `testQuietRulesFollowTheFileNamingTheVersionInUse` | pass; no test covered it |
+
+Ruled out: a project folder saved as `/Volumes/Macintosh HD/…` (the folder panel gives the short path).
+
+**Bug**
+- **B3 (R5), low, fixed:** `quietRules` left out the rule for deleted apps' leftovers when a drive was mounted inside `Library/Containers`, `Library/Group Containers` or `Library/Cookies`, or one of them was a link. Without Full Disk Access the scanner doesn't look there at all since V4, so nothing would have been asked. The leftovers were missing from "Another X is for you to look through", and Settings said something was left out. `Rule.fixedFolders` no longer names those three. The scan opens nothing more than before.
+
+**Test audit:** nothing removed or weakened, no new test function; five tests check more:
+- `testOtherDrivesAreLeftOutWhereverTheyAre` (E5, E6, E8), `testQuietRulesLeaveOutOnlyWhatALinkLeadsAway` (E8), `testQuietRulesFollowTheFileNamingTheVersionInUse` (E9)
+- `testACleanOfWhatSmartScanFoundClosesTheNote`: what went isn't picked any more
+- `RulesSafetyTests.testAppDataMacOSAsksAboutIsLeftOut`: a leftover in each of the nine folders. With Full Disk Access all are found, without it all but the three
+- 28 deliberate breaks, all caught in the end and restored. Two were missed at first: a linked alias file being read all the same (E9), and picks kept for what went.
+
+**Checks:** `swift build` from scratch in a folder of its own and in the repo: complete, no warnings. `swift test`: 267 core (5 skipped), 291 monitor, 62 helper (1 skipped), 0 failures.
+
+**Not verified:** as in round 1 and the Review. The comparison ran on a made-up home, not on this Mac's real files.
 
 ## UI test pass (deep-ui-test, 2026-12-23)
 

@@ -267,6 +267,7 @@ final class ScheduledScanTests: XCTestCase {
         }
         model.findings = [find("cache", .junk), find("other", .junk), find("left", .leftovers, .review)]
         model.extra = [find("film", .largeFiles, .review)]
+        model.selected = Set((model.findings + model.extra).map(\.id))
         func noteUp() async -> Bool { await !LeftoverAlert.canTell(givesWay: true) }
 
         let shown = await S.tell(totals(picked: 5 * gb, all: 5 * gb), d)
@@ -282,6 +283,7 @@ final class ScheduledScanTests: XCTestCase {
         XCTAssertTrue(up, "nor is a deleted app's leftover, which Leftovers lists without a Smart Scan too")
         model.forget([real + "/cache"])
         XCTAssertEqual(model.findings.map(\.title), ["other"])
+        XCTAssertEqual(model.selected, [dir.appendingPathComponent("other").path], "what went isn't picked any more")
         up = await noteUp()
         XCTAssertFalse(up)
         XCTAssertFalse(d.bool(forKey: S.owedKey), "answered, not owed")
@@ -382,12 +384,21 @@ final class ScheduledScanTests: XCTestCase {
         XCTAssertEqual(leftOut(["/", at(".nvm").path]), ["nvm-versions"], "or above it")
         XCTAssertEqual(leftOut(["/", at(".ollama/models").path]), ["ollama-models"], "or in it, where it would be measured")
         XCTAssertEqual(leftOut(["/", at("Library/Caches/com.example.disk").path]).contains("app-caches"), true)
+        // Found in the second deep test: some drive apps mount inside their container, where the scan doesn't look.
+        XCTAssertEqual(leftOut(["/", at("Library/Group Containers/G1.drives/Volumes/nas").path]), [])
 
         // A home kept on another drive (made up, nothing is there): its own drive doesn't count, the others do.
+        // Nothing is left out for the start-up disk either, which isn't home's.
         let away = URL(fileURLWithPath: "/Volumes/dustbunny-none/me"), mounted = ["/", "/Volumes/dustbunny-none", "/Volumes/Other"]
         XCTAssertEqual(S.quietRules(Rules.all, home: away, fullDiskAccess: false, mounts: mounted).count, Rules.all.count)
         let www = away.appendingPathComponent("www")
-        XCTAssertEqual(S.quietRoots([www, URL(fileURLWithPath: "/Volumes/Other/www")], home: away, fullDiskAccess: false, mounts: mounted), [www])
+        let shared = URL(fileURLWithPath: "/Users/Shared/dustbunny-none")
+        XCTAssertEqual(S.quietRoots([www, shared, URL(fileURLWithPath: "/Volumes/Other/www")], home: away, fullDiskAccess: false, mounts: mounted),
+                       [www, shared])
+
+        // An ordinary home under /Users (made up), with the drives this Mac really has: nothing is left out.
+        let me = URL(fileURLWithPath: "/Users/dustbunny-none")
+        XCTAssertFalse(S.leavesOut([me.appendingPathComponent("www")], home: me, fullDiskAccess: false))
     }
 
     /// Found in review: the rule for old Node versions also reads the file naming the one in use, and those it names.
@@ -417,6 +428,7 @@ final class ScheduledScanTests: XCTestCase {
         XCTAssertFalse(try kept(links: ["alias"]))
         XCTAssertFalse(try kept(links: ["alias"], files: [:]), "a linked folder without the file")
         XCTAssertFalse(try kept(links: ["alias/default"]))
+        XCTAssertFalse(try kept(links: ["alias/default"], files: chain), "not opened to see that it names one that's fine")
         XCTAssertFalse(try kept(links: ["alias/lts"], files: chain), "a file the first one names")
         XCTAssertFalse(try kept(links: ["alias/lts/iron"], files: chain), "and one that one names")
         XCTAssertTrue(try kept(links: ["alias"], to: "dotfiles"), "a link to a folder nothing guards")
@@ -480,6 +492,9 @@ final class ScheduledScanTests: XCTestCase {
         XCTAssertEqual(try leftOut(".ollama", to: "Library/Mobile Documents/models"), ["ollama-models"], "iCloud Drive")
         XCTAssertEqual(try leftOut(".nvm/versions/node"), ["nvm-versions"], "that rule follows a link in the folder's own place")
         XCTAssertEqual(try leftOut("Library/HTTPStorages"), ["orphans"])
+        for folder in ["Library/Containers", "Library/Group Containers", "Library/Cookies"] {
+            XCTAssertEqual(try leftOut(folder), [], "\(folder): without Full Disk Access the scan doesn't look there")
+        }
         XCTAssertEqual(try leftOut("Library/Preferences"), ["test-settings"])
         // VS Code's rule stays: its folder isn't there, so there's nothing to look into.
         XCTAssertEqual(try leftOut("Library/Application Support"), ["app-data-caches", "orphans"])

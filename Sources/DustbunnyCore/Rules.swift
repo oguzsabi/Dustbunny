@@ -108,7 +108,8 @@ public struct Rule: Sendable, Identifiable {
         case .oldVersions(let tool): return [tool.folder]
         case .chromiumCaches(let folders): return folders.map(\.path)
         case .appSupportCaches: return ["Library/Application Support"]
-        case .orphans: return AppTraces.orphanFolders.sorted()
+        // Without Full Disk Access, when this is asked, the scanner looks in no guarded one (`Scanner.orphans`).
+        case .orphans: return AppTraces.orphanFolders.subtracting(SpaceMapScanner.asksFirst).sorted()
         case .testSettings: return [TestSettings.folder]
         case .projectArtifacts, .unusedApps, .userTemp, .largeFiles, .oldDownloads, .mailAttachments, .recentItems, .browserData:
             return []

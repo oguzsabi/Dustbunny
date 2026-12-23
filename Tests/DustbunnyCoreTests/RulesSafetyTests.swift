@@ -115,10 +115,21 @@ final class RulesSafetyTests: XCTestCase {
         XCTAssertEqual(caches.map(\.title), ["Example · GPUCache"])
 
         try h.put("Library/Cookies/com.example.gone.binarycookies", bytes: 20_000)
-        let orphans = [Rules.rule("orphans")!], cookies = h.home.appendingPathComponent("Library/Cookies").path
-        let with = await h.scan(orphans), without = await h.scan(orphans, fullDiskAccess: false)
-        XCTAssertTrue(with.contains { $0.url.path.hasPrefix(cookies) })
-        XCTAssertFalse(without.contains { $0.url.path.hasPrefix(cookies) })
+        // One in every other folder too: those are still looked in.
+        let agent = ["Label": "com.example.gone", "Program": "/Applications/Gone.app/Contents/MacOS/Gone"]
+        try PropertyListSerialization.data(fromPropertyList: agent, format: .xml, options: 0)
+            .write(to: h.put("Library/LaunchAgents/com.example.gone.plist"))
+        try h.put("Library/Saved Application State/com.example.gone.savedState/blob")
+        for folder in ["Application Support", "HTTPStorages", "WebKit", "Containers", "Group Containers", "Application Scripts"] {
+            try h.put("Library/\(folder)/com.example.gone/blob")
+        }
+        func folders(fullDiskAccess: Bool) async -> Set<String> {
+            let found = await h.scan([Rules.rule("orphans")!], fullDiskAccess: fullDiskAccess)
+            return Set(found.map { "Library/" + $0.url.deletingLastPathComponent().lastPathComponent })
+        }
+        let with = await folders(fullDiskAccess: true), without = await folders(fullDiskAccess: false)
+        XCTAssertEqual(with, AppTraces.orphanFolders)
+        XCTAssertEqual(with.subtracting(without), ["Library/Containers", "Library/Group Containers", "Library/Cookies"])
     }
 
     func testWithoutFullDiskAccessSafariAndContainersAreLeftOut() async throws {
