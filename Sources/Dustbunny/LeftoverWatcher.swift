@@ -223,10 +223,29 @@ final class LeftoverWatcher {
 
     /// Whether macOS knows another copy of `app`, outside a Trash: one on another drive, say, using the same data.
     nonisolated static func hasAnotherCopy(_ app: InstalledApp) -> Bool {
-        let own = app.url.resolvingSymlinksInPath().path
-        return NSWorkspace.shared.urlsForApplications(withBundleIdentifier: app.bundleID).contains {
-            $0.resolvingSymlinksInPath().path != own && !RemovedApps.isInTrash($0.path)
-                && FileManager.default.fileExists(atPath: $0.path)
+        isAnotherCopy(NSWorkspace.shared.urlsForApplications(withBundleIdentifier: app.bundleID).map(\.path), of: app.url, drives: networkDrives())
+    }
+
+    /// Where network drives are mounted, as the system remembers it: none is asked.
+    nonisolated static func networkDrives() -> [String] {
+        var list: UnsafeMutablePointer<statfs>?
+        let count = getmntinfo_r_np(&list, MNT_NOWAIT)
+        guard count > 0, let list else { return [] }
+        defer { free(list) }
+        return UnsafeBufferPointer(start: list, count: Int(count)).filter { $0.f_flags & UInt32(MNT_LOCAL) == 0 }.map {
+            withUnsafeBytes(of: $0.f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        }
+    }
+
+    /// Whether one of `places` is another copy of the app at `app`. One on a network drive (`drives`) counts without a
+    /// look: a request from Finder comes this far, and a drive that no longer answers would stop Dustbunny.
+    nonisolated static func isAnotherCopy(_ places: [String], of app: URL, drives: [String],
+                                          look: (String) -> String? = { FileManager.default.fileExists(atPath: $0) ? URL(fileURLWithPath: $0).resolvingSymlinksInPath().path : nil }) -> Bool {
+        let own = app.resolvingSymlinksInPath().path
+        return places.contains { place in
+            if place == own || place == app.path || RemovedApps.isInTrash(place) { return false }
+            let drive = drives.contains { $0 != "/" && place.hasPrefix($0 + "/") && !own.hasPrefix($0 + "/") }
+            return drive || look(place).map { $0 != own } ?? false
         }
     }
 

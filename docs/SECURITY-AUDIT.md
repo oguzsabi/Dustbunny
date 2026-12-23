@@ -203,6 +203,33 @@ It scans with nobody there, so without Full Disk Access it must not open a place
 
 The tests prove what is opened, not when macOS asks: that is a check by hand, listed in the phase's plan.
 
+## "Uninstall with Dustbunny" in Finder (phase 29, 2026-12-23)
+
+A macOS service, and the first way into Dustbunny from outside: any program on the Mac can send the request, with anything in it, as often as it likes. Reviewed by two readers, one of them independent.
+
+**The boundary.** A request can open the Uninstaller and tick apps the Uninstaller lists itself. It can't confirm, move, quit or untick anything, and can't add to a confirm that's open or a clean under way (`testNothingIsPickedWhileBusy`; what the confirm shows is frozen when it opens). A location in it is only compared with the apps found: outside the Applications folders by its text alone (`testLocationsOutsideAreNeverLookedAt`), a file number without turning it into a path (`testAFileNumberIsComparedNotLookedUp`). Nothing in it is shown, stored or logged. No permission, entitlement, network code or `Process` call came with it.
+
+Found and fixed, each with a test in `FinderServiceTests` that fails without the fix:
+
+- **Another app's container was read without Full Disk Access.** Picking an app asks the guard about its files, and the guard looks for a media library inside each folder. macOS can ask about that in Dustbunny's name, now without a click in Dustbunny. Without Full Disk Access a container is listed without that look; the move still checks it, and `PathGuard` is as strict as before there (`PathGuard.check(_:lookingInside:)`). By hand it was the same before this phase. Tests: `testARequestReadsNoContainerWithoutFullDiskAccess`, `testWithFullDiskAccessAContainerIsLookedIn`.
+- **Your contacts were measured for an app named AddressBook**, and other folders macOS asks about (`SpaceMapScanner.asksFirst`) for an app with their name. Left alone now without Full Disk Access. Older than this phase too. Test: `testFoldersMacOSAsksAboutAreNotReadForAnAppNamedLikeThem`.
+- **A linked `~/Applications` was looked through**, into Documents or a drive that may no longer answer. The Uninstaller lists nothing there, and a request doesn't look there now. Test: `testALinkedApplicationsFolderIsNotFollowed`.
+- **A network drive could be looked at.** Picking asks whether macOS knows another copy of the app, and looked at each one, also on a drive that may no longer answer. A copy on a network drive now counts without a look. Test: `testACopyOnANetworkDriveCountsWithoutALook`.
+- **A request could stop Dustbunny.** A program can promise the pasteboard's data and never hand it over; tried with two small programs, the reader waited until it was stopped. Reading now gets one second, and after a late one nothing is read for 30; the window says so. Tests: `testARequestThatHoldsItsDataBackDoesNotStopDustbunny`, `testAfterALateOneNothingIsReadForAWhile`, `testAFinishedReadDoesNotHideAStuckOne`, `testALateRequestIsSaid`.
+- **Requests in a loop piled up work.** They're answered together now. Test: `testAFloodOfRequestsIsAnsweredTogether`.
+- **The screen said "The app you chose in Finder is picked. Press Clean up next"**, also for an app another program sent. It now says that the app is picked for “Uninstall with Dustbunny” and to untick it if you didn't ask. The busy sentence over a confirm said to finish that first; it now says that nothing was added. Tests: `testTheScreenSaysWhatWasChosenInFinder`, `testEachRefusalHasItsSentence`.
+- **In a long confirm the app could be below the fold**, after a scan's finds. Apps are listed first now. Test: `testTheConfirmListsAppsFirst`.
+- **A second request could tick again what the person had just unticked.** Test: `testASecondRequestDoesNotUndoAnUntick`.
+
+Accepted:
+
+- A program can tick a listed app, and right before the person presses Clean up. The confirm then shows it at the top, marked "Check first", and nothing moves without that.
+- A program can bring Dustbunny to the front over and over, also with a confirm open whose Return key means Move to Trash. It can do that without this service, by opening the app, and only what that confirm lists can go.
+- While a program keeps a promise open, Finder's own requests only open the window and get a sentence.
+- A program that can write to your own Applications folder can put an app with any name there, and then ask for it.
+
+Not tried: sending a real request to the running app, and when macOS asks about a container. The tests show what is read.
+
 ## Not verified
 
 Updated in phase 23 (2026-12-07). What could be automated now has tests; the rest is checked by hand.

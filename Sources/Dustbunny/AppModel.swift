@@ -208,7 +208,8 @@ final class AppModel {
     var disk: (free: Int64, total: Int64)?
 
     /// Followed live by `SystemAccess`, like the switches in Settings.
-    var hasFullDiskAccess: Bool { SystemAccess.shared.now.fullDiskAccess }
+    var hasFullDiskAccess: Bool { access.now.fullDiskAccess }
+    @ObservationIgnored private let access: SystemAccess
     var fdaBannerDismissed = false
     var showFullDiskAccessHelp = false
     var showPrivacy = false
@@ -253,9 +254,11 @@ final class AppModel {
     /// The app's one model, for what starts outside SwiftUI (the leftovers alert and its notification).
     static weak var shared: AppModel?
 
-    init(store: HistoryStore = .standard) {
+    /// Tests give their own guard, for a made-up home, and their own answer on Full Disk Access.
+    init(store: HistoryStore = .standard, pathGuard: PathGuard? = nil, access: SystemAccess? = nil) {
         self.store = store
-        pathGuard = PathGuard(home: AppModel.home, applicationFolders: applicationFolders, tempFolders: Rules.tempFolders())
+        self.access = access ?? .shared
+        self.pathGuard = pathGuard ?? PathGuard(home: AppModel.home, applicationFolders: applicationFolders, tempFolders: Rules.tempFolders())
         ignored = AppModel.savedIgnored(UserDefaults.standard.stringArray(forKey:))
         ignoredAreas = UserDefaults.standard.dictionary(forKey: AppModel.ignoredAreasKey) as? [String: String] ?? [:]
         projectRoots = AppModel.savedProjectRoots(UserDefaults.standard.stringArray(forKey:), home: AppModel.home)
@@ -305,7 +308,7 @@ final class AppModel {
     }
 
     func refreshAccess() {
-        SystemAccess.shared.refreshFullDiskAccess()
+        access.refreshFullDiskAccess()
         spaceMap.avoid = SpaceMapScanner.avoided(home: home, fullDiskAccess: hasFullDiskAccess)
     }
 
@@ -448,8 +451,8 @@ final class AppModel {
     }
 
     /// Why Dustbunny won't move this, or nil if it may.
-    func trashRefusal(_ url: URL) -> String? {
-        do { try pathGuard.check(url); return nil }
+    func trashRefusal(_ url: URL, lookingInside: Bool = true) -> String? {
+        do { try pathGuard.check(url, lookingInside: lookingInside); return nil }
         catch let e as GuardError { return e.errorDescription }
         catch { return "Dustbunny won't move this." }
     }
@@ -513,6 +516,12 @@ final class AppModel {
         ["Containers", "Group Containers"].contains(url.deletingLastPathComponent().lastPathComponent)
     }
 
+    /// Whether macOS asks the person, or refuses, when this file of an app's is read without Full Disk Access.
+    nonisolated static func asksFirst(_ url: URL) -> Bool {
+        let path = url.path.lowercased() + "/"
+        return SpaceMapScanner.asksFirst.contains { path.contains("/\($0.lowercased())/") }
+    }
+
     /// The app itself as something to move, in the Uninstaller.
     func uninstallFinding(_ app: InstalledApp) -> Finding {
         Finding(ruleID: ManualRule.uninstall, area: .uninstall, url: app.url, title: app.name,
@@ -526,7 +535,8 @@ final class AppModel {
     /// `refusal` is the guard's answer; tests give their own, as they can't make files in the real home.
     func appFiles(_ app: InstalledApp, traces: [AppTrace], refusal: ((URL) -> String?)? = nil,
                   copyElsewhere: (InstalledApp) -> Bool = LeftoverWatcher.hasAnotherCopy) -> (all: [Finding], data: Set<String>) {
-        let refusal = refusal ?? trashRefusal
+        // Where macOS asks before a folder is read, what's in it is checked only at the move.
+        let refusal = refusal ?? { self.trashRefusal($0, lookingInside: self.hasFullDiskAccess || !AppModel.asksFirst($0)) }
         let others = uninstaller.installed.filter { $0.url != app.url }
         // Another copy of the same app (Xcode and Xcode-beta, an old copy elsewhere) uses the same data.
         let shared = others.contains { $0.bundleID.lowercased() == app.bundleID.lowercased() } || copyElsewhere(app)
@@ -563,9 +573,10 @@ final class AppModel {
     }
 
     /// Picks an app chosen in Finder, once it's measured. One that's picked stays picked: `toggleUninstall` would
-    /// unpick it. One that's open or protected isn't picked, and its row says why.
+    /// unpick it. One that's open or protected isn't picked, and its row says why; nor is one hidden with "Never show
+    /// this again", which Clean up leaves.
     func pickAsked(_ app: InstalledApp, refusal: ((URL) -> String?)? = nil) {
-        guard !selected.contains(app.id), let traces = uninstaller.traces[app.id] else { return }
+        guard !selected.contains(app.id), !ignored.contains(app.id), let traces = uninstaller.traces[app.id] else { return }
         toggleUninstall(app, traces: traces, refusal: refusal)
     }
 
@@ -578,16 +589,42 @@ final class AppModel {
         let folders = folders ?? applicationFolders, home = home ?? self.home
         guard !busyForFinder() else { return }
         open(.uninstaller)
-        await uninstaller.list(folders: folders)
-        await showAndPick(asked, folders: folders, home: home, openNow: openNow, refusal: refusal)
+        askedWaiting += asked.filter { !askedWaiting.contains($0) }.prefix(FinderService.limit - askedWaiting.count)
+        // The one under way answers these too, together: requests sent over and over don't pile up.
+        guard !answeringFinder else { return }
+        answeringFinder = true
+        var picking: [Task<Void, Never>] = []
+        while !askedWaiting.isEmpty {
+            let now = askedWaiting
+            askedWaiting = []
+            await uninstaller.list(folders: folders)
+            let match = await show(now, folders: folders)
+            guard !match.apps.isEmpty else { continue }
+            // Not waited for here: the next request shows while a big app is still being measured.
+            picking.append(Task { await measureAndPick(match, home: home, openNow: openNow, refusal: refusal) })
+        }
+        answeringFinder = false
+        for task in picking { await task.value }
         // The rest of the list, also when the request came to nothing.
         await uninstaller.measureRest(home: home, fullDiskAccess: hasFullDiskAccess)
+    }
+
+    /// Asked for while the folders are looked through, to be answered after that.
+    @ObservationIgnored private var askedWaiting: [FinderService.Asked] = []
+    @ObservationIgnored private var answeringFinder = false
+    /// The apps being measured for a request, by ID: asked for again meanwhile, one isn't measured and picked twice.
+    @ObservationIgnored private var measuringAsked: Set<String> = []
+
+    /// A request came in that couldn't be read in time. A note that's up may matter more.
+    func requestCameLate() {
+        if notice == nil { notice = FinderService.Refusal.late.sentence }
     }
 
     /// Never during a clean, a confirm or its result, or a Put back: says so, and the request is dropped.
     private func busyForFinder() -> Bool {
         guard !ScheduledScan.clickScans(cleaning: cleaning, confirming: showConfirm, restoring: restoring) else { return false }
-        notice = FinderService.Refusal.busy.sentence
+        // A note under the sheet may say what's said nowhere else ("…History couldn't be saved").
+        if notice == nil || !showConfirm { notice = FinderService.Refusal.busy.sentence }
         return true
     }
 
@@ -595,30 +632,38 @@ final class AppModel {
     /// to a request from Finder that came in meanwhile.
     var noticeIsInSheet: Bool { showConfirm && notice == FinderService.Refusal.busy.sentence }
 
-    private func showAndPick(_ asked: [FinderService.Asked], folders: [URL], home: URL, openNow: () -> [RunningApp],
-                             refusal: ((URL) -> String?)?) async {
+    /// Puts the apps asked for on top. Returns those still to measure and pick.
+    private func show(_ asked: [FinderService.Asked], folders: [URL]) async -> FinderService.Match {
         let installed = uninstaller.installed
-        let match = await Task.detached(priority: .userInitiated) {
+        var match = await Task.detached(priority: .userInitiated) {
             FinderService.match(asked, installed: installed, folders: folders)
         }.value
         // One of those can start during each wait here.
-        guard !busyForFinder() else { return }
+        guard !busyForFinder() else { return FinderService.Match() }
         if let refusal = match.refusal { notice = refusal.sentence }
-        let picked = selected
-        if screen == .uninstaller, !match.apps.isEmpty {
-            for app in match.apps where !picked.contains(app.id) { uninstaller.measureAgain(app) }
-            uninstaller.ask(for: match.apps)
-        }
+        guard screen == .uninstaller, !match.apps.isEmpty else { return FinderService.Match() }
+        let all = match.apps
+        match.apps.removeAll { selected.contains($0.id) || measuringAsked.contains($0.id) }
+        for app in match.apps { uninstaller.measureAgain(app) }
+        measuringAsked.formUnion(match.apps.map(\.id))
+        uninstaller.ask(for: all)
+        return match
+    }
+
+    private func measureAndPick(_ match: FinderService.Match, home: URL, openNow: () -> [RunningApp],
+                                refusal: ((URL) -> String?)?) async {
         for app in match.apps {
             // Before the rest of the list: a row can be picked, with its size, only once it's measured.
             await uninstaller.measure(app, home: home, fullDiskAccess: hasFullDiskAccess)
             let file = await Task.detached(priority: .userInitiated) { FinderService.Look.at(app.url.path) }.value
-            guard !busyForFinder() else { return }
+            measuringAsked.remove(app.id)
+            guard !busyForFinder() else { measuringAsked.subtract(match.apps.map(\.id)); return }
             // Not on top any more, after another screen or Look again: the person moved on, so nothing is picked unseen.
             guard uninstaller.asked.contains(app.id) else { continue }
-            guard file == match.files[app.id] else { notice = FinderService.Refusal.gone.sentence; continue }
-            // One picked before the request and unpicked since stays that way.
-            guard !picked.contains(app.id) else { continue }
+            guard file == match.files[app.id] else {
+                notice = (file == nil ? FinderService.Refusal.gone : .changed).sentence
+                continue
+            }
             // macOS doesn't tell when an app without a Dock icon opens or quits. Only the list of open apps: no pick changes.
             running = openNow()
             pickAsked(app, refusal: refusal)
@@ -676,7 +721,7 @@ final class AppModel {
     /// One no longer offered (its app is back, or it was dismissed) goes from the list and loses its pick.
     func listLeftovers(refusal: ((URL) -> String?)? = nil) {
         let listed = Set(extra.filter { $0.ruleID == ManualRule.removedApp }.map(\.id))
-        let offered = AppModel.leftoverFindings(LeftoverWatcher.shared.offers, home: home, refusal: refusal ?? trashRefusal)
+        let offered = AppModel.leftoverFindings(LeftoverWatcher.shared.offers, home: home, refusal: refusal ?? { self.trashRefusal($0) })
         let stale = listed.subtracting(offered.map(\.id))
         if !stale.isEmpty { unpick(stale, in: .leftovers) }
         for f in offered where !listed.contains(f.id) { pick(f, select: false) }

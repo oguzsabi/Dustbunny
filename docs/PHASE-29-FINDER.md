@@ -1,10 +1,10 @@
 # Phase 29: "Uninstall with Dustbunny" in Finder
 
 ## Resume here
-- Stage: `/deep-ui-test` and `/deep-ux`, done (2026-12-23), not committed
-- Next: commit, then `/deep-review` with `/security-review` (step 7). The maintainer can check M0 and M1 with the installed build; if M1 fails, see "If the check fails". M2 to M4 and M8 need a build with these changes. M0 to M8 are all open
+- Stage: `/deep-review` with `/security-review`, done (2026-12-23), not committed
+- Next: commit, then a second `/deep-test` on the review's fixes only (requests answered together, the one-second read). Then build and install, for the maintainer's checks: M0 and M1 first; if M1 fails, see "If the check fails". M0 to M9 are all open
 - Open questions: none
-- Working tree: v2 at 8d3ec43 (the implementation and `/deep-test`) plus the changes of these two steps, uncommitted. The build of 3c084e1 is installed
+- Working tree: v2 at 4770dc8 (the implementation, `/deep-test`, `/deep-ui-test`, `/deep-ux`) plus the review's fixes, uncommitted. The build of 3c084e1 is installed
 
 ## Flow
 | Step | Status | Round | Outcome |
@@ -14,6 +14,7 @@
 | `/deep-test` | done | 1 | logic changed, UI a little (one sentence, the row while its app is measured); 7 bugs fixed, 1 of them a regression in the Uninstaller (its list after a Put back); 46 of 46 deliberate breaks caught; M0 to M7 open |
 | `/deep-ui-test` | done | 1 | 9 scenarios in pictures, light and dark, two sizes; 2 bugs fixed (the busy sentence hidden by a sheet; sentences about one app said of several); M8 added |
 | `/deep-ux` | done | 1 | logic changed a little, UI changed; the screen now says what was chosen and what to press, the card starts with how to use it, one sentence reworded; 5 suggestions left |
+| `/deep-review` | done | 1 | ready once the fixes are committed; 18 findings fixed, 16 of them by changing code, each with a test; logic changed, UI a little (three sentences, the line under the title, apps first in the confirm); M9 added |
 
 ## Plan
 
@@ -97,9 +98,10 @@ then, on the main actor:
 
 - **The Info.plist entry:** `NSMessage` `uninstallApp`; `NSPortName` `Dustbunny`; `NSMenuItem` default "Uninstall with Dustbunny"; `NSSendFileTypes` `com.apple.application-bundle`; `NSRequiredContext` with `NSApplicationIdentifier` `com.apple.finder`. No `NSReturnTypes`. No `NSRestricted`: the request opens a window and nothing else.
 - **The provider** is a small object with that one method, set as `NSApp.servicesProvider` last in `applicationDidFinishLaunching`, since a request can arrive the moment it's set. macOS allows one provider per app.
-- **The handler returns at once.** Finder waits for it. It reads only file URLs (`urlReadingFileURLsOnly`), at most 100, and leaves the rest to a task.
+- **The handler returns at once.** Finder waits for it. It reads only file URLs (`urlReadingFileURLsOnly`), at most 100, and leaves the rest to a task. A program can promise the data and never hand it over, so reading gets one second on a thread of its own; after one that took longer nothing is read for 30 seconds, nor while it's still stuck (`/deep-review`).
+- **One look through the folders at a time.** Requests that come in meanwhile are answered together after it, and an app that's being measured for one isn't measured again for the next (`/deep-review`).
 - **A location is a question, never an answer.** It is only compared with the apps the Uninstaller found itself. No `InstalledApp` or `Finding` is ever made from it, so a request can't bring in a path, name or bundle ID of its own.
-- **Nothing outside the Applications folders is touched, not even looked at.** The path as written must start with one of the two folders (any letter case, no `..` in it); anything else gets its sentence unread. Otherwise any program could make macOS ask about Documents or a drive in Dustbunny's name, or hold the look up on a dead network drive.
+- **No location outside the Applications folders is touched, not even looked at.** What a tick by hand reads is read for a request too: the app's own files in the Library, but without Full Disk Access nothing inside another app's container, and whether macOS knows another copy of the app, without a look at network drives (`/deep-review`). The path as written must start with one of the two folders (any letter case, no `..` in it); anything else gets its sentence unread. Otherwise any program could make macOS ask about Documents or a drive in Dustbunny's name, or hold the look up on a dead network drive.
 - **Inside them, compared by device and file number** (`lstat` on `url.path`), not by spelling. Letter case, `//` and linked subfolders then lead to the same app, and a link in an app's place is itself, so it matches nothing. `url.path` drops a trailing slash; keep it so, because `lstat` follows a link written with one.
 - **Off the main thread**, as `~/Applications` can itself be a link to a slow drive.
 - **No text from the request in the UI.** Names shown come from the list. The sentences for what wasn't matched name nothing.
@@ -125,15 +127,17 @@ Details that are easy to miss:
 - **Measuring** must pass `fullDiskAccess`, as `load` does: without it, other apps' containers make macOS ask.
 - **The window on a cold start.** `NSApplication.h` says a launch to perform a service isn't a "default" launch, so SwiftUI may open no window. With the menu bar icon hidden there's no `opener` either. Hence the fallback. It must not end in two main windows (M3).
 - **In front.** Since macOS 14 `NSApp.activate()` is only a request, and Finder is in front. The same fallback covers it (M2).
-- **After an update.** Apple says the list of services is built at login. Call `NSUpdateDynamicServices()` once per build (a stored build number, like `helperRegisteredBuild`), only from a real app bundle. It asks nothing of the person.
+- **After an update.** Apple says the list of services is built at login. Call `NSUpdateDynamicServices()` once per build and place (stored, like `helperRegisteredBuild`; opened from its disk image first, the copy in Applications asks again), only from a real app bundle. It asks nothing of the person.
 
 ### What is said
 Shown as the usual note at the top of the window. One sentence, for the first reason that fits, and only when something asked for can't be shown. While a confirm, a clean or its result is up, the busy one shows at the top of that sheet, and goes with it:
 
 | Case | Sentence |
 |------|----------|
-| Busy | "Finish what Dustbunny is doing first, then choose the app in Finder again." |
+| Busy | "Dustbunny is busy, so nothing was added. Choose the app in Finder again after this." |
+| Not read in time | "That request couldn't be read. Wait half a minute, then choose the app in Finder again." |
 | Gone | "That app isn't there any more." |
+| Replaced while it was measured (an update) | "That app has just changed. Choose it in Finder again." |
 | Dustbunny | "Dustbunny can't uninstall itself. Quit it and drag it to the Trash in Finder." |
 | macOS's own | "That app is part of macOS, so it stays." |
 | Apple's, in an Applications folder, but not listed | "That app is from Apple, and Dustbunny doesn't uninstall it." |
@@ -141,14 +145,15 @@ Shown as the usual note at the top of the window. One sentence, for the first re
 | Some of several | "Some of those apps can't be uninstalled here." |
 | None of several, unless all are outside the Applications folders | "None of those apps can be uninstalled here." |
 
-While the apps chosen in Finder are on top, the line under the Uninstaller's title says so instead of its usual text:
+While the apps asked for in Finder are on top, the line under the Uninstaller's title says so instead of its usual text. Any program can send the request, so it never says that the person chose the app (`/deep-review`):
 
 | Case | Line |
 |------|------|
-| Being measured | "The app you chose in Finder is on top, being measured. Nothing moves until you confirm." |
-| Picked | "The app you chose in Finder is picked. Press Clean up next; nothing moves until you confirm." |
-| Some picked | "Some apps you chose in Finder are picked. Press Clean up next; nothing moves until you confirm." |
-| None picked (open, protected, or unpicked) | "The app you chose in Finder is on top, but not picked. Nothing moves until you confirm." |
+| Being measured | "The app on top is here for “Uninstall with Dustbunny”, being measured. Nothing moves until you confirm." |
+| Picked | "The app on top is picked, for “Uninstall with Dustbunny”. Want it gone? Press Clean up. Didn't ask for this? Untick it." |
+| Some picked | "Some of the apps on top are picked, for “Uninstall with Dustbunny”. Want them gone? Press Clean up. Didn't ask for this? Untick them." |
+| None picked (open, protected, or unpicked) | "The app on top is here for “Uninstall with Dustbunny”, but not picked. Nothing moves until you confirm." |
+| Hidden with "Never show this again" | "The app on top is hidden with “Never show this again”, so Clean up leaves it. You can change that in Settings." |
 
 Settings card "Uninstall from Finder", after "When you delete an app": "Right-click an app in Finder and choose “Uninstall with Dustbunny”. If you don't see it, look under Services in the same menu." Then "To turn it off: Keyboard Shortcuts, then Services.", and as the note "Dustbunny opens with the app picked, and nothing moves until you confirm. It works for the apps the Uninstaller lists." With a button "Keyboard settings", which opens that page (`x-apple.systempreferences:com.apple.Keyboard-Settings.extension`; the ID was read on macOS 27.2.1). No switch: macOS gives apps no way to read or change this one (`NSSetShowsServicesMenuItem` "has no effect").
 
@@ -184,7 +189,7 @@ N/A: one repo, no cask change. Releasing needs the maintainer's yes.
 | Other picks from Smart Scan | They stay, as when picking by hand; the confirm lists all |
 | App open | Shown on top, not picked; its row has Quit |
 | App macOS protects (App Store) | Shown on top, not picked; its row has Remove with password |
-| App hidden with "never show" | As when picked by hand today (see Out-of-scope) |
+| App hidden with "never show" | Shown on top, not picked, and the line says why: Clean up would leave it |
 | Several apps | All that are listed are shown and picked; one sentence for the rest |
 | Apps and other files together | macOS may not offer the item; anything not an app isn't matched |
 | Not an app, a web address, empty | Not a file URL: nothing happens but the window. A file: the "anything else" sentence |
@@ -196,12 +201,15 @@ N/A: one repo, no cask change. Releasing needs the maintainer's yes.
 | Dustbunny itself, a second copy too | Its sentence, by bundle ID as `listed` does |
 | In Downloads, on the Desktop, on another drive or a disk image | "Only … in your Applications folders" |
 | Two folders deep in Applications | Same sentence, as it isn't listed today either |
-| `~/Applications` or a subfolder is a link | The file number matches when the list has the app |
+| A subfolder is a link | The file number matches when the list has the app |
+| `~/Applications` is a link | The Uninstaller lists nothing there, as before this phase, and a request doesn't look there |
 | Gone before or while it's measured | In an Applications folder: "isn't there any more"; checked again before picking, and `Cleaner` checks again at the move |
 | Replaced by another app with the same name meanwhile | Another file number: listed again, then matched as the new app |
 | Two copies of one app | Exactly the one right-clicked |
 | On a dead network drive | Never looked at |
-| A program sending requests over and over | Shows and picks listed apps, nothing more; nothing moves without the confirm, which lists them |
+| A program sending requests over and over | Shows and picks listed apps, nothing more; nothing moves without the confirm, which lists them first. They're answered together, but the Uninstaller keeps opening while it lasts |
+| A program that promises its data and never hands it over | One second at most, then a sentence |
+| The app has another copy on a network drive | It counts as a copy, without a look |
 | Very long or misleading file name | Never shown |
 | Two copies of Dustbunny (a local build and the installed one) | Both offer the item and macOS chooses. Only on a developer's Mac |
 | Another user account | Has its own Dustbunny process and Finder; nothing shared |
@@ -247,6 +255,7 @@ Maintainer checks (a real Finder; pick any app, and stop before confirming):
 - **M6** The card's button opens Keyboard settings (the page, not the Services list itself); the item turned off under Keyboard Shortcuts → Services is gone from the menu
 - **M7** M1 on macOS 14, 15 or 26, if a Mac with one is at hand
 - **M8** Uninstall something small, leave the result open, and choose the item on another app: the busy sentence is at the top of the result, once, and readable
+- **M9** Without Full Disk Access, choose the item on an app that has a folder in `~/Library/Containers`: macOS asks nothing
 
 ### Assumptions (not verified)
 - That the item shows by default, and where, on any macOS version (M1, M7). Apple's page implies it and doesn't state it; nobody has seen it with this app.
@@ -284,6 +293,11 @@ All taken on the maintainer's standing answer of 2026-12-23 ("pick suggested sol
 | Telling what was chosen and what to press (`/deep-ux`) | A in the line under the title / B a note or box of its own / C a mark on the row / D leave it | **A.** First thing read, no new element, nothing moves. B pushes the list down; C doesn't say what to press |
 | The Apple sentence (`/deep-ux`) | A "That app is from Apple, and Dustbunny doesn't uninstall it." / B as it was | **A.** "uninstall that app from Apple" can be read as removing it from Apple |
 | The Settings card (`/deep-ux`) | A first how to use it, then how to turn it off / B as it was | **A.** Its first line told how to turn off something not yet explained |
+| A request another program sent, and "you chose in Finder" (`/deep-review`) | A say what the app is picked for, and to untick it if you didn't ask / B don't tick, only show / C leave it | **A.** True of both; B costs every honest request a click, and the confirm still stands between |
+| Data promised and never handed over (`/deep-review`) | A one second, then a sentence, and no reading for 30 seconds / B read after the handler returned / C leave it | **A.** B could find the pasteboard gone, which only a real Finder can show; C lets any program stop Dustbunny |
+| An app hidden with "Never show this again" (`/deep-review`) | A show it, not picked, and say why / B pick it and count it / C unhide it | **A.** B and C change what "never show" means everywhere |
+| What's inside a folder macOS asks about, without Full Disk Access (`/deep-review`) | A list it without a look, the move checks / B leave it out of the list / C look, as before | **A.** B would leave most sandboxed apps' data behind unsaid. The guard at the move is unchanged |
+| The order in the confirm (`/deep-review`) | A apps first, always / B only what a request picked | **A.** Apps weigh the most, and one order is simpler |
 | The card's button (`/deep-ux`) | A keep "Keyboard settings" / B "Show me", as its neighbours / C "Open Settings" | **A.** It names the page, like "Login Items settings" on the Login Items screen; "Show me" opens Dustbunny's own guide |
 
 ## Implementation notes
@@ -484,3 +498,71 @@ Left, for the maintainer or a later phase:
 3. **Polish, S:** with several apps, mark each row chosen in Finder; today only their place on top tells
 4. **Polish, S:** VoiceOver isn't told when the line changes or a note shows, here or on any screen
 5. **Polish, S:** the confirm says "1 of these are marked" for one app. Older than this phase
+
+## Review (deep-review, 2026-12-23)
+
+**Verdict:** ready for the maintainer's checks once the fixes are committed. No request could confirm, move, quit or untick anything; several could make Dustbunny read or wait where it shouldn't.
+
+### How
+- Range 2b8ab00..4770dc8. Two passes: one with this plan in hand, and an independent reviewer who got the range and the plan but no conclusions
+- `/code-review` (high) ran on the range with the first fixes in it: 7 findings, 6 right, 1 wrong
+- `/security-review` loaded everything back to phase 35 and `/simplify` wanted four agents, as in phase 26. Both were done by hand on the range
+- What a request can and can't do is in [SECURITY-AUDIT.md](SECURITY-AUDIT.md)
+
+### Requirements
+| R# | Where | Status |
+|----|-------|--------|
+| R1, R6 | `build-app.sh`, `FinderService.start` | in place; M1, M5 |
+| R2 | `uninstallFromFinder`, `UninstallerModel.ask`, `MonitorWindows.raiseMain` | tested; the window is M2, M3 |
+| R3, R4 | `FinderService.match`, `pickAsked` | tested |
+| R5 | `busyForFinder`, `noticeIsInSheet` | tested; M8 |
+| R7, R8 | the Settings card, README, FOR-AI-AGENTS, ROADMAP | in place; M6 |
+
+### Fixed
+All tests are in `FinderServiceTests`, and fail without the fix.
+
+| # | Finding | Test |
+|---|---------|------|
+| 1 | Without Full Disk Access, picking read inside another app's container | `testARequestReadsNoContainerWithoutFullDiskAccess`, `testWithFullDiskAccessAContainerIsLookedIn` |
+| 2 | The same for contacts and other guarded folders, for an app with their name | `testFoldersMacOSAsksAboutAreNotReadForAnAppNamedLikeThem` |
+| 3 | A linked `~/Applications` was looked through | `testALinkedApplicationsFolderIsNotFollowed` |
+| 4 | Another copy of the app was looked at on a network drive, on the main thread | `testACopyOnANetworkDriveCountsWithoutALook` |
+| 5 | Data promised and never handed over stopped Dustbunny | `testARequestThatHoldsItsDataBackDoesNotStopDustbunny`, `testAfterALateOneNothingIsReadForAWhile`, `testAFinishedReadDoesNotHideAStuckOne`, `testALateRequestIsSaid` |
+| 6 | Each request of a flood read the folders and measured on its own | `testAFloodOfRequestsIsAnsweredTogether` |
+| 7 | A second request ticked again what was just unticked | `testASecondRequestDoesNotUndoAnUntick` |
+| 8 | "The app you chose in Finder is picked. Press Clean up next", also of a request another program sent | `testTheScreenSaysWhatWasChosenInFinder` |
+| 9 | The same line for an app hidden with "Never show this again", which Clean up leaves | the same, `testAHiddenAppIsShownNotPicked` |
+| 10 | In a long confirm the app was below the fold | `testTheConfirmListsAppsFirst` |
+| 11 | "Finish what Dustbunny is doing first", over a confirm | reworded; `testEachRefusalHasItsSentence` checks only that each sentence is its own |
+| 12 | The busy sentence took the place of a note that matters | `testTheBusyNoteShowsInTheSheet` |
+| 13 | "That app isn't there any more" of one that was just updated | `testAnAppThatChangedMeanwhileIsNotPicked` |
+| 14 | A picked app that was opened since couldn't be unpicked | `testAPickedAppCanAlwaysBeUnpicked` |
+| 15 | Opened from its disk image first, the installed copy never had macOS read its services again | `testServicesAreRefreshedOncePerBuild` |
+| 16 | A request dropped for being late said nothing | `testALateRequestIsSaid` |
+| 17 | Test gaps: the sentence during a Put back; several apps when a clean starts | `testNothingIsPickedWhileBusy` |
+| 18 | "Resume here" and two lines of the plan were out of date | |
+
+Findings 1, 2 and 4 were there before this phase for a tick by hand, and are fixed for both.
+
+### Rejected or left
+- "Apps in a linked `~/Applications` are refused though they're listed": wrong, the Uninstaller lists nothing there. Tried; it led to finding 3
+- An app picked while the person types another name in the search: the line says it's picked, and the confirm lists it
+- A request brings an open confirm to the front, where Return means Move to Trash: any program can do that by opening Dustbunny, and only what that confirm lists goes
+- A flood keeps opening the Uninstaller: the same
+- A pick stays when the person leaves the Uninstaller, as one made by hand; the confirm lists it first
+
+### Checks
+| Check | Result |
+|-------|--------|
+| `swift build --build-tests`, from scratch in a folder of its own | no warnings |
+| DustbunnyCoreTests | 267, 5 skipped, 0 failures, twice |
+| MonitorTests | 341 (50 in FinderServiceTests, 14 new), 0 failures, twice |
+| HelperTests | 62, 1 skipped, 0 failures, twice |
+| Deliberate breaks | 42 tried, all caught in the end; 4 were missed at first, and their tests are stricter now |
+| Pictures | the line at the smallest size (two lines, as the usual text) and the confirm with 41 items, dark only; not in the repo |
+
+### Not verified
+- Whether macOS really asks when a container is read (M9): the tests show what is read
+- A stuck promise through a real service request: tried with two small programs on a pasteboard of their own
+- Whether macOS asks when Dustbunny checks that another copy, on a local drive or in Documents, is still there. It only asks for its existence, and did so before this phase
+- M0 to M9

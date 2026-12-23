@@ -1,5 +1,6 @@
 import XCTest
 import SwiftUI
+import os
 @testable import DustbunnyCore
 @testable import Dustbunny
 
@@ -272,7 +273,7 @@ final class FinderServiceTests: XCTestCase {
         let outside = ["A", "B"].map { root.appendingPathComponent("Documents/\($0).app") }
         XCTAssertEqual(match(outside).refusal, .elsewhere, "this one fits several too")
 
-        let all: [Refusal] = [.busy, .gone, .dustbunny, .macOS, .apple, .elsewhere, .someOfThem, .noneOfThem]
+        let all: [Refusal] = [.busy, .late, .gone, .changed, .dustbunny, .macOS, .apple, .elsewhere, .someOfThem, .noneOfThem]
         XCTAssertEqual(Set(all.map(\.sentence)).count, all.count)
         XCTAssertFalse(all.contains { $0.sentence.contains("Asked Name") })
     }
@@ -415,7 +416,7 @@ final class FinderServiceTests: XCTestCase {
         }
         await ask(app)
         XCTAssertEqual(model.selected, [])
-        XCTAssertEqual(model.notice, Refusal.gone.sentence)
+        XCTAssertEqual(model.notice, Refusal.changed.sentence, "it is there, as an update leaves it")
     }
 
     // MARK: busy (R5)
@@ -448,11 +449,13 @@ final class FinderServiceTests: XCTestCase {
         // An empty session: nothing is put back, but Put back is under way when the request comes in.
         let session = CleanupSession(id: UUID(), date: Date(), records: [], failures: [], restored: false)
         let putBack = Task { await model.restore(session) }
-        let request = Task { await ask(app) }
+        var said: String?
+        let request = Task { await ask(app); said = model.notice }
         await putBack.value
         await request.value
         XCTAssertEqual(model.selected, [], "a Put back")
         XCTAssertEqual(model.screen, .home, "a Put back: the screen stays")
+        XCTAssertEqual(said, Refusal.busy.sentence, "a Put back")
         model.notice = nil
 
         // One that starts while the apps are listed.
@@ -465,14 +468,15 @@ final class FinderServiceTests: XCTestCase {
         model.notice = nil
 
         // One that starts while the app is being measured.
+        let other = try make(apps.appendingPathComponent("Other.app"), id("other"))
         whenAsked { self.model.showConfirm = true }
-        await ask(app)
+        await ask(app, other)
         XCTAssertEqual(model.selected, [])
         XCTAssertEqual(model.notice, Refusal.busy.sentence)
         XCTAssertTrue(model.uninstaller.measured, "the list is measured all the same")
         model.showConfirm = false
-        await ask(app)
-        XCTAssertEqual(model.selected, [app.path], "and once that's over, it works")
+        await ask(app, other)
+        XCTAssertEqual(model.selected, [app.path, other.path], "and once that's over, it works")
     }
 
     /// A confirm or a result covers the window's note, so the answer to a request shows in the sheet. Nothing else does.
@@ -489,8 +493,220 @@ final class FinderServiceTests: XCTestCase {
         model.showConfirm = true
         model.notice = "Something else."
         XCTAssertFalse(model.noticeIsInSheet)
+        // A request doesn't take the place of a note that waits under the sheet.
+        await ask(app)
+        XCTAssertEqual(model.notice, "Something else.")
         model.showConfirm = false
         XCTAssertEqual(model.notice, "Something else.")
+    }
+
+    // MARK: what another program could do with it (review, 2026-12-23)
+
+    /// A program can promise the data and never hand it over. Reading waits for that, so it mustn't hold up Dustbunny.
+    func testARequestThatHoldsItsDataBackDoesNotStopDustbunny() async throws {
+        let handOver = DispatchSemaphore(value: 0), reads = OSAllocatedUnfairLock(initialState: 0)
+        var asked = 0, raised = 0, late = 0
+        let provider = FinderService(raise: { raised += 1 }, ask: { _ in asked += 1 }, late: { late += 1 }, read: { _ in
+            if reads.withLock({ $0 += 1; return $0 }) == 1 { _ = handOver.wait(timeout: .now() + 20) }
+            return [.path("/Applications/A.app")]
+        }, wait: 0.2, pause: 0.5)
+        var error: NSString = ""
+        let start = Date()
+        func request() { provider.uninstallApp(self.pasteboard([]), userData: "", error: &error) }
+        request()
+        request()
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+        try await Task.sleep(for: .milliseconds(600))
+        request()
+        XCTAssertEqual(reads.withLock { $0 }, 1, "none is read while one is stuck")
+        XCTAssertEqual(raised, 3)
+        XCTAssertEqual(asked, 0)
+        XCTAssertEqual(late, 3, "said each time")
+        handOver.signal()
+        for _ in 0..<200 where asked == 0 { try await Task.sleep(for: .milliseconds(10)); request() }
+        XCTAssertEqual(asked, 1, "and then requests work again")
+    }
+
+    /// A read that's done never ends the wait for a later one that's stuck.
+    func testAFinishedReadDoesNotHideAStuckOne() async throws {
+        let handOver = DispatchSemaphore(value: 0), reads = OSAllocatedUnfairLock(initialState: 0)
+        let provider = FinderService(raise: {}, ask: { _ in }, read: { _ in
+            if reads.withLock({ $0 += 1; return $0 }) > 1 { _ = handOver.wait(timeout: .now() + 20) }
+            return []
+        }, wait: 0.2, pause: 0)
+        var error: NSString = ""
+        // The first one's own end comes in once this gives way, with the second stuck.
+        for _ in 0..<2 { provider.uninstallApp(pasteboard([]), userData: "", error: &error) }
+        try await Task.sleep(for: .milliseconds(100))
+        provider.uninstallApp(pasteboard([]), userData: "", error: &error)
+        XCTAssertEqual(reads.withLock { $0 }, 2)
+        for _ in 0..<3 { handOver.signal() }
+    }
+
+    func testALateRequestIsSaid() {
+        model.requestCameLate()
+        XCTAssertEqual(model.notice, Refusal.late.sentence)
+        model.notice = "Something else."
+        model.requestCameLate()
+        XCTAssertEqual(model.notice, "Something else.")
+    }
+
+    /// One that hands its data over a little late, again and again, could take a second each time.
+    func testAfterALateOneNothingIsReadForAWhile() async throws {
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        let provider = FinderService(raise: {}, ask: { _ in XCTFail("too late") }, read: { _ in
+            reads.withLock { $0 += 1 }
+            Thread.sleep(forTimeInterval: 0.3)
+            return [.path("/Applications/A.app")]
+        }, wait: 0.1, pause: 60)
+        var error: NSString = ""
+        provider.uninstallApp(pasteboard([]), userData: "", error: &error)
+        try await Task.sleep(for: .milliseconds(600))
+        provider.uninstallApp(pasteboard([]), userData: "", error: &error)
+        XCTAssertEqual(reads.withLock { $0 }, 1)
+    }
+
+    /// Without Full Disk Access macOS asks when another app's container is read, so a request must not make Dustbunny
+    /// read one: neither to measure it nor for the guard's look for a media library. A folder without read permission
+    /// would hide the difference, so the library shows whether it was looked in.
+    func testARequestReadsNoContainerWithoutFullDiskAccess() async throws {
+        let own = PathGuard(home: home, applicationFolders: folders)
+        model = AppModel(store: HistoryStore(directory: root.appendingPathComponent("history")), pathGuard: own, access: access(false))
+        let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
+        let container = home.appendingPathComponent("Library/Containers/\(id("notes"))")
+        let support = home.appendingPathComponent("Library/Application Support/\(id("notes"))")
+        for d in [container, support] {
+            try FileManager.default.createDirectory(at: d.appendingPathComponent("Data/Own.photoslibrary"), withIntermediateDirectories: true)
+        }
+        await model.uninstallFromFinder([.path(app.path)], folders: folders, home: home, openNow: { [] })
+        XCTAssertEqual(model.selected, [app.path])
+        XCTAssertEqual(Set(model.extra.map(\.id)), [app.path, container.path], "listed without a look; the other folder was looked in")
+        XCTAssertNotNil(model.trashRefusal(container), "at the move it is looked in, and stays")
+    }
+
+    /// What this Mac would say of Full Disk Access, without asking it.
+    func access(_ full: Bool) -> SystemAccess {
+        SystemAccess(system: .init(read: { .init(fullDiskAccess: full) }, fullDiskAccess: { full }, setLogin: { _ in }, askNotifications: {},
+                                   askFinder: {}, guide: { _ in }, onPermissionChange: { _ in }))
+    }
+
+    func testWithFullDiskAccessAContainerIsLookedIn() async throws {
+        model = AppModel(store: HistoryStore(directory: root.appendingPathComponent("history")),
+                         pathGuard: PathGuard(home: home, applicationFolders: folders), access: access(true))
+        let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
+        let container = home.appendingPathComponent("Library/Containers/\(id("notes"))")
+        try FileManager.default.createDirectory(at: container.appendingPathComponent("Data/Own.photoslibrary"), withIntermediateDirectories: true)
+        await model.uninstallFromFinder([.path(app.path)], folders: folders, home: home, openNow: { [] })
+        XCTAssertEqual(Set(model.extra.map(\.id)), [app.path])
+    }
+
+    /// An app can be named like a folder of the person's own that macOS asks about.
+    func testFoldersMacOSAsksAboutAreNotReadForAnAppNamedLikeThem() async throws {
+        let u = model.uninstaller
+        for name in ["AddressBook", "Knowledge"] {
+            let app = try make(homeApps.appendingPathComponent("\(name).app"), id(name))
+            let folder = home.appendingPathComponent("Library/Application Support/\(name)")
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent("Own.photoslibrary"), withIntermediateDirectories: true)
+            try Data(count: 5000).write(to: folder.appendingPathComponent("f"))
+            await u.list(folders: folders)
+            await u.measure(try XCTUnwrap(u.apps.first { $0.id == app.path }), home: home, fullDiskAccess: false)
+            XCTAssertEqual(u.traces[app.path]?.map(\.url.path), [folder.path])
+            XCTAssertNil(u.sizes[folder.path], name)
+            XCTAssertTrue(AppModel.asksFirst(folder))
+        }
+        XCTAssertFalse(AppModel.asksFirst(home.appendingPathComponent("Library/Application Support/Knowledge Base")))
+    }
+
+    /// The person's own Applications folder can be a link, to Documents or a drive that no longer answers. The Uninstaller
+    /// lists nothing through it, and a request doesn't look there either, by path or by number.
+    func testALinkedApplicationsFolderIsNotFollowed() throws {
+        let documents = root.appendingPathComponent("Documents")
+        let app = try make(documents.appendingPathComponent("A.app"), id("a"))
+        try FileManager.default.removeItem(at: homeApps)
+        _ = try link(homeApps, to: documents.path)
+        let installed = AppTraces.installedApps(in: folders)
+        XCTAssertEqual(installed, [])
+        for asked in [.path(homeApps.path + "/A.app"), try XCTUnwrap(sent([try byNumber(app)]).first)] {
+            var seen: [String] = []
+            let m = FinderService.match([asked], installed: installed, folders: folders, look: { seen.append($0); return FinderService.Look.at($0) })
+            XCTAssertEqual(m.refusal, .elsewhere)
+            XCTAssertEqual(seen, [])
+        }
+    }
+
+    /// Picking asks whether there's another copy of the app. One on a network drive is never looked at: the drive may no
+    /// longer answer.
+    func testACopyOnANetworkDriveCountsWithoutALook() {
+        let app = URL(fileURLWithPath: "/Applications/Real.app")
+        var seen: [String] = []
+        func other(_ places: String..., there: Bool = true) -> Bool {
+            LeftoverWatcher.isAnotherCopy(places, of: app, drives: ["/", "/Volumes/Office", "/private/share"],
+                                                 look: { seen.append($0); return there ? $0 : nil })
+        }
+        XCTAssertTrue(other("/Volumes/Office/Real.app"))
+        XCTAssertTrue(other("/private/share/Apps/Real.app"))
+        XCTAssertFalse(other("/Volumes/Office/.Trashes/501/Real.app"))
+        XCTAssertFalse(other(app.path), "itself")
+        XCTAssertEqual(seen, [])
+        XCTAssertTrue(other("/Users/someone/Real.app"))
+        XCTAssertFalse(other("/Users/someone/Real.app", there: false), "gone")
+        XCTAssertFalse(other("/Volumes/Office 2/Real.app", there: false), "a drive that isn't there")
+        XCTAssertEqual(seen, ["/Users/someone/Real.app", "/Users/someone/Real.app", "/Volumes/Office 2/Real.app"])
+        let real = root.appendingPathComponent("Real.app")
+        XCTAssertFalse(LeftoverWatcher.isAnotherCopy([root.path + "/Gone/Real.app"], of: real, drives: [root.path], look: { _ in nil }), "looked at on its own drive")
+    }
+
+    /// Sent over and over, requests are answered together, and an app that's being measured isn't measured again.
+    func testAFloodOfRequestsIsAnsweredTogether() async throws {
+        let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
+        let flood = (0..<200).map { i in Task { await ask(app, apps.appendingPathComponent("Gone \(i).app")) } }
+        for task in flood { await task.value }
+        XCTAssertEqual(model.selected, [app.path])
+        XCTAssertLessThan(model.uninstaller.askedCount, 10, "answered one by one")
+        await ask(app)
+        XCTAssertEqual(model.uninstaller.asked, [app.path], "and the next one is answered")
+    }
+
+    /// Asked for twice while it's measured, then unpicked as soon as the first is done: the second doesn't pick it again.
+    func testASecondRequestDoesNotUndoAnUntick() async throws {
+        let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
+        var second: Task<Void, Never>?
+        whenAsked { second = Task { await self.ask(app) } }
+        var unticked = false
+        withObservationTracking { _ = model.selected } onChange: {
+            MainActor.assumeIsolated { _ = Task { unticked = true; self.model.unpick([app.path], in: .uninstall) } }
+        }
+        await ask(app)
+        await second?.value
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(unticked)
+        XCTAssertEqual(model.selected, [])
+    }
+
+    /// Clean up leaves an app hidden with "Never show this again", so a tick on it would promise what doesn't happen.
+    func testAHiddenAppIsShownNotPicked() async throws {
+        let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
+        let before = model.ignored
+        defer { model.ignored = before }
+        model.ignored.insert(app.path)
+        await ask(app)
+        XCTAssertEqual(model.uninstaller.asked, [app.path])
+        XCTAssertEqual(model.selected, [])
+    }
+
+    /// The confirm's list scrolls: an app a request added must not be under hundreds of a scan's finds.
+    func testTheConfirmListsAppsFirst() {
+        XCTAssertEqual(ConfirmSheet.order.prefix(2), [.uninstall, .apps])
+        XCTAssertEqual(ConfirmSheet.order.count, Area.allCases.count)
+        XCTAssertEqual(Set(ConfirmSheet.order), Set(Area.allCases))
+    }
+
+    /// An app picked and then opened: macOS may not say it opened, so the pick stays, and it must be possible to undo it.
+    func testAPickedAppCanAlwaysBeUnpicked() {
+        XCTAssertFalse(UninstallerModel.tickIsOff(picked: true, measured: true, open: true))
+        XCTAssertTrue(UninstallerModel.tickIsOff(picked: false, measured: true, open: true))
+        XCTAssertTrue(UninstallerModel.tickIsOff(picked: false, measured: false, open: false))
+        XCTAssertFalse(UninstallerModel.tickIsOff(picked: false, measured: true, open: false))
     }
 
     // MARK: the list (R2)
@@ -528,20 +744,27 @@ final class FinderServiceTests: XCTestCase {
         u.apps = ["Ant", "Bee", "Cat"].map { InstalledApp(url: URL(fileURLWithPath: "/Applications/\($0).app"), name: $0, bundleID: $0, version: nil) }
         let ant = u.apps[0], bee = u.apps[1], cat = u.apps[2]
         for a in u.apps { u.sizes[a.id] = 1; u.traces[a.id] = [] }
-        XCTAssertNil(u.askedLine(selected: [cat.id]), "nothing asked for")
+        func line(_ selected: [InstalledApp], hidden: [InstalledApp] = []) -> String? {
+            u.askedLine(selected: Set(selected.map(\.id)), hidden: Set(hidden.map(\.id)))
+        }
+        XCTAssertNil(line([cat]), "nothing asked for")
         u.measureAgain(ant)
         u.ask(for: [ant])
-        XCTAssertEqual(u.askedLine(selected: [cat.id]), "The app you chose in Finder is on top, being measured. Nothing moves until you confirm.")
+        XCTAssertEqual(line([cat]), "The app on top is here for “Uninstall with Dustbunny”, being measured. Nothing moves until you confirm.")
         u.traces[ant.id] = []
-        XCTAssertEqual(u.askedLine(selected: [cat.id]), "The app you chose in Finder is on top, but not picked. Nothing moves until you confirm.")
-        XCTAssertEqual(u.askedLine(selected: [ant.id]), "The app you chose in Finder is picked. Press Clean up next; nothing moves until you confirm.")
+        XCTAssertEqual(line([cat]), "The app on top is here for “Uninstall with Dustbunny”, but not picked. Nothing moves until you confirm.")
+        XCTAssertEqual(line([ant]), "The app on top is picked, for “Uninstall with Dustbunny”. Want it gone? Press Clean up. Didn't ask for this? Untick it.")
+        // Clean up leaves an app hidden with "Never show this again", so it isn't said to go.
+        XCTAssertEqual(line([ant], hidden: [ant]), "The app on top is hidden with “Never show this again”, so Clean up leaves it. You can change that in Settings.")
         u.ask(for: [bee])
-        XCTAssertEqual(u.askedLine(selected: [ant.id]), "Some apps you chose in Finder are picked. Press Clean up next; nothing moves until you confirm.")
-        XCTAssertEqual(u.askedLine(selected: [ant.id, bee.id]), "The apps you chose in Finder are picked. Press Clean up next; nothing moves until you confirm.")
-        XCTAssertEqual(u.askedLine(selected: []), "The apps you chose in Finder are on top, but not picked. Nothing moves until you confirm.")
+        XCTAssertEqual(line([ant]), "Some of the apps on top are picked, for “Uninstall with Dustbunny”. Want them gone? Press Clean up. Didn't ask for this? Untick them.")
+        XCTAssertEqual(line([ant, bee], hidden: [ant]), line([bee]), "one of them hidden: only some go")
+        XCTAssertEqual(line([ant, bee]), "The apps on top are picked, for “Uninstall with Dustbunny”. Want them gone? Press Clean up. Didn't ask for this? Untick them.")
+        XCTAssertEqual(line([]), "The apps on top are here for “Uninstall with Dustbunny”, but not picked. Nothing moves until you confirm.")
+        XCTAssertEqual(line([ant, bee], hidden: [ant, bee]), "The apps on top are hidden with “Never show this again”, so Clean up leaves them. You can change that in Settings.")
         // Uninstalled since: the usual line is back.
         u.removeTrashed([ant.id, bee.id])
-        XCTAssertNil(u.askedLine(selected: []))
+        XCTAssertNil(line([]))
     }
 
     /// The Uninstaller with made-up apps, in a window that is never shown. Nothing in it looks at the disk's apps.
@@ -794,7 +1017,12 @@ final class FinderServiceTests: XCTestCase {
     func testServicesAreRefreshedOncePerBuild() throws {
         let d = try temporaryDefaults()
         var times = 0
-        for build in ["1", "1", "2", "2"] { FinderService.refreshOnce(build: build, defaults: d) { times += 1 } }
+        func start(_ build: String, _ path: String) { FinderService.refreshOnce(build: build, at: path, defaults: d) { times += 1 } }
+        for build in ["1", "1", "2", "2"] { start(build, "/Applications/Dustbunny.app") }
         XCTAssertEqual(times, 2)
+        // Opened from its disk image first, then copied to Applications.
+        start("3", "/Volumes/Dustbunny/Dustbunny.app")
+        for _ in 0..<2 { start("3", "/Applications/Dustbunny.app") }
+        XCTAssertEqual(times, 4)
     }
 }

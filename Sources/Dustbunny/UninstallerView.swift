@@ -94,14 +94,14 @@ final class UninstallerModel {
         measured = true
     }
 
-    /// Without Full Disk Access, measuring other apps' containers makes macOS ask, so their size stays unknown.
+    /// Without Full Disk Access, measuring other apps' containers makes macOS ask, and so do your contacts, which an app
+    /// named AddressBook would point at: the size of those stays unknown.
     func measure(_ app: InstalledApp, home: URL, fullDiskAccess: Bool) async {
         toMeasure.remove(app.id)
         let (size, used, tr, traceSizes) = await Task.detached(priority: .utility) {
             let tr = AppTraces.traces(of: app, home: home)
             let ts = Dictionary(tr.compactMap { t -> (String, Int64)? in
-                let place = t.url.deletingLastPathComponent().lastPathComponent
-                if !fullDiskAccess && (place == "Containers" || place == "Group Containers") { return nil }
+                if !fullDiskAccess && AppModel.asksFirst(t.url) { return nil }
                 return (t.url.path, DiskSize.allocated(t.url))
             }, uniquingKeysWith: { a, _ in a })
             let used = NSMetadataItem(url: app.url)?.value(forAttribute: "kMDItemLastUsedDate") as? Date
@@ -125,18 +125,26 @@ final class UninstallerModel {
         if !asked.isEmpty { asked = [] }
     }
 
-    /// What the screen says instead of its usual line while apps chosen in Finder are on top: that they are, and what
-    /// to press.
-    func askedLine(selected: Set<String>) -> String? {
+    /// What the screen says instead of its usual line while apps asked for in Finder are on top: that they are, and what
+    /// to press. Any program can send the request, so it never says that the person chose them, and says how to undo it.
+    /// `hidden` are the apps hidden with "Never show this again": Clean up leaves those, ticked or not.
+    func askedLine(selected: Set<String>, hidden: Set<String>) -> String? {
         let rows = apps.filter { asked.contains($0.id) }
         guard !rows.isEmpty else { return nil }
-        let picked = rows.filter { selected.contains($0.id) }.count
-        let one = rows.count == 1, them = one ? "The app you chose in Finder is" : "The apps you chose in Finder are"
-        if rows.contains(where: { traces[$0.id] == nil }) { return "\(them) on top, being measured. Nothing moves until you confirm." }
-        if picked == 0 { return "\(them) on top, but not picked. Nothing moves until you confirm." }
-        return (picked == rows.count ? "\(them) picked." : "Some apps you chose in Finder are picked.")
-            + " Press Clean up next; nothing moves until you confirm."
+        let one = rows.count == 1, them = one ? "The app on top is" : "The apps on top are"
+        let calm = "Nothing moves until you confirm."
+        if rows.allSatisfy({ hidden.contains($0.id) }) {
+            return "\(them) hidden with “Never show this again”, so Clean up leaves \(one ? "it" : "them"). You can change that in Settings."
+        }
+        if rows.contains(where: { traces[$0.id] == nil }) { return "\(them) here for “Uninstall with Dustbunny”, being measured. \(calm)" }
+        let picked = rows.filter { selected.contains($0.id) && !hidden.contains($0.id) }.count
+        if picked == 0 { return "\(them) here for “Uninstall with Dustbunny”, but not picked. \(calm)" }
+        return (picked == rows.count ? "\(them) picked" : "Some of the apps on top are picked")
+            + ", for “Uninstall with Dustbunny”. Want \(one ? "it" : "them") gone? Press Clean up. Didn't ask for this? Untick \(one ? "it" : "them")."
     }
+
+    /// Whether an app's tick is off: until it's measured, or while it's open. One that's picked can always be unpicked.
+    nonisolated static func tickIsOff(picked: Bool, measured: Bool, open: Bool) -> Bool { !measured || (open && !picked) }
 
     enum Sort: String, CaseIterable { case size = "Size", name = "Name", used = "Last opened" }
 
@@ -182,7 +190,7 @@ struct UninstallerView: View {
         VStack(alignment: .leading, spacing: 16) {
             ScreenHeader(screen: .uninstaller,
                          subtitle: "Remove an app and, if you like, the files it keeps around your Mac. Everything goes to the Trash.",
-                         instead: u.askedLine(selected: model.selected)) {
+                         instead: u.askedLine(selected: model.selected, hidden: model.ignored)) {
                 if u.measured {
                     Button("Look again") { u.load(folders: model.applicationFolders, home: model.home, fullDiskAccess: model.hasFullDiskAccess) }
                         .buttonStyle(SoftButtonStyle())
@@ -253,7 +261,8 @@ struct AppRow: View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
                 PickButton(picked: picked, name: app.name, tint: Theme.sky, size: 20,
-                           locked: protected ? ProtectedNote.lockHelp : nil, disabled: traces == nil || blocked) {
+                           locked: protected ? ProtectedNote.lockHelp : nil,
+                           disabled: UninstallerModel.tickIsOff(picked: picked, measured: traces != nil, open: blocked)) {
                     if let traces { model.toggleUninstall(app, traces: traces) }
                 }
 

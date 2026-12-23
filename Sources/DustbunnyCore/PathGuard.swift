@@ -169,12 +169,14 @@ public struct PathGuard: Sendable {
     }
 
     /// Throws unless `url` is safe to move to the Trash. Returns the resolved URL to act on.
+    /// `lookingInside` false leaves out the one check that reads what's in a folder: only for listing one macOS would
+    /// ask about, never for a move.
     @discardableResult
-    public func check(_ url: URL) throws -> URL {
+    public func check(_ url: URL, lookingInside: Bool = true) throws -> URL {
         // Gone is gone, whatever folder it was in (the temp folder may be gone with it): "already gone", not refused.
         guard Cleaner.fileID(url.standardizedFileURL.path) != nil else { throw GuardError.missing }
         try checkTempSpelling(url)
-        return try verdict(PathGuard.resolveParent(url), destination: false)
+        return try verdict(PathGuard.resolveParent(url), destination: false, lookingInside: lookingInside)
     }
 
     /// Throws unless something may be put back at `url`, which doesn't need to exist yet.
@@ -194,7 +196,7 @@ public struct PathGuard: Sendable {
         }
     }
 
-    private func verdict(_ r: URL, destination: Bool) throws -> URL {
+    private func verdict(_ r: URL, destination: Bool, lookingInside: Bool = true) throws -> URL {
         let p = r.path
         let temp = tempFolder(containing: p)
         guard temp != nil || allowedRoots.contains(where: { PathGuard.isInside(p, $0.path) }) else {
@@ -256,7 +258,7 @@ public struct PathGuard: Sendable {
             throw GuardError.protectedFolder("it's a media library; clean it from inside its app")
         }
         // A folder that holds a media library would take the library with it.
-        if !destination, PathGuard.holdsMediaLibrary(r) {
+        if !destination, lookingInside, PathGuard.holdsMediaLibrary(r) {
             throw GuardError.protectedFolder("a media library is inside it; clean that from inside its app")
         }
         return r

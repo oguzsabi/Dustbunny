@@ -11,22 +11,67 @@ final class FinderService: NSObject {
 
     private let raise: () -> Void
     private let ask: ([Asked]) -> Void
+    private let late: () -> Void
+    private let read: @Sendable (NSPasteboard) -> [Asked]
+    private let wait: TimeInterval, pause: TimeInterval
+    /// Nothing is read before this, nor while an earlier read still waits for its data.
+    private var readAgain = Date.distantPast
+    /// Counts the reads, so a finished one never ends the wait for a later one.
+    private var reads = 0
+    private var reading: Int?
 
-    /// `raise` brings the main window forward, `ask` gets the locations; tests give their own.
-    init(raise: @escaping () -> Void, ask: @escaping ([Asked]) -> Void) {
+    /// `raise` brings the main window forward, `ask` gets the locations, `late` says that they couldn't be read; tests
+    /// give their own, and their own `read`, how long it may take (`wait`) and how long nothing is read after one that
+    /// took longer (`pause`).
+    init(raise: @escaping () -> Void, ask: @escaping ([Asked]) -> Void, late: @escaping () -> Void = {},
+         read: @escaping @Sendable (NSPasteboard) -> [Asked] = { FinderService.files(on: $0) },
+         wait: TimeInterval = 1, pause: TimeInterval = 30) {
         self.raise = raise
         self.ask = ask
+        self.late = late
+        self.read = read
+        self.wait = wait
+        self.pause = pause
     }
 
     /// The one macOS calls. Finder waits for this to return, so the work is left to a task.
     static let shared = FinderService(raise: { Task { await MonitorWindows.raiseMain() } },
-                                      ask: { asked in Task { await AppModel.shared?.uninstallFromFinder(asked) } })
+                                      ask: { asked in Task { await AppModel.shared?.uninstallFromFinder(asked) } },
+                                      late: { Task { @MainActor in AppModel.shared?.requestCameLate() } })
 
     /// The service itself: `NSMessage` in Info.plist names this method.
     @objc func uninstallApp(_ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
-        let asked = FinderService.files(on: pasteboard)
+        let asked = readInTime(pasteboard)
         raise()
+        guard let asked else { return late() }
         if !asked.isEmpty { ask(asked) }
+    }
+
+    private final class Answer: @unchecked Sendable { var asked: [Asked] = [] }
+
+    /// What's asked for, or nil if that takes too long. A program can promise the data and never hand it over, and
+    /// reading waits for it: here that would stop Dustbunny, so it's read on a thread of its own.
+    private func readInTime(_ pasteboard: NSPasteboard) -> [Asked]? {
+        guard reading == nil, Date() >= readAgain else { return nil }
+        reads += 1
+        reading = reads
+        let this = reads
+        let answer = Answer(), done = DispatchSemaphore(value: 0), read = read
+        nonisolated(unsafe) let pasteboard = pasteboard
+        let thread = Thread {
+            answer.asked = read(pasteboard)
+            done.signal()
+            Task { @MainActor in if self.reading == this { self.reading = nil } }
+        }
+        // As the main thread, which waits for it.
+        thread.qualityOfService = .userInteractive
+        thread.start()
+        guard done.wait(timeout: .now() + wait) == .success else {
+            readAgain = Date().addingTimeInterval(pause)
+            return nil
+        }
+        reading = nil
+        return answer.asked
     }
 
     /// Where a request says a file is. Finder can name it by its number instead of its path
@@ -73,12 +118,15 @@ final class FinderService: NSObject {
 
     /// Why an app that was asked for can't be shown.
     enum Refusal: Equatable, Sendable {
-        case busy, gone, dustbunny, macOS, apple, elsewhere, someOfThem, noneOfThem
+        case busy, late, gone, changed, dustbunny, macOS, apple, elsewhere, someOfThem, noneOfThem
 
         var sentence: String {
             switch self {
-            case .busy: "Finish what Dustbunny is doing first, then choose the app in Finder again."
+            // Over a confirm this mustn't read as a reason to go on with it.
+            case .busy: "Dustbunny is busy, so nothing was added. Choose the app in Finder again after this."
+            case .late: "That request couldn't be read. Wait half a minute, then choose the app in Finder again."
             case .gone: "That app isn't there any more."
+            case .changed: "That app has just changed. Choose it in Finder again."
             case .dustbunny: "Dustbunny can't uninstall itself. Quit it and drag it to the Trash in Finder."
             case .macOS: "That app is part of macOS, so it stays."
             case .apple: "That app is from Apple, and Dustbunny doesn't uninstall it."
@@ -102,6 +150,8 @@ final class FinderService: NSObject {
     /// spelling. Off the main thread: a folder can be on a slow drive. `look` is `lstat`; tests record it.
     nonisolated static func match(_ asked: [Asked], installed: [InstalledApp], folders: [URL],
                                   look: (String) -> Look? = { Look.at($0) }) -> Match {
+        // `~/Applications` can be a link, to Documents or a drive that no longer answers. The Uninstaller lists nothing there.
+        let folders = folders.filter { Look.at($0.path)?.isLink != true }
         let known = Dictionary(installed.compactMap { app in look(app.url.path).map { ($0, app) } },
                                uniquingKeysWith: { a, _ in a })
         var out = Match(), refusals: [Refusal] = []
@@ -205,11 +255,13 @@ final class FinderService: NSObject {
 
     // MARK: After an update
 
-    /// The build that last had macOS read its services again.
+    /// The build that last had macOS read its services again, and where it was: opened from its disk image first, the copy
+    /// in Applications has to ask too.
     nonisolated static let refreshedBuildKey = "servicesRefreshedBuild"
 
     /// macOS builds its list of services at login, so after an install or an update it's asked once to look again.
-    static func refreshOnce(build: String, defaults: UserDefaults, refresh: () -> Void) {
+    static func refreshOnce(build: String, at path: String, defaults: UserDefaults, refresh: () -> Void) {
+        let build = "\(build) \(path)"
         guard defaults.string(forKey: refreshedBuildKey) != build else { return }
         refresh()
         defaults.set(build, forKey: refreshedBuildKey)
@@ -220,7 +272,8 @@ final class FinderService: NSObject {
     static func start() {
         guard Bundle.main.bundleURL.pathExtension == "app" else { return }
         NSApp.servicesProvider = shared
-        refreshOnce(build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "", defaults: .standard) {
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        refreshOnce(build: build, at: Bundle.main.bundlePath, defaults: .standard) {
             NSUpdateDynamicServices()
         }
     }

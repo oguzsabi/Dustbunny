@@ -21,6 +21,9 @@ struct CleanFlowSheet: View {
 }
 
 struct ConfirmSheet: View {
+    /// Apps first: one that another program asked for (`FinderService`) must not be below the fold under a scan's finds.
+    static let order: [Area] = [.uninstall, .apps] + Area.allCases.filter { ![.uninstall, .apps].contains($0) }
+
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
 
@@ -38,7 +41,7 @@ struct ConfirmSheet: View {
 
             SheetScroll(maxHeight: 220) {
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Area.allCases) { area in
+                    ForEach(ConfirmSheet.order) { area in
                         let list = picked.filter { $0.area == area }
                         if !list.isEmpty {
                             HStack {
