@@ -1,0 +1,259 @@
+# Phase 29: "Uninstall with Dustbunny" in Finder
+
+## Resume here
+- Stage: `/deep-plan`, done (2026-12-23)
+- Next: implement, in the order below. R1 stays open until the maintainer checks M1 (the item shows on an app's right-click menu without turning it on); M0 can be checked today, without a build. If M1 fails, see "If the check fails"
+- Open questions: none (every choice took the recommended option, see Decisions)
+- Working tree: v2 at 93d5908; this plan changed only this file
+
+## Flow
+| Step | Status | Round | Outcome |
+|------|--------|-------|---------|
+| `/deep-plan` | done | 1 | a macOS service instead of a Finder extension; no open questions; M0 and M1 need a person |
+
+## Plan
+
+### Sources reviewed
+- ROADMAP.md: ground rules, phases 28, 29, 34 to 38, Status log up to phase 26; AGENTS.md hard rules; RELEASING.md; PHASE-35-ROOT-HELPER.md (updates and the approval); PHASE-26-SCHEDULED-SCAN.md (window opening, busy rule)
+- Code at 93d5908: `UninstallerView.swift`, `AppModel.swift`, `DustbunnyApp.swift`, `LeftoverWatcher.swift` (`openMain`), `MonitorComponents.swift` (`MonitorWindows`), `MonitorScenes.swift`, `ScheduledScan.swift`, `UpdateInstaller.swift`, `Helper.swift`, `AppTraces.swift`, `PathGuard.swift`, `SettingsView.swift`, `build-app.sh`, `release.sh`, `Dustbunny.entitlements`, `Package.swift`
+- Apple: [Services Properties](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/SysServices/Articles/properties.html), [Providing a Service](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/SysServices/Articles/providing.html), [Finder Sync](https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/Finder.html), [Mac User Guide on services](https://support.apple.com/en-in/guide/mac-help/mchlp1012/26/mac/26), the `FinderSync.h` and `NSApplication.h` headers of the macOS 27 SDK
+- Apple's developer forums: [806607](https://developer.apple.com/forums/thread/806607) read; 756711, 766680 and 819937 only as search excerpts (the site refused more reads)
+- macOS 27.2.1 on this Mac, only read: Info.plists of Apple's own services, the services cache, Finder's strings
+
+### Goal
+Right-click an app in Finder, choose "Uninstall with Dustbunny", and Dustbunny opens its Uninstaller with that app at the top and picked. Nothing moves until the person presses Clean up and confirms, as today.
+
+### Requirements
+- R1 The item is on an app's right-click menu in Finder, without turning anything on. Acceptance: M1, by a person.
+- R2 It opens the Uninstaller with that app shown first and picked, whether Dustbunny runs, runs only in the menu bar, or is closed. Acceptance: tests for the picking, M2 and M3 for the windows.
+- R3 A request can come from any program. It can only show and pick apps the Uninstaller lists itself. It never confirms, moves, quits an app, or unpicks. Acceptance: tests.
+- R4 Odd requests (not an app, a link, an app inside an app, macOS's own, Dustbunny, another drive, several, gone) end in a plain sentence, or in the apps that can be shown. Acceptance: a test per case.
+- R5 It never disturbs a clean, a confirm or its result, or a Put back. Acceptance: tested per state.
+- R6 Updates bring the item along and don't touch the root helper's approval. Acceptance: no nested code added; M5.
+- R7 The person can find it and turn it off. Acceptance: a card in Settings, README.
+- R8 Docs: README, roadmap (phase and Status log), FOR-AI-AGENTS if it lists ways in.
+- Implicit: no network code, dependency, framework, entitlement or permission; nothing about the path is stored or logged.
+- Non-goals: an item for folders or files other than apps; other actions in Finder; uninstalling apps outside the Applications folders; a toolbar button or badges in Finder; translations.
+
+### Current state
+- The Uninstaller lists apps in `/Applications` and `~/Applications` and one folder below (`AppTraces.installedApps`), without links, macOS's own apps and Dustbunny (`UninstallerModel.listed`).
+- `UninstallerModel.load` lists, then measures app by app in name order. A row can be picked only once its traces are in, which for a late name can take a while.
+- `AppModel.toggleUninstall` picks an app and lists its files unpicked. Called for a picked app it **unpicks** it. It refuses an app that is open or that macOS protects (`pickLock`); the row then says why, with Quit or Remove with password.
+- The search text and the opened row are private to the view, so nothing outside can point at a row today.
+- `LeftoverAlert.openMain` opens the main window from outside SwiftUI. It needs `MonitorWindows.opener`, set by the main window or the menu bar label. With neither on screen it does nothing.
+- `ScheduledScan.clickScans` already holds the rule for "may this take over the screen".
+- `scan()` keeps picks that are in `extra`, so an app picked during a Smart Scan stays picked.
+- `build-app.sh` writes Info.plist itself. The app isn't sandboxed and has one entitlement (Apple Events).
+- Dustbunny offers no service, URL scheme or document type today.
+
+### Approach
+**A macOS service (`NSServices` in Info.plist), chosen.** It is one Info.plist entry and one method in the app. macOS puts the item in Finder's right-click menu for apps, starts Dustbunny if needed, and hands over the file's location.
+
+| | Service (chosen) | Finder Sync extension (the roadmap's idea) | Quick Action |
+|---|---|---|---|
+| What is built | An Info.plist entry and a handler in the app | A second program (`.appex`), sandboxed, always running next to Finder and again for each Open or Save dialog | An action extension (`.appex`), or a workflow file put in the person's Library |
+| Signing | Nothing new | Its own signature and sandbox entitlement, signed before the app | As the extension, or an unsigned file outside the app |
+| What the person turns on | Nothing: implied by Apple's documentation, not stated (M0, M1) | A switch in System Settings | A switch, or nothing for the workflow |
+| Place in the menu | At the bottom, or in the **Services** submenu when several services fit | In the menu itself | In the Quick Actions submenu |
+| Which apps | Any app Finder shows | Only in folders it watches | Any |
+| Purpose, says Apple | Offering an app's function to other apps | Showing sync status; "not intended as a general tool for modifying the Finder's user interface" | Quick edits of files |
+| Known trouble | The list is built at login; see "After an update" | Its switch vanished from System Settings in macOS 15.0 and came back in another place; watching broad folders such as `/` clashes with other sync extensions (Apple's engineers, thread 806607); device management can block it | |
+
+**The price, said plainly:** with a service the item is often one step deeper. macOS shows services directly in the menu when only a few fit and in the Services submenu otherwise. The limit is about five by an old Automator guide; the setting for it (`NSServicesMinimumItemCountForContextSubmenu`) still exists in macOS 27.2.1. Terminal's two folder services accept any directory, and an app is one, so if they are on, many Macs will be near the limit. The extension would do better here, and only here. It isn't worth a second program, a sandbox entitlement and a switch most people never find.
+
+What was checked, and how sure it is:
+- Apple's documentation: a service must have `NSRequiredContext`, even an empty one, or macOS registers it but doesn't show it by itself. That implies one with the key shows by default, but the page never says so. Terminal's folder services have the key too, so whether they show on a Mac where nobody changed them is a first hint (M0). `NSSendFileTypes` takes file types only. The person can turn services off in System Settings → Keyboard → Keyboard Shortcuts → Services.
+- Apple's own "Encode Selected Video Files" and "Encode Selected Audio Files" use exactly this form: `NSSendFileTypes` plus `NSRequiredContext` naming Finder. Copy that form.
+- Apps have the type `com.apple.application-bundle` (asked of macOS here). A link to an app is `public.symlink`, so the item shouldn't show on one.
+- The reports that Finder Sync doesn't work on macOS 26 don't hold as a general claim: Apple traced the one that was read to a device management profile. It isn't a reason against the extension.
+
+**If the check fails** (M1: the item doesn't show, or only after turning it on by hand on macOS 14 to 27): fall back to the Finder Sync extension, already agreed by the maintainer. It would replace only the menu item; everything the app does with a request stays. In short:
+- It watches `/Applications` and `~/Applications` only, never `/` or home.
+- A new SwiftPM executable target linked with `-e _NSExtensionMain` and `-application-extension`, put in `Contents/PlugIns/`, with its own Info.plist (`com.apple.FinderSync`) and one entitlement, `com.apple.security.app-sandbox`. A throwaway one built this way with `swiftc`, universal and with the hardened runtime, passed `codesign --verify --strict` (ad-hoc, never registered or run). Not tried through SwiftPM.
+- `build-app.sh` signs helper, extension, then the app. `release.sh` stays: notarization covers nested code, and `UpdateInstaller.verify` already checks it.
+- How it reaches the app from its sandbox is still to settle; that and the switch in System Settings need a plan round of their own.
+
+### How it works
+```
+Finder: right-click an app → Uninstall with Dustbunny
+  macOS starts Dustbunny if needed, then calls uninstallApp on its service provider
+handler:  copy file URLs off the pasteboard, return at once
+then, on the main actor:
+  bring the main window forward
+  clean, confirm, result or Put back up  → stop here, say so once
+  open the Uninstaller
+  list the installed apps again
+  drop locations outside the Applications folders, unread
+  match the others to that list by file identity
+  measure the matched apps first
+  busy meanwhile?  → stop
+  show them on top, pick those that aren't picked and can be
+  say why, for what wasn't matched
+```
+
+- **The Info.plist entry:** `NSMessage` `uninstallApp`; `NSPortName` `Dustbunny`; `NSMenuItem` default "Uninstall with Dustbunny"; `NSSendFileTypes` `com.apple.application-bundle`; `NSRequiredContext` with `NSApplicationIdentifier` `com.apple.finder`. No `NSReturnTypes`. No `NSRestricted`: the request opens a window and nothing else.
+- **The provider** is a small object with that one method, set as `NSApp.servicesProvider` last in `applicationDidFinishLaunching`, since a request can arrive the moment it's set. macOS allows one provider per app.
+- **The handler returns at once.** Finder waits for it. It reads only file URLs (`urlReadingFileURLsOnly`), at most 100, and leaves the rest to a task.
+- **A location is a question, never an answer.** It is only compared with the apps the Uninstaller found itself. No `InstalledApp` or `Finding` is ever made from it, so a request can't bring in a path, name or bundle ID of its own.
+- **Nothing outside the Applications folders is touched, not even looked at.** The path as written must start with one of the two folders (any letter case, no `..` in it); anything else gets its sentence unread. Otherwise any program could make macOS ask about Documents or a drive in Dustbunny's name, or hold the look up on a dead network drive.
+- **Inside them, compared by device and file number** (`lstat` on `url.path`), not by spelling. Letter case, `//` and linked subfolders then lead to the same app, and a link in an app's place is itself, so it matches nothing. `url.path` drops a trailing slash; keep it so, because `lstat` follows a link written with one.
+- **Off the main thread**, as `~/Applications` can itself be a link to a slow drive.
+- **No text from the request in the UI.** Names shown come from the list. The sentences for what wasn't matched name nothing.
+
+### Changes
+| File | Change | Why |
+|------|--------|-----|
+| scripts/build-app.sh | The `NSServices` entry in Info.plist, and a check like the helper label's: stop if `FinderService.swift` has no `func uninstallApp(` | R1 |
+| Sources/Dustbunny/FinderService.swift (new) | The provider; reading the pasteboard; pure `match(asked, installed, listed)` giving the apps and one sentence; the sentences; `refreshOnce` (below) | R1, R3, R4, R6 |
+| Sources/Dustbunny/AppModel.swift | `uninstallFromFinder(_:)`: the steps above; `pickAsked(_:)`, which skips an app already picked and then uses `toggleUninstall` | R2, R3, R5 |
+| Sources/Dustbunny/UninstallerView.swift | Model: `asked` (IDs shown on top), listing and measuring one app split out of `load`, so asked apps go first. View: asked apps first, one of them opened, the search cleared, scrolled to the top; `asked` is forgotten on Look again and on leaving the screen | R2 |
+| Sources/Dustbunny/DustbunnyApp.swift | Set the provider at the end of `applicationDidFinishLaunching` | R2 |
+| Sources/Dustbunny/LeftoverWatcher.swift or MonitorComponents.swift | A fallback in the way to the main window, only for this request: when Dustbunny isn't in front or has no window, it asks macOS to open Dustbunny, as a double-click would (`NSWorkspace.openApplication`) | R2 |
+| Sources/Dustbunny/SettingsView.swift | A card "Uninstall from Finder" (below) | R7 |
+| Tests/MonitorTests/FinderServiceTests.swift (new) | see Tests | |
+| README.md, docs/ROADMAP.md, docs/FOR-AI-AGENTS.md | The Uninstaller line; what is picked for you (choosing the item is the person's pick); phase 29 with the change of design and why; Status log | R8 |
+
+Deliberately not changing: `Dustbunny.entitlements`, `Package.swift`, `release.sh`, `RELEASING.md`'s steps, the cask, the root helper, `UpdateInstaller`, `Cleaner`, `PathGuard`, `AppTraces`, the confirm.
+
+Details that are easy to miss:
+- **Never call `toggleUninstall` for a picked app**: it would unpick it. Right-clicking the same app twice must leave it picked.
+- **The size** in the confirm comes from `uninstaller.sizes`; pick only after the app is measured, or it says 0.
+- **Measuring** must pass `fullDiskAccess`, as `load` does: without it, other apps' containers make macOS ask.
+- **The window on a cold start.** `NSApplication.h` says a launch to perform a service isn't a "default" launch, so SwiftUI may open no window. With the menu bar icon hidden there's no `opener` either. Hence the fallback. It must not end in two main windows (M3).
+- **In front.** Since macOS 14 `NSApp.activate()` is only a request, and Finder is in front. The same fallback covers it (M2).
+- **After an update.** Apple says the list of services is built at login. Call `NSUpdateDynamicServices()` once per build (a stored build number, like `helperRegisteredBuild`), only from a real app bundle. It asks nothing of the person.
+
+### What is said
+Shown as the usual note at the top of the window. One sentence, for the first reason that fits, and only when something asked for can't be shown:
+
+| Case | Sentence |
+|------|----------|
+| Busy | "Finish what Dustbunny is doing first, then choose the app in Finder again." |
+| Gone | "That app isn't there any more." |
+| Dustbunny | "Dustbunny can't uninstall itself. Quit it and drag it to the Trash in Finder." |
+| macOS's own | "That app is part of macOS, so it stays." |
+| Anything else not listed | "Dustbunny only uninstalls apps in your Applications folders." |
+| Some of several | "Some of those apps can't be uninstalled here." |
+
+Settings card "Uninstall from Finder", after "When you delete an app": "Right-click an app in Finder and choose Uninstall with Dustbunny. If you don't see it, look under Services in the same menu. Dustbunny opens with the app picked; nothing moves until you confirm. You can turn it off in System Settings, under Keyboard Shortcuts, Services." With a button "Keyboard settings", which opens that page (`x-apple.systempreferences:com.apple.Keyboard-Settings.extension`; the ID was read on macOS 27.2.1). No switch: macOS gives apps no way to read or change this one (`NSSetShowsServicesMenuItem` "has no effect").
+
+### Implementation order
+1. `FinderService.swift` with reading, matching and sentences, and its tests → verify: `swift test --filter FinderServiceTests`
+2. The Uninstaller's model: listing and measuring split, `asked`, `pickAsked`, `uninstallFromFinder` → verify: focused tests, UninstallDataTests unchanged and green
+3. View, window fallback, provider at launch → verify: build without warnings
+4. Info.plist entry and the check in `build-app.sh` → verify: `scripts/build-app.sh`, then `plutil -lint` and `plutil -extract NSServices` on the built app; `codesign --verify --strict --deep` passes in the script
+5. M1 by the maintainer, before polishing. If it fails, stop and plan the fallback
+6. Settings card, docs → verify: rendered picture, `swift build` without warnings, all of `swift test`
+7. `/security-review`: this is a new way in from outside
+
+### Cross-repo / ship order
+N/A: one repo, no cask change. Releasing needs the maintainer's yes.
+
+### Edge cases
+| Case | Handling |
+|------|----------|
+| Dustbunny open | The window comes forward on the Uninstaller |
+| Only in the menu bar | The main window opens |
+| Closed | macOS starts it, then as above |
+| Closed, menu bar icon hidden | No `opener`: the fallback opens the window |
+| First start ever, welcome sheet up | The Uninstaller is behind it, with the app picked |
+| Full Disk Access, privacy or update sheet up | The same: the sheet stays |
+| Smart Scan or an area scan running | Goes ahead; both only read and the pick survives |
+| Clean, confirm or its result, Put back up | Window forward, the busy sentence, nothing picked. The confirm's list is frozen anyway |
+| One of those starts while the app is being measured | Checked again before picking |
+| Update about to relaunch Dustbunny | The request is lost with the old copy; choose the item again |
+| App list still loading | Waits for it |
+| App installed since the list was made | The list is read again on each request |
+| Second request while the first waits | Both are shown and picked |
+| Same app twice | Stays picked |
+| Other picks from Smart Scan | They stay, as when picking by hand; the confirm lists all |
+| App open | Shown on top, not picked; its row has Quit |
+| App macOS protects (App Store) | Shown on top, not picked; its row has Remove with password |
+| App hidden with "never show" | As when picked by hand today (see Out-of-scope) |
+| Several apps | All that are listed are shown and picked; one sentence for the rest |
+| Apps and other files together | macOS may not offer the item; anything not an app isn't matched |
+| Not an app, a web address, empty | Not a file URL: nothing happens but the window. A file: the "anything else" sentence |
+| A link to an app, an alias file | Not matched; macOS shouldn't offer the item on one |
+| Safari | In `/Applications` it is a link into `/System/`. If the item shows on it: the link's target is read, for the sentence only, and it gets the macOS one |
+| An app inside another app | Not matched: only the outer app is listed |
+| macOS's own app | Its sentence. Apple's removable ones (Pages, Xcode) are listed and work |
+| A location under `/System/` | The macOS sentence, from the path alone |
+| Dustbunny itself, a second copy too | Its sentence, by bundle ID as `listed` does |
+| In Downloads, on the Desktop, on another drive or a disk image | "Only … in your Applications folders" |
+| Two folders deep in Applications | Same sentence, as it isn't listed today either |
+| `~/Applications` or a subfolder is a link | The file number matches when the list has the app |
+| Gone before or while it's measured | In an Applications folder: "isn't there any more"; checked again before picking, and `Cleaner` checks again at the move |
+| Replaced by another app with the same name meanwhile | Another file number: listed again, then matched as the new app |
+| Two copies of one app | Exactly the one right-clicked |
+| On a dead network drive | Never looked at |
+| A program sending requests over and over | Shows and picks listed apps, nothing more; nothing moves without the confirm, which lists them |
+| Very long or misleading file name | Never shown |
+| Two copies of Dustbunny (a local build and the installed one) | Both offer the item and macOS chooses. Only on a developer's Mac |
+| Another user account | Has its own Dustbunny process and Finder; nothing shared |
+| Device management turns services off | No item; the Uninstaller works as before |
+| Removing Dustbunny | The item goes with it; macOS may show it until the next login. Nothing left behind but the stored build number, in its settings file |
+| Accessibility, languages | A standard menu item; English, as the app |
+
+Regression risks: the split of `load` (sizes, order while measuring, "Look again"); sorting with asked apps first must change nothing when there are none; `applicationShouldHandleReopen` now also runs after a service request.
+
+### Updates and the root helper
+The updater swaps the whole bundle as before. No new program is nested in it, the signing order and the helper's launch file are untouched, and the app re-registers its helper after an update as today, which kept the approval in phase 35's checks. So this phase gives macOS no new reason to ask for it again.
+
+### Tests
+New, `Tests/MonitorTests/FinderServiceTests.swift`, with made-up apps in a temporary folder and a pasteboard of its own (`NSPasteboard.withUniqueName()`), never the person's:
+- `testTheProviderAnswersTheNameInInfoPlist`: the message named in `build-app.sh` is a method the provider has (R1)
+- `testReadsOnlyFileURLs`: a web address and text are dropped; more than 100 are cut (R3)
+- `testMatchesByFileNotSpelling`: letter case (skipped on a case-sensitive disk), a trailing slash, a linked subfolder (R4)
+- `testLocationsOutsideAreNeverLookedAt`: with the look replaced by one that records: Documents, `/Volumes`, `/Applications2`, and `/Applications/../Users/…` never reach it (R3)
+- `testALinkIsNotTheAppItPointsTo`, with and without a trailing slash (R4)
+- `testOnlyListedAppsAreMatched`: an app inside an app, two deep, in another folder, a plain file (R3, R4)
+- `testEachRefusalHasItsSentence`: gone, Dustbunny, macOS's own, `/System/`, a link into `/System/`, elsewhere, some of several; none contains the asked name (R4)
+- `testAskedAppIsPickedWithItsFilesUnpicked`: traces listed, not picked; the confirm isn't open (R2, R3)
+- `testAskingTwiceKeepsItPicked` (R3)
+- `testAnOpenOrProtectedAppIsShownNotPicked` (R3)
+- `testNothingIsPickedWhileBusy`: clean, confirm, Put back, each alone, and one that starts during the measuring (R5)
+- `testOtherPicksStay` (R3)
+- `testAskedAppsComeFirst`: in each sort order; no change with none asked (R2)
+- `testServicesAreRefreshedOncePerBuild`: same build no, other build yes (R6)
+
+Updated: none expected. UninstallDataTests must pass unchanged. PrivacyTests: no change.
+
+E2E: no UI test setup in this repo, none added. Each test is proven by breaking the code it covers. UI-visible cases for the later steps: the row on top and open, each sentence, the Settings card.
+
+Run with: `swift test --filter FinderServiceTests`, then `swift build` and `swift test`.
+
+Maintainer checks (a real Finder; pick any app, and stop before confirming):
+- **M0** Today, no build needed: right-click a folder in Finder. Is Terminal's "New Terminal at Folder" there, in the menu or under Services? No service was ever turned on or off by hand on this Mac (`NSServicesStatus` is empty). If it's missing, the key alone may not be enough and M1 may fail
+- **M1** With the new build in Applications, right-click an app: is "Uninstall with Dustbunny" there without turning anything on, and is it in the menu itself or under Services? Then the same on an app in Downloads
+- **M2** Dustbunny only in the menu bar: the window comes in front of Finder, on the Uninstaller, the app picked
+- **M3** Dustbunny quit, with the menu bar icon shown and then hidden: exactly one main window, the app picked
+- **M4** An open app, an App Store app, a macOS app, three apps at once; Safari: does the item show, and what is said
+- **M5** After an update through Check now: the item is there without logging out, and the helper is still on
+- **M6** The card's button opens Keyboard settings (the page, not the Services list itself); the item turned off under Keyboard Shortcuts → Services is gone from the menu
+- **M7** M1 on macOS 14, 15 or 26, if a Mac with one is at hand
+
+### Assumptions (not verified)
+- That the item shows by default, and where, on any macOS version (M1, M7). Apple's page implies it and doesn't state it; nobody has seen it with this app.
+- That macOS 14 to 27 behave alike. Only 27.2.1 was looked at.
+- That macOS starts Dustbunny for a request and delivers it after the provider is set. Apple's page only says the provider must be registered; a blog on services says macOS starts the app.
+- That opening Dustbunny through macOS brings its window in front of Finder (M2).
+- That the Keyboard settings link works on macOS 14 to 26; its ID was read on 27.2.1 only.
+- That a Quick Action from an app is always an extension. From a 2019 article, not from Apple; it wasn't looked into further, since either form costs more than a service.
+
+### Out-of-scope observations
+- An app hidden with "never show" in Unused Apps can be ticked in the Uninstaller but isn't counted (`selectedFindings` leaves out `ignored`). Read in the code, not tried. True today without this phase.
+- After a click on a notification with the menu bar icon hidden and no window, `LeftoverAlert.openMain` may open nothing (phase 26 lists it as a check). The fallback here could serve it later.
+
+## Decisions
+All taken on the maintainer's standing answer of 2026-12-23 ("pick suggested solutions, don't ask unless absolutely needed").
+
+| Question | Options | Taken |
+|----------|---------|-------|
+| How the item gets into Finder | A service / B Finder Sync extension / C Quick Action | **A.** Smallest that meets the goal: no new program, entitlement or switch. B stays the fallback after M1 |
+| Where the item shows | A only in Finder / B in every app where an app file is selected | **A.** The form Apple's own file services use; no clutter elsewhere |
+| Tick the app or only show it | A tick / B show on top, unticked | **A.** AGENTS.md says only "Safe" finds are pre-picked and an app is "Check first", never picked for the person. Choosing the item in Finder is the person's own pick, so the rule holds. The weak spot: a program can forge the request and tick a listed app; the row on top and the confirm show it, and nothing moves without them. B closes that for one more click, if the maintainer prefers it |
+| Apps outside the Applications folders | A a sentence / B add a row for them | **A.** B would let a request add an entry from outside |
+| While a clean, confirm or Put back is up | A drop the request and say so / B do it afterwards | **A.** The screen never changes by itself later |
+| Several apps | A all that are listed / B only the first | **A.** Same as ticking them by hand |
+| Turning it off | A in System Settings, with a card that says where / B a switch in Dustbunny | **A.** macOS offers apps no way to do B |
+| Bringing the list up to date after an update | A once per build / B leave it to the next login | **A.** Otherwise the item may be missing until the next login |
