@@ -25,36 +25,116 @@ final class UninstallerModel {
             && id != own.lowercased() && id != CLI.domain
     }
 
-    /// Without Full Disk Access, measuring other apps' containers makes macOS ask, so their size stays unknown.
+    /// The apps asked for in Finder, the latest first: shown on top until Look again or another screen.
+    private(set) var asked: [String] = []
+    /// Counts the requests, so the view follows one for an app that is on top already.
+    private(set) var askedCount = 0
+    /// The app whose files show, by ID. Here and not in the view, so a view that opens on a request shows it from its
+    /// first layout: opened right after that, the row left the search field and "Sort by" out of place.
+    var open: String?
+    /// Apps still to measure, by ID.
+    private var toMeasure: Set<String> = []
+    private var measuring = false
+    /// The look through the folders under way: the next one waits for it, so an older list never replaces a newer one.
+    private var listing: Task<Void, Never>?
+
     func load(folders: [URL], home: URL, fullDiskAccess: Bool) {
         guard !loading else { return }
+        forgetAsked()
         loading = true
         measured = false
         Task {
+            await list(folders: folders)
+            measured = false
+            toMeasure = Set(apps.map(\.id))
+            await measureRest(home: home, fullDiskAccess: fullDiskAccess)
+        }
+    }
+
+    /// Finds the apps again. What's known of those that are still the same stays.
+    func list(folders: [URL]) async {
+        loading = true
+        let before = listing
+        let task = Task {
+            await before?.value
             let all = await Task.detached(priority: .userInitiated) { AppTraces.installedApps(in: folders) }.value
             let found = all.filter { UninstallerModel.listed($0.bundleID) }
+            // One that wasn't there, or is another version, is measured; what an earlier one in its place had is forgotten.
+            for app in Set(found).subtracting(apps) {
+                sizes[app.id] = nil
+                traces[app.id] = nil
+                toMeasure.insert(app.id)
+            }
             installed = all
             apps = found
             loading = false
             loaded = true
-            // Sizes, last use and traces fill in as they're measured.
-            for app in found {
-                let (size, used, tr, traceSizes) = await Task.detached(priority: .utility) {
-                    let tr = AppTraces.traces(of: app, home: home)
-                    let ts = Dictionary(tr.compactMap { t -> (String, Int64)? in
-                        let place = t.url.deletingLastPathComponent().lastPathComponent
-                        if !fullDiskAccess && (place == "Containers" || place == "Group Containers") { return nil }
-                        return (t.url.path, DiskSize.allocated(t.url))
-                    }, uniquingKeysWith: { a, _ in a })
-                    let used = NSMetadataItem(url: app.url)?.value(forAttribute: "kMDItemLastUsedDate") as? Date
-                    return (DiskSize.allocated(app.url), used, tr, ts)
-                }.value
-                sizes[app.url.path] = size
-                for (k, v) in traceSizes { sizes[k] = v }
-                lastUsed[app.url.path] = used
-                traces[app.url.path] = tr
-            }
-            measured = true
+        }
+        listing = task
+        await task.value
+    }
+
+    /// Sizes, last use and traces fill in as they're measured, one app at a time, in the list's order.
+    func measureRest(home: URL, fullDiskAccess: Bool) async {
+        // The one under way takes what was added since.
+        guard !measuring else { return }
+        measuring = true
+        while let app = apps.first(where: { toMeasure.contains($0.id) }) {
+            await measure(app, home: home, fullDiskAccess: fullDiskAccess)
+        }
+        measuring = false
+        measured = true
+    }
+
+    /// Without Full Disk Access, measuring other apps' containers makes macOS ask, so their size stays unknown.
+    func measure(_ app: InstalledApp, home: URL, fullDiskAccess: Bool) async {
+        toMeasure.remove(app.id)
+        let (size, used, tr, traceSizes) = await Task.detached(priority: .utility) {
+            let tr = AppTraces.traces(of: app, home: home)
+            let ts = Dictionary(tr.compactMap { t -> (String, Int64)? in
+                let place = t.url.deletingLastPathComponent().lastPathComponent
+                if !fullDiskAccess && (place == "Containers" || place == "Group Containers") { return nil }
+                return (t.url.path, DiskSize.allocated(t.url))
+            }, uniquingKeysWith: { a, _ in a })
+            let used = NSMetadataItem(url: app.url)?.value(forAttribute: "kMDItemLastUsedDate") as? Date
+            return (DiskSize.allocated(app.url), used, tr, ts)
+        }.value
+        sizes[app.url.path] = size
+        for (k, v) in traceSizes { sizes[k] = v }
+        lastUsed[app.url.path] = used
+        traces[app.url.path] = tr
+    }
+
+    /// Shows these apps on top, before the ones asked for earlier.
+    func ask(for apps: [InstalledApp]) {
+        let ids = apps.map(\.id)
+        asked = ids + asked.filter { !ids.contains($0) }
+        open = ids.first
+        askedCount += 1
+    }
+
+    func forgetAsked() {
+        if !asked.isEmpty { asked = [] }
+    }
+
+    enum Sort: String, CaseIterable { case size = "Size", name = "Name", used = "Last opened" }
+
+    /// The list as it's shown: what the search leaves, sorted, with the apps asked for in Finder on top.
+    func shown(search: String, sort: Sort) -> [InstalledApp] {
+        let list = sorted(search.isEmpty ? apps : apps.filter { $0.name.localizedCaseInsensitiveContains(search) }, by: sort)
+        guard !asked.isEmpty else { return list }
+        let byID = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return asked.compactMap { byID[$0] } + list.filter { !asked.contains($0.id) }
+    }
+
+    private func sorted(_ list: [InstalledApp], by sort: Sort) -> [InstalledApp] {
+        guard sort != .name, measured else { return list }
+        switch sort {
+        case .name: return list
+        case .size:
+            let totals = Dictionary(list.map { ($0.id, total($0) ?? 0) }, uniquingKeysWith: { a, _ in a })
+            return list.sorted { totals[$0.id, default: 0] > totals[$1.id, default: 0] }
+        case .used: return list.sorted { (lastUsed[$0.id] ?? .distantPast) < (lastUsed[$1.id] ?? .distantPast) }
         }
     }
 
@@ -73,10 +153,7 @@ final class UninstallerModel {
 struct UninstallerView: View {
     @Environment(AppModel.self) private var model
     @State private var search = ""
-    @State private var sort = Sort.size
-    @State private var open: String?
-
-    enum Sort: String, CaseIterable { case size = "Size", name = "Name", used = "Last opened" }
+    @State private var sort = UninstallerModel.Sort.size
 
     private var u: UninstallerModel { model.uninstaller }
 
@@ -102,16 +179,26 @@ struct UninstallerView: View {
                     }
                     Spacer()
                     Picker("Sort by", selection: $sort) {
-                        ForEach(Sort.allCases, id: \.self) { Text($0.rawValue) }
+                        ForEach(UninstallerModel.Sort.allCases, id: \.self) { Text($0.rawValue) }
                     }
                     .pickerStyle(.segmented).frame(width: 280)
                 }
                 Card(padding: 0) {
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(sorted) { app in
-                                AppRow(app: app, open: open == app.id) { open = open == app.id ? nil : app.id }
-                                Divider().overlay(Theme.cardLine)
+                    ScrollViewReader { list in
+                        ScrollView {
+                            LazyVStack(spacing: 0) {
+                                ForEach(u.shown(search: search, sort: sort)) { app in
+                                    AppRow(app: app, open: u.open == app.id) { u.open = u.open == app.id ? nil : app.id }
+                                    Divider().overlay(Theme.cardLine)
+                                }
+                            }
+                        }
+                        // A view that opens on a request has nothing to clear and starts at the top.
+                        .onChange(of: u.askedCount) {
+                            search = ""
+                            // Once the whole list is back.
+                            DispatchQueue.main.async {
+                                if let first = u.asked.first { list.scrollTo(first, anchor: .top) }
                             }
                         }
                     }
@@ -123,18 +210,6 @@ struct UninstallerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // On opening, and again after a Put back (which may have brought an app back) while it's on screen.
         .task(id: model.putBackCount) { if !u.loaded { u.load(folders: model.applicationFolders, home: model.home, fullDiskAccess: model.hasFullDiskAccess) } }
-    }
-
-    private var sorted: [InstalledApp] {
-        let list = search.isEmpty ? u.apps : u.apps.filter { $0.name.localizedCaseInsensitiveContains(search) }
-        guard sort != .name, u.measured else { return list }
-        switch sort {
-        case .name: return list
-        case .size:
-            let totals = Dictionary(list.map { ($0.id, u.total($0) ?? 0) }, uniquingKeysWith: { a, _ in a })
-            return list.sorted { totals[$0.id, default: 0] > totals[$1.id, default: 0] }
-        case .used: return list.sorted { (u.lastUsed[$0.id] ?? .distantPast) < (u.lastUsed[$1.id] ?? .distantPast) }
-        }
     }
 }
 

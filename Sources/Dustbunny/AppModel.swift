@@ -129,6 +129,7 @@ final class AppModel {
     func back(to index: Int? = nil) { trail.back(to: index); noteShown() }
 
     private func noteShown() {
+        if screen != .uninstaller { uninstaller.forgetAsked(); uninstaller.open = nil }
         var updated = recentTools
         updated.note(screen)
         guard updated != recentTools else { return }
@@ -557,6 +558,53 @@ final class AppModel {
         for f in files.all { pick(f, select: false) }
         uninstallFiles[app.url.path] = Set(files.all.map(\.id))
         uninstallData[app.url.path] = files.data
+    }
+
+    /// Picks an app chosen in Finder, once it's measured. One that's picked stays picked: `toggleUninstall` would
+    /// unpick it. One that's open or protected isn't picked, and its row says why.
+    func pickAsked(_ app: InstalledApp, refusal: ((URL) -> String?)? = nil) {
+        guard !selected.contains(app.id), let traces = uninstaller.traces[app.id] else { return }
+        toggleUninstall(app, traces: traces, refusal: refusal)
+    }
+
+    /// "Uninstall with Dustbunny" in Finder (`FinderService`): opens the Uninstaller with those apps on top and
+    /// picked. Choosing the item is the person's own pick, but any program can send one, so it shows and picks only
+    /// apps the Uninstaller lists itself, and never unpicks, quits, confirms or moves anything.
+    /// Tests give their own folders, home and guard.
+    func uninstallFromFinder(_ asked: [URL], folders: [URL]? = nil, home: URL? = nil, refusal: ((URL) -> String?)? = nil) async {
+        let folders = folders ?? applicationFolders, home = home ?? self.home
+        guard !busyForFinder() else { return }
+        open(.uninstaller)
+        await uninstaller.list(folders: folders)
+        await showAndPick(asked, folders: folders, home: home, refusal: refusal)
+        // The rest of the list, also when the request came to nothing.
+        await uninstaller.measureRest(home: home, fullDiskAccess: hasFullDiskAccess)
+    }
+
+    /// Never during a clean, a confirm or its result, or a Put back: says so, and the request is dropped.
+    private func busyForFinder() -> Bool {
+        guard !ScheduledScan.clickScans(cleaning: cleaning, confirming: showConfirm, restoring: restoring) else { return false }
+        notice = FinderService.Refusal.busy.sentence
+        return true
+    }
+
+    private func showAndPick(_ asked: [URL], folders: [URL], home: URL, refusal: ((URL) -> String?)?) async {
+        let installed = uninstaller.installed
+        let match = await Task.detached(priority: .userInitiated) {
+            FinderService.match(asked, installed: installed, folders: folders)
+        }.value
+        // One of those can start during each wait here.
+        guard !busyForFinder() else { return }
+        if let refusal = match.refusal { notice = refusal.sentence }
+        if screen == .uninstaller, !match.apps.isEmpty { uninstaller.ask(for: match.apps) }
+        for app in match.apps {
+            // Before the rest of the list: a row can be picked, with its size, only once it's measured.
+            await uninstaller.measure(app, home: home, fullDiskAccess: hasFullDiskAccess)
+            let file = await Task.detached(priority: .userInitiated) { FinderService.Look.at(app.url.path) }.value
+            guard !busyForFinder() else { return }
+            guard file == match.files[app.id] else { notice = FinderService.Refusal.gone.sentence; continue }
+            pickAsked(app, refusal: refusal)
+        }
     }
 
     /// The apps the confirm shows that the Uninstaller picked and that have data to take along.

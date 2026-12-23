@@ -20,6 +20,9 @@ grep -q "\"$HELPER_LABEL\"" Sources/DustbunnyHelperKit/HelperProtocol.swift \
 # The helper's version (for its downgrade check) is compiled in and must be the app's.
 grep -q "currentVersion = \"$VERSION\"" Sources/DustbunnyHelperKit/VersionRatchet.swift \
   || { echo "Set VersionRatchet.currentVersion to $VERSION (docs/RELEASING.md step 1)"; exit 1; }
+# "Uninstall with Dustbunny" in Finder (phase 29): NSMessage in Info.plist, below, names this method.
+grep -q "@objc func uninstallApp(" Sources/Dustbunny/FinderService.swift \
+  || { echo "FinderService.swift has no uninstallApp for the service in Info.plist"; exit 1; }
 
 ARCH_ARGS=()
 if [[ "${UNIVERSAL:-0}" == "1" ]]; then ARCH_ARGS=(--arch arm64 --arch x86_64); fi
@@ -92,6 +95,16 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSDesktopFolderUsageDescription</key><string>Dustbunny looks for large files on your Desktop. It only looks; nothing moves until you say so.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>Dustbunny looks for large files in Documents. It only looks; nothing moves until you say so.</string>
   <key>NSDownloadsFolderUsageDescription</key><string>Dustbunny looks for large files and old installers in Downloads. It only looks; nothing moves until you say so.</string>
+  <key>NSServices</key>
+  <array>
+    <dict>
+      <key>NSMessage</key><string>uninstallApp</string>
+      <key>NSPortName</key><string>Dustbunny</string>
+      <key>NSMenuItem</key><dict><key>default</key><string>Uninstall with Dustbunny</string></dict>
+      <key>NSSendFileTypes</key><array><string>com.apple.application-bundle</string></array>
+      <key>NSRequiredContext</key><dict><key>NSApplicationIdentifier</key><string>com.apple.finder</string></dict>
+    </dict>
+  </array>
 </dict>
 </plist>
 PLIST

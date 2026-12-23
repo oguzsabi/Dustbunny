@@ -1,15 +1,16 @@
 # Phase 29: "Uninstall with Dustbunny" in Finder
 
 ## Resume here
-- Stage: `/deep-plan`, done (2026-12-23)
-- Next: implement, in the order below. R1 stays open until the maintainer checks M1 (the item shows on an app's right-click menu without turning it on); M0 can be checked today, without a build. If M1 fails, see "If the check fails"
-- Open questions: none (every choice took the recommended option, see Decisions)
-- Working tree: v2 at 93d5908; this plan changed only this file
+- Stage: implementation, done (2026-12-23), not committed
+- Next: `/deep-test`, then the reviews with `/security-review` (step 7). The maintainer checks M1 with the build installed; if it fails, see "If the check fails". M0 to M7 are all open
+- Open questions: none
+- Working tree: v2 at 2b8ab00 plus this phase's changes, uncommitted; `build/Dustbunny.app` is a signed build of them, not installed
 
 ## Flow
 | Step | Status | Round | Outcome |
 |------|--------|-------|---------|
 | `/deep-plan` | done | 1 | a macOS service instead of a Finder extension; no open questions; M0 and M1 need a person |
+| implement | done | 1 | steps 1 to 4 and 6; logic and UI changed; two bugs found and fixed on the way; M0 to M7 open |
 
 ## Plan
 
@@ -257,3 +258,32 @@ All taken on the maintainer's standing answer of 2026-12-23 ("pick suggested sol
 | Several apps | A all that are listed / B only the first | **A.** Same as ticking them by hand |
 | Turning it off | A in System Settings, with a card that says where / B a switch in Dustbunny | **A.** macOS offers apps no way to do B |
 | Bringing the list up to date after an update | A once per build / B leave it to the next login | **A.** Otherwise the item may be missing until the next login |
+
+## Implementation notes
+2026-12-23, steps 1 to 4 and 6. Step 5 (M1) waits for the installed build, step 7 for the review.
+
+- Results: no warnings; 267 core (5 skipped), 316 monitor (25 new), 62 helper (1 skipped), 0 failures. UninstallDataTests unchanged and green.
+- Built app: `plutil -lint` passes, `NSServices` is as planned, `codesign --verify --strict --deep` passes, one entitlement as before, no program added. Not launched or registered.
+- Deliberate breaks: 60 of 60 caught, on the final code. Three were missed at first (`..` in a path, macOS's own apps in the list, Look again measuring anew); their tests are stricter now. Not among them: `MonitorWindows.raiseMain`, `FinderService.start` and the card's button, which reach macOS itself (M2, M3, M5, M6).
+- Rendered pictures looked at, light and dark: the asked app on top, open and picked; the same for an app that is open; the list with nothing asked for; each sentence; the Settings card. Not in the repo.
+
+Bugs found and fixed on the way:
+- A screen that opened on a request, as when the request starts Dustbunny, had its search field and "Sort by" out of place: the row was opened right after the first layout. Which row is open is now kept in the model (`testAScreenThatOpensOnARequestIsLaidOutAsUsual`).
+- With a search typed in, the list didn't end at the asked app: it scrolled before the whole list was back (`testTheListGoesToTheAskedApp`).
+
+Deviations from the plan, none changing scope:
+- Asked apps go on top before they're measured, not after: a big app can take a while, and the row shows it's being measured. They're still picked only after. If a clean starts in between, they stay on top, unpicked.
+- A linked subfolder is followed only when it leads to another place in the Applications folders, and never through a second link. The plan's rule on the path alone would have let a link in `~/Applications` lead the look into Documents or a dead drive (`testALinkedSubfolderIsNotFollowedOutside`).
+- Before picking, the app must still be the same file, not only still be there.
+- `asked` and the open row are forgotten in `AppModel.noteShown`, when another screen shows, not in the view. Sorting moved from the view to the model, to test it.
+- The provider takes its two actions (raise the window, hand over the locations) from outside, so its tests never raise a window.
+- The window: it waits half a second when there's none yet, so SwiftUI's own can open first; requests close together raise it once.
+- In the Settings card, where to turn it off stands next to the button, the rest in the note below.
+- Extra tests: the request's two actions, two copies of an app, two requests at once, an app that changed meanwhile, what is forgotten when, what listing again keeps, containers without Full Disk Access.
+
+For the reviews:
+- A location can also come as a file number instead of a path (`file:///.file/id=…`). macOS turns it into a path when it is read, wherever the file is, before the check on the path. Nothing else is looked at.
+- Leaving the Uninstaller while the apps are still being listed: the app is still picked, with nothing on top; the bar at the bottom and the confirm show it. Kept, as the person asked for it.
+- When the request comes in and `AppModel.shared` isn't there yet, it is dropped without a word. The model is made before the provider is set, so it shouldn't happen (M3).
+
+Seen, not changed (out of scope): macOS keeps an app's Info.plist in memory for as long as Dustbunny runs (`Bundle(url:)`), so an app replaced in place by another, or updated, is listed with its old version and bundle ID until Dustbunny restarts, also after Look again. Tried in a small program. The Uninstaller did this before this phase; reading Info.plist from the disk in `AppTraces.installedApps` would fix it.

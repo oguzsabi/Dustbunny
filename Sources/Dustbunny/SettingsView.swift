@@ -24,6 +24,7 @@ struct SettingsView: View {
                 permissions
                 menuBar
                 deletedApps
+                FinderServiceCard()
                 storageAlerts
                 scheduledScan
                 usageHistory
@@ -199,6 +200,21 @@ struct SettingsView: View {
 
     private func addFolder() {
         for u in chooseFolders() where !model.projectRoots.contains(u) { model.projectRoots.append(u) }
+    }
+}
+
+/// Where "Uninstall with Dustbunny" is in Finder, and where to turn it off: macOS lets an app neither read nor change that.
+struct FinderServiceCard: View {
+    var body: some View {
+        SettingsCard(symbol: "contextualmenu.and.cursorarrow", color: Theme.lavender, title: "Uninstall from Finder",
+                     note: "Right-click an app in Finder and choose Uninstall with Dustbunny. If you don't see it, look under Services in the same menu. Dustbunny opens with the app picked; nothing moves until you confirm.") {
+            SettingsRow("You can turn it off in System Settings, under Keyboard Shortcuts, Services.") {
+                Button("Keyboard settings") {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+                }
+                .buttonStyle(SoftButtonStyle(tint: Theme.lavender))
+            }
+        }
     }
 }
 

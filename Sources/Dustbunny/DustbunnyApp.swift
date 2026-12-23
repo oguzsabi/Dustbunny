@@ -103,6 +103,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ScheduledScan.shared.start()
             LeftoverWatcher.shared.start(folders: AppModel.applicationFolders(home: AppModel.home), home: AppModel.home,
                                          fullDiskAccess: FullDiskAccess.isGranted(home: AppModel.home))
+            // Last: a request from Finder can come in the moment this is set.
+            FinderService.start()
         }
     }
 

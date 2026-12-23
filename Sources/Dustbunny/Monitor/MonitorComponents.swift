@@ -22,6 +22,7 @@ enum MonitorWindows {
 
     /// Kept from the main window so the app delegate, which has no SwiftUI environment, can open it.
     static var opener: OpenWindowAction?
+    private static var raising = false
 
     /// Brings the main Dustbunny window forward:
     /// 1. an open (or minimized) main window, titled "Dustbunny" and not a monitor, menu bar or
@@ -40,6 +41,27 @@ enum MonitorWindows {
             return
         }
         openWindow(id: mainWindowID)
+    }
+
+    /// Brings the main window forward for a request from another app ("Uninstall with Dustbunny" in Finder). That app
+    /// is in front, so macOS may not let Dustbunny come forward by itself, and when the request started Dustbunny
+    /// there may be no window yet, nor an `opener` with the menu bar icon hidden. Then macOS is asked to open
+    /// Dustbunny, as a double-click would. Once at a time: two requests close together would open two windows.
+    static func raiseMain() async {
+        guard !raising else { return }
+        raising = true
+        defer { raising = false }
+        func has(_ closedToo: Bool) -> Bool { NSApp.windows.contains { isMainWindow($0, includeClosed: closedToo) } }
+        // Just started: SwiftUI may be about to open the window itself, and a second one must not join it.
+        if !has(true) { try? await Task.sleep(for: .milliseconds(500)) }
+        if let opener {
+            openMain(opener)
+            // A new window takes a moment; asking again before it's there would open another.
+            for _ in 0..<20 where !has(false) { try? await Task.sleep(for: .milliseconds(100)) }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        guard !(has(false) && NSApp.isActive), Bundle.main.bundleURL.pathExtension == "app" else { return }
+        _ = try? await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: NSWorkspace.OpenConfiguration())
     }
 
     static func isMainWindow(_ window: NSWindow, includeClosed: Bool) -> Bool {

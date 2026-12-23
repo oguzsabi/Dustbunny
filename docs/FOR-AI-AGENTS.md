@@ -106,6 +106,8 @@ You can open the app, explain each screen, and walk the person through a cleanup
 3. **Clean.** **Clean up** opens a confirm sheet listing what will move. **Move to Trash** moves it.
 4. **Undo.** **History** lists the last 50 cleanups. **Put back** returns an item from the Trash until the Trash is emptied.
 
+From the release after 2.6.0, the person can also right-click an app in Finder and choose **Uninstall with Dustbunny** (in the menu itself or under Services). It opens the Uninstaller with that app on top and picked, and moves nothing. The person chooses it: don't send that request for them, as it picks an app.
+
 Rules for agents:
 
 - **Ask before every action that changes something**, and say what it changes: **Clean up** and **Move to Trash** on any screen (the Uninstaller and Privacy included), Maintenance **Run**, removing simulators or snapshots, and **Empty Trash**. A yes covers only what you named.
@@ -190,6 +192,7 @@ The person can change settings in the app (⌘,): project folders, the menu bar 
 | `scheduledScan` | string | How often Dustbunny scans by itself while it runs: `never` (the default), `day`, `week` or `month`. It only tells the person what it found |
 | `lastScan` | number | When the last Smart Scan in the app ended, in seconds since 1970. Written by the app; the command line doesn't change it |
 | `scheduledScanOwed` | bool | Another note took the scheduled scan's place before the person answered it, so it scans again at its next hourly look. Written by the app |
+| `servicesRefreshedBuild` | string | The build that last had macOS read its list of services again, for “Uninstall with Dustbunny” in Finder. Written by the app |
 
 Open at login is a macOS login item, not a setting here: the person turns it on in the app's Settings → Permissions or in System Settings → General → Login Items.
 
