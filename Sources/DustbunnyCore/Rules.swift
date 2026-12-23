@@ -95,6 +95,24 @@ public struct Rule: Sendable, Identifiable {
         self.skipNames = Set(skipNames.map { $0.lowercased() })
         self.onlyPrefixes = onlyPrefixes
     }
+
+    /// The folders in home this rule lists or looks into by a fixed name, relative to home, for leaving the rule out
+    /// when one is a link to a place macOS asks about (`ScheduledScan.quietRules`). None for rules that take their
+    /// folders from the environment, never follow a link there, or aren't part of Smart Scan.
+    public var fixedFolders: [String] {
+        switch kind {
+        case .children(let folder): return [folder]
+        // The path itself isn't followed when it's a link; the folders above it are.
+        case .paths(let paths): return paths.map { ($0 as NSString).deletingLastPathComponent }
+        case .oldVersions(let tool): return [tool.folder]
+        case .chromiumCaches(let folders): return folders.map(\.path)
+        case .appSupportCaches: return ["Library/Application Support"]
+        case .orphans: return AppTraces.orphanFolders.sorted()
+        case .testSettings: return [TestSettings.folder]
+        case .projectArtifacts, .unusedApps, .userTemp, .largeFiles, .oldDownloads, .mailAttachments, .recentItems, .browserData:
+            return []
+        }
+    }
 }
 
 public enum Rules {

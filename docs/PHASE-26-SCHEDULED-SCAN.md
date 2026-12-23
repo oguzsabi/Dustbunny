@@ -1,18 +1,18 @@
 # Phase 26: scheduled scan
 
 ## Resume here
-- Stage: implemented (2026-12-23), all six steps; build and all tests pass; see Implementation notes
-- Next: `/deep-test`
+- Stage: `/deep-test`, done (2026-12-23): two bugs fixed, 4 tests added, all tests pass
+- Next: `/deep-ui-test` (rendered pictures only; since the implementation no layout or text changed, only when the note closes), then `/deep-ux`
 - Open questions: none (every choice took the recommended option, see Decisions)
-- Working tree: v2 at bfc659a (2.6.0); the whole change is uncommitted (new: this file, `ScheduledScan.swift`, `ScheduledScanTests.swift`)
+- Working tree: v2 at 22a95f0 (the implementation, on top of 2.6.0); `/deep-test`'s edits are uncommitted
 
 ## Flow
 | Step | Status | Round | Outcome |
 |------|--------|-------|---------|
 | `/deep-plan` | done | 1 | this plan, no open questions |
 | implement | done | 1 | as planned, small deviations noted; 12 new tests, 32 of 33 breaks caught (the last: unneeded code, removed) |
-| `/deep-test` | next | | due rule, quiet project folders, busy states, the shared scan |
-| `/deep-ui-test` | to do | | no browser here: rendered pictures of the Settings card and the note, light and dark; the live run is a maintainer check |
+| `/deep-test` | done | 1 | 2 bugs fixed (links into guarded folders; an old note after a scan by hand), 4 tests added, 30 of 30 breaks caught |
+| `/deep-ui-test` | next | | no browser here: rendered pictures of the Settings card and the note, light and dark; the live run is a maintainer check |
 | `/deep-ux` | to do | | wording and place of the Settings card, the note's text |
 | `/deep-review` | to do | | with `/code-review`, `/simplify`, `/security-review` as AGENTS.md asks |
 
@@ -154,7 +154,8 @@ N/A: one repo. Releasing needs the maintainer's yes; the cask changes only with 
 | Notification clicked days later | Scans again, so the figure on it doesn't matter |
 | Picks made by hand, then Show me | Scans again, which picks anew, as "Scan again" does; picks from tools with their own scan stay |
 | Update installs during it | The app quits; no date was stored, so it runs after the start |
-| Two copies running, another user logged in | Each has its own settings and only reads |
+| Another user logged in | Has settings of their own; both only read |
+| Two copies running for one user (a build next to the installed app) | They share the settings, so both may scan and tell; both only read |
 | Privacy | The note has sizes only, no names or paths; only a date and the owed flag are stored |
 | Languages | N/A: English only, as the app; sizes through `Bytes.format` |
 | Accessibility | A standard picker with a label; the note is the existing view |
@@ -212,6 +213,66 @@ Deviations from the plan, none changing scope:
 
 Not tested by code: the loop's timing, `AppModel.scan()` storing the date (a test would scan the real home), a note really being replaced on screen (its rule and the owed flag are), and the click opening Home. They're in the maintainer checks or for `/deep-test`.
 
+## Unit test pass (deep-test, 2026-12-23)
+
+**Verdict:** proven at code level after two fixes; what needs a running app or macOS's own answer stays a maintainer check.
+
+### Scope
+- Target: 22a95f0 against bfc659a. Reference: this plan (R1–R9, edge cases).
+- Baseline: 266 core (5 skipped), 278 monitor, 62 helper (1 skipped), 0 failures.
+- Independent edge-case pass: 7 cases: 1 bug (B2), 1 for the maintainer checks (full screen), 1 wording fix (two copies), 4 as decided or as before (below).
+
+### Change model
+| Unit | Purpose | Inputs and sources | Invariants | Callers |
+|------|---------|--------------------|------------|---------|
+| `due`, `scanned`, `replaced` | R1, R2 | settings, the clock | never without the setting; a scan clears "owed" | `look`, `AppModel.scan`, `LeftoverAlert` |
+| `look` | R2, R4, R6, R7 | the above, app state, Low Power Mode, heat | no scan unless due, tellable and not in the way; asked again after the scan | the hourly loop |
+| `quietScan`, `quietRoots`, `quietRules` | R3–R5 | saved project and hidden folders, links on disk, Full Disk Access | same totals as `dustbunny scan`; opens no guarded folder without Full Disk Access | `look`; `quietRoots` also Settings |
+| `CLI.report` | R3 | areas, environment | `dustbunny scan` unchanged | the command line, `quietScan` |
+| `LeftoverAlert.note`, `show`, `canTell`, `dismiss` | R5, R8 | the icon's place, the note that's up | one note at a time; a replaced one is told to its owner | storage alerts, leftovers, scheduled scan, the menu bar window |
+
+### Edge cases tested in this pass
+| # | Case, and what produces it | Test | Result |
+|---|----------------------------|------|--------|
+| E1 | A tool's folder is a link into Documents, iCloud Drive or another drive (dotfiles, AI models on an external disk), no Full Disk Access | `testQuietScanFollowsNoLinkIntoAGuardedFolder`, `testQuietRulesLeaveOutOnlyWhatALinkLeadsAway` | bug B1, fixed |
+| E2 | The note is up, the person scans by hand, then another note comes | `testWhatHappensToANoteThatIsUp` | bug B2, fixed |
+| E3 | Storage note over the scheduled one, leftovers over either, "Not now", then another note | same | pass |
+| E4 | Each busy state of the app itself, not only the rule: scan, area scan, clean, confirm, Put back | `testEachBusyStateOfTheAppIsInTheWay` | pass |
+
+Ruled out or left as decided:
+- Areas that list Documents, Downloads or Mail directly: not in Smart Scan, so never in this scan.
+- `~/Applications` being a link into Documents or another drive: tried on a temporary home, it isn't followed, with or without Full Disk Access (Foundation doesn't list through a link in the folder's own place).
+- Duplicates, Similar Images, Space Map or a Maintenance task under way: doesn't hold the scan up, see Decisions.
+- Quitting with an unanswered note up, or a notification nobody looked at: shown counts as told (plan).
+- The icon turned off while a note is up: a notification may come next to it, as for storage notes before this change.
+
+### Test audit
+- The 12 tests of the implementation: all kept. None removed or weakened; no test from before this phase was touched.
+- Added 4: the ones in the table above. `ScheduledScanTests` now has 16.
+- Small openings for tests: `LeftoverAlert.findIcon` (tests put the icon far off the screen, so no note shows) and `inTheWay(_ model:lowPower:heat:)`.
+- Deliberate breaks: 30 tried, 30 caught, all restored. 29 were caught on the first run; the last (the date after a scan by hand) once its test was made stricter.
+
+### Bugs
+- **B1 (R5), fixed:** without Full Disk Access the scheduled scan followed a tool's folder that is a link into a guarded place (`~/.nvm` to dotfiles in Documents, `~/.ollama` to another drive, `~/Library/Developer`, `~/.cache`), where macOS can ask with nobody there. `quietRoots` covered project folders only. Now `quietRules` leaves those rules out, by the same definition of guarded; each rule says which fixed folders it looks in (`Rule.fixedFolders`, no default case, so a new kind has to answer). The Scan button and `dustbunny scan` are unchanged. Before the fix the test found 6 items instead of 2.
+- **B2, fixed:** a scan by hand left the scheduled scan's note up with its old figure. It held back the next scan, and when another note took its place it was marked owed, so a scan and a note followed within the hour. `AppModel.scan()` now calls `scannedByHand()`, which also closes that note, and only that one.
+
+### Checks
+| Check | Result |
+|-------|--------|
+| `swift package clean`, `swift build` | complete, no warnings |
+| `swift test` | 266 core (5 skipped), 282 monitor, 62 helper (1 skipped), 0 failures |
+
+### For the next steps
+- `/deep-ui-test`: the note now closes when a scan by hand ends. No layout or text changed, so the pictures of the card and the note still hold.
+- `/deep-ux`: the Settings hint about Full Disk Access names project folders only (the README names linked tool folders too). With the icon hidden, an old notification stays in Notification Center after a scan by hand; a click on it scans again. "Another X is for you to look through" also counts caches of apps that are open.
+- `/deep-review`: `Rules.swift` changed (one read-only property), so `/security-review` covers it too.
+
+### Not verified (maintainer checks, besides those in the plan)
+- That macOS really stays silent: the tests prove what is opened, not when macOS asks. Third check: also with a tool's folder linked into Documents (such as `~/.nvm`), no Full Disk Access.
+- `AppModel.scan()` storing the date and closing the note: it always scans the real home, so no test calls it. Press Scan with a note up: it closes, and Settings says "Last scan: now".
+- The loop's timing (5 minutes, then hourly) and the click opening Home with a scan: a test would only repeat the two numbers, or scan the real home.
+- With an app in full screen or the menu bar hidden by itself, Dustbunny may not find its icon; with notifications off too, the scan would then wait. Leave one full-screen app open past a due time.
+
 ## Decisions
 The maintainer's standing answer (2026-12-23): "pick suggested solutions, don't ask me anything unless absolutely needed". Each line is the recommended option taken on the maintainer's standing answer; none was answered one by one. No choice needs a new permission or touches a hard rule.
 
@@ -232,6 +293,9 @@ The maintainer's standing answer (2026-12-23): "pick suggested solutions, don't 
 | **What the click opens** | A. Home with a new scan; B. the stored finds | A: nothing old can reach Clean up |
 | **What is kept** | A. only the date of the last scan and whether a note is owed; B. also the finds or a log | A: the README says Dustbunny keeps almost nothing |
 | **Scans by hand** | A. count, so the next one moves; B. don't count | A |
+| **A tool's folder that links into a guarded place** (found in `/deep-test`) | A. leave out just those rules, by the same definition as project folders; B. follow no linked folder at all; C. say so in the README | A: the README promises no question. It adds a property to `Rule`, though `Rules` was not meant to change |
+| **Other tools at work** (Duplicates, Similar Images, Space Map, Maintenance; found in `/deep-test`) | A. don't wait for them; B. count them as a scan under way | A: the plan's list names scans of findings, a clean, a confirm and Put back; these only read or don't touch what is scanned, and the quiet scan takes seconds |
+| **A scan by hand while the note is up** (found in `/deep-test`) | A. close the note; B. leave it, only don't mark it owed | A: its figure is old, and it would hold back the next scan |
 | **Two notes at once** | A. a storage note takes the scheduled scan's place, not the other way round; B. first come, first served | A: a full disk matters more |
 
 ## Questions

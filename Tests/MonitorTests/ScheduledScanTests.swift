@@ -3,7 +3,7 @@ import XCTest
 @testable import DustbunnyCore
 
 /// Phase 26: the scan that runs by itself. Made-up settings and a temporary home only; nothing here looks at this
-/// Mac's files, shows a note or asks macOS for anything.
+/// Mac's files or asks macOS for anything, and the one test with real notes puts them off the screen.
 final class ScheduledScanTests: XCTestCase {
     typealias S = ScheduledScan
     let fm = FileManager.default
@@ -59,6 +59,37 @@ final class ScheduledScanTests: XCTestCase {
         XCTAssertTrue(f(scanning: true)); XCTAssertTrue(f(cleaning: true)); XCTAssertTrue(f(confirming: true))
         XCTAssertTrue(f(restoring: true)); XCTAssertTrue(f(lowPower: true))
         XCTAssertTrue(f(heat: .serious)); XCTAssertTrue(f(heat: .critical))
+    }
+
+    /// The app's own states reach the rule above.
+    @MainActor func testEachBusyStateOfTheAppIsInTheWay() async throws {
+        let dir = fm.temporaryDirectory.appendingPathComponent("ScheduledScanTests-\(UUID())")
+        defer { try? fm.removeItem(at: dir) }
+        let model = AppModel(store: HistoryStore(directory: dir))
+        func busy(lowPower: Bool = false, heat: ProcessInfo.ThermalState = .nominal) -> Bool {
+            S.inTheWay(model, lowPower: lowPower, heat: heat)
+        }
+        XCTAssertFalse(busy())
+        XCTAssertTrue(busy(lowPower: true)); XCTAssertTrue(busy(heat: .serious))
+        model.phase = .scanned
+        XCTAssertFalse(busy(), "finds on the screen aren't in the way: the quiet scan leaves them")
+        model.phase = .scanning
+        XCTAssertTrue(busy())
+        model.phase = .idle
+        model.scanningAreas = [.largeFiles]
+        XCTAssertTrue(busy(), "a tool with its own Scan button")
+        model.scanningAreas = []
+        model.cleaning = true
+        XCTAssertTrue(busy())
+        model.cleaning = false
+        model.showConfirm = true
+        XCTAssertTrue(busy())
+        model.showConfirm = false
+        let putBack = Task { await model.restore(CleanupSession(id: UUID(), date: now, records: [], failures: [], restored: false)) }
+        await Task.yield()
+        XCTAssertTrue(busy(), "Put back")
+        await putBack.value
+        XCTAssertFalse(busy())
     }
 
     /// One look, with everything it asks made up. Returns what it did.
@@ -137,6 +168,78 @@ final class ScheduledScanTests: XCTestCase {
         XCTAssertFalse(may(up: true, upGivesWay: true, givesWay: true), "its own is still up")
     }
 
+    /// The notes themselves, under an icon far off the screen, so nothing shows on this Mac.
+    @MainActor func testWhatHappensToANoteThatIsUp() async throws {
+        LeftoverAlert.findIcon = { NSRect(x: -30_000, y: -30_000, width: 24, height: 24) }
+        defer { LeftoverAlert.dismiss(); LeftoverAlert.findIcon = LeftoverAlert.menuBarIconFrame }
+        let d = try temporaryDefaults()
+        d.set("week", forKey: S.key)
+        var spaceTold = 0
+        func scheduled() async -> Bool {
+            await LeftoverAlert.note(S.text(totals(picked: 5 * gb, all: 5 * gb)), id: S.notificationID, givesWay: true, button: "Show me",
+                                     replaced: { S.replaced(d) }, action: {})
+        }
+        func space() async -> Bool {
+            await LeftoverAlert.note(StorageAlerts.text(.space, bytes: gb), id: StorageAlerts.Kind.space.notificationID, button: "Open",
+                                     replaced: { spaceTold += 1 }, action: {})
+        }
+        func owed() -> Bool { d.bool(forKey: S.owedKey) }
+
+        // A storage note takes its place, and it's owed; not the other way round.
+        var shown = await scheduled()
+        XCTAssertTrue(shown)
+        XCTAssertFalse(NSApp.windows.contains { w in w is NSPanel && w.isVisible && NSScreen.screens.contains { $0.frame.intersects(w.frame) } },
+                       "off the screen")
+        S.scanned(d, at: now)
+        shown = await scheduled()
+        XCTAssertFalse(shown, "its own is still up")
+        XCTAssertFalse(owed())
+        shown = await space()
+        XCTAssertTrue(shown)
+        XCTAssertTrue(owed())
+        shown = await scheduled()
+        XCTAssertFalse(shown)
+        XCTAssertEqual(spaceTold, 0, "the storage note is still up")
+
+        // A deleted app's leftovers take any note's place; neither other note takes theirs.
+        let app = LeftoverOffer(app: KnownApp(bundleID: "com.example.Gone", name: "Gone", path: "/Applications/Gone.app"),
+                                traces: [], sizes: [:], date: now)
+        LeftoverAlert.show([app])
+        XCTAssertEqual(spaceTold, 1)
+        shown = await scheduled()
+        XCTAssertFalse(shown)
+        shown = await space()
+        XCTAssertFalse(shown)
+
+        // Answered (Not now, or the menu bar window opened): not owed, and there's room again.
+        LeftoverAlert.dismiss()
+        S.scanned(d, at: now)
+        shown = await scheduled()
+        XCTAssertTrue(shown)
+        LeftoverAlert.dismiss()
+        LeftoverAlert.show([app])
+        XCTAssertFalse(owed(), "answered before the other note came")
+        LeftoverAlert.dismiss()
+
+        // Found in testing: after a scan by hand the old figure stayed up, held back the next scan, and was owed again
+        // once another note took its place.
+        shown = await scheduled()
+        XCTAssertTrue(shown)
+        let later = now.addingTimeInterval(3600)
+        S.scannedByHand(d, at: later)
+        XCTAssertEqual(d.double(forKey: S.lastKey), later.timeIntervalSince1970, "and the next one is a week from here")
+        let room = await LeftoverAlert.canTell(givesWay: true)
+        XCTAssertTrue(room, "the old note is gone")
+        shown = await space()
+        XCTAssertTrue(shown)
+        XCTAssertFalse(owed())
+        XCTAssertFalse(S.due(d, now: later))
+        // Only its own note: a storage note isn't answered by a scan.
+        S.scannedByHand(d, at: now)
+        shown = await scheduled()
+        XCTAssertFalse(shown, "the storage note stays")
+    }
+
     func testAReplacedNoteIsOwedAndKeepsTheDate() throws {
         let d = try temporaryDefaults()
         d.set("month", forKey: S.key)
@@ -198,6 +301,32 @@ final class ScheduledScanTests: XCTestCase {
         XCTAssertEqual(S.quietRoots(roots, home: link, fullDiskAccess: false), [roots[2]])
     }
 
+    /// One link at a time: only the rules that would follow it are left out.
+    func testQuietRulesLeaveOutOnlyWhatALinkLeadsAway() throws {
+        let rules = Rules.all.filter { CLI.defaultAreas.contains($0.area) }
+        func leftOut(_ link: String?, to target: String = "Documents/kept", fullDiskAccess: Bool = false) throws -> Set<String> {
+            let home = try temporaryHome()
+            try fm.createDirectory(at: home.appendingPathComponent(target), withIntermediateDirectories: true)
+            if let link {
+                let at = home.appendingPathComponent(link)
+                try fm.createDirectory(at: at.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.createSymbolicLink(at: at, withDestinationURL: home.appendingPathComponent(target))
+            }
+            let kept = Set(S.quietRules(rules, home: home, fullDiskAccess: fullDiskAccess).map(\.id))
+            return Set(rules.map(\.id)).subtracting(kept)
+        }
+        XCTAssertEqual(try leftOut(nil), [], "no links: every rule runs, the one that lists Containers too")
+        XCTAssertEqual(try leftOut(".ollama"), ["ollama-models"])
+        XCTAssertEqual(try leftOut(".ollama", fullDiskAccess: true), [])
+        XCTAssertEqual(try leftOut(".ollama", to: "models"), [], "a link to a folder nothing guards")
+        XCTAssertEqual(try leftOut(".ollama", to: "Library/Mobile Documents/models"), ["ollama-models"], "iCloud Drive")
+        XCTAssertEqual(try leftOut(".nvm/versions/node"), ["nvm-versions"], "that rule follows a link in the folder's own place")
+        XCTAssertEqual(try leftOut("Library/HTTPStorages"), ["orphans"])
+        XCTAssertEqual(try leftOut("Library/Preferences"), ["test-settings"])
+        // VS Code's rule stays: its folder isn't there, so there's nothing to look into.
+        XCTAssertEqual(try leftOut("Library/Application Support"), ["app-data-caches", "orphans"])
+    }
+
     func testQuietScanCountsWhatTheCommandLineDoes() async throws {
         let home = try temporaryHome()
         func at(_ rel: String) -> URL { home.appendingPathComponent(rel) }
@@ -245,5 +374,39 @@ final class ScheduledScanTests: XCTestCase {
         XCTAssertEqual(with.count, 4)
         XCTAssertEqual(with, commandLine(["www", "Documents"], fullDiskAccess: true))
         XCTAssertEqual(CLITests().snapshot(home), before, "a scan changes nothing")
+    }
+
+    /// A tool's folder kept elsewhere through a link (dotfiles in Documents, models on another drive) is as guarded as a
+    /// project folder there: without Full Disk Access the scan by itself doesn't follow it, and still finds the rest.
+    func testQuietScanFollowsNoLinkIntoAGuardedFolder() async throws {
+        let home = try temporaryHome()
+        func at(_ rel: String) -> URL { home.appendingPathComponent(rel) }
+        func put(_ rel: String, _ bytes: Int) throws {
+            try fm.createDirectory(at: at(rel).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(count: bytes).write(to: at(rel))
+        }
+        try put("Documents/dotfiles/.nvm/versions/node/v18.0.0/blob", 21_000_000)
+        try put("Documents/dotfiles/.nvm/versions/node/v20.0.0/blob", 21_000_000)
+        try put("Documents/models/.ollama/models/blob", 21_000_000)
+        try put("Documents/Developer/Xcode/DerivedData/App-abc/blob", 3_000_000)
+        try put("Documents/chrome-devtools-mcp/chrome-profile/Default/GPUCache/blob", 3_000_000)
+        try fm.createDirectory(at: at("Library"), withIntermediateDirectories: true)
+        for (link, to) in [(".nvm", "Documents/dotfiles/.nvm"), (".ollama", "Documents/models/.ollama"),
+                           ("Library/Developer", "Documents/Developer"), (".cache", "Documents")] {
+            try fm.createSymbolicLink(at: at(link), withDestinationURL: at(to))
+        }
+        // Linked to a folder nothing guards: still looked in.
+        try put("tools/.npm/_cacache/blob", 3_000_000)
+        try fm.createSymbolicLink(at: at(".npm"), withDestinationURL: at("tools/.npm"))
+        try put("Library/Caches/com.example.Free/blob", 3_000_000)
+        func quiet(fullDiskAccess: Bool) async -> ScanReport.Totals {
+            await S.quietScan(home: home, applicationFolders: [], settings: { _ in nil }, fullDiskAccess: fullDiskAccess,
+                              running: [], appNames: [:], tempRoot: at("tmp"))
+        }
+        let free = DiskSize.allocated(at("Library/Caches/com.example.Free")) + DiskSize.allocated(at("tools/.npm/_cacache"))
+        let without = await quiet(fullDiskAccess: false)
+        XCTAssertEqual(without, .init(count: 2, bytes: free, preselectedBytes: free))
+        let with = await quiet(fullDiskAccess: true)
+        XCTAssertEqual(with.count, 6, "with Full Disk Access macOS doesn't ask, so all are found")
     }
 }

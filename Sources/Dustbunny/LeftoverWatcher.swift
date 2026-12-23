@@ -262,10 +262,12 @@ enum LeftoverAlert {
     private static var panel: NSPanel?
     /// Set while the note that's up came through `note`: what to do when another takes its place unanswered, and
     /// whether any other note may.
-    private static var up: (replaced: () -> Void, givesWay: Bool)?
+    private static var up: (id: String, replaced: () -> Void, givesWay: Bool)?
+    /// Where the menu bar icon is; tests put one off the screen.
+    static var findIcon: () -> NSRect? = menuBarIconFrame
 
     static func show(_ offers: [LeftoverOffer]) {
-        if let icon = menuBarIconFrame() {
+        if let icon = findIcon() {
             up?.replaced()
             showPanel(text(offers), button: "Review…", action: review, under: icon)
         } else {
@@ -279,10 +281,10 @@ enum LeftoverAlert {
     static func note(_ text: (title: String, body: String), id: String, givesWay: Bool = false, button: String,
                      replaced: @escaping () -> Void, action: @escaping () -> Void) async -> Bool {
         guard await canTell(givesWay: givesWay) else { return false }
-        if let icon = menuBarIconFrame() {
+        if let icon = findIcon() {
             up?.replaced()
             showPanel(text, button: button, action: { dismiss(); action() }, under: icon)
-            up = (replaced, givesWay)
+            up = (id, replaced, givesWay)
             return true
         }
         guard canNotify else { return false }
@@ -291,7 +293,7 @@ enum LeftoverAlert {
 
     /// Whether `note` could tell the person now. Never makes macOS ask about notifications.
     static func canTell(givesWay: Bool) async -> Bool {
-        if menuBarIconFrame() != nil {
+        if findIcon() != nil {
             return mayShow(noteUp: panel != nil, upGivesWay: up?.givesWay ?? false, givesWay: givesWay)
         }
         guard canNotify else { return false }
@@ -314,6 +316,11 @@ enum LeftoverAlert {
         panel?.orderOut(nil)
         panel = nil
         up = nil
+    }
+
+    /// Closes the note shown with this ID, if it's still up: what it says no longer holds.
+    static func dismiss(_ id: String) {
+        if up?.id == id { dismiss() }
     }
 
     /// Opens the Leftovers screen with the deleted apps' files listed.

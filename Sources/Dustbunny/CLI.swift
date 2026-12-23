@@ -163,10 +163,11 @@ enum CLI {
     }
 
     /// The same scan, filters and picks as the app's Scan button (`AppModel.scan`). Reads only. Never needs the main
-    /// thread, which the command line blocks while it waits.
+    /// thread, which the command line blocks while it waits. `rules` narrows the areas' rules (`ScheduledScan`).
     static func report(areas: [Area], env: ScanEnvironment, hidden: Set<String>, running: [RunningApp],
+                       rules narrow: @Sendable ([Rule]) -> [Rule] = { $0 },
                        protected: @Sendable (URL) -> Bool = { MoveCheck.needsPassword($0) }, now: Date = Date()) async -> ScanReport {
-        let rules = Rules.all.filter { areas.contains($0.area) }
+        let rules = narrow(Rules.all.filter { areas.contains($0.area) })
         let found = AppModel.stillThere(await Scanner(env: env).scan(rules))
         let lockedBy = { (f: Finding) in AppModel.blockingApp(for: f, running: running) }
         // Each path asked once, for the pre-picks and the report.

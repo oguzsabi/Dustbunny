@@ -55,6 +55,13 @@ final class ScheduledScan {
         d.removeObject(forKey: owedKey)
     }
 
+    /// The Scan button's scan ended. It also answers a note that's still up, whose figure is now old: left there, it
+    /// would hold back the next scan, and count as owed once another note took its place.
+    static func scannedByHand(_ d: UserDefaults = .standard, at now: Date = Date()) {
+        scanned(d, at: now)
+        LeftoverAlert.dismiss(notificationID)
+    }
+
     /// Another note took the place of this one before anyone answered it. The date stays: the scan did happen.
     nonisolated static func replaced(_ d: UserDefaults = .standard) { d.set(true, forKey: owedKey) }
 
@@ -64,11 +71,10 @@ final class ScheduledScan {
         scanning || cleaning || confirming || restoring || lowPower || heat == .serious || heat == .critical
     }
 
-    private static func inTheWay(_ model: AppModel) -> Bool {
-        let mac = ProcessInfo.processInfo
-        return inTheWay(scanning: model.phase == .scanning || !model.scanningAreas.isEmpty, cleaning: model.cleaning,
-                        confirming: model.showConfirm, restoring: model.restoring,
-                        lowPower: mac.isLowPowerModeEnabled, heat: mac.thermalState)
+    static func inTheWay(_ model: AppModel, lowPower: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled,
+                         heat: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState) -> Bool {
+        inTheWay(scanning: model.phase == .scanning || !model.scanningAreas.isEmpty, cleaning: model.cleaning,
+                 confirming: model.showConfirm, restoring: model.restoring, lowPower: lowPower, heat: heat)
     }
 
     // MARK: Looking
@@ -128,7 +134,8 @@ final class ScheduledScan {
             let env = ScanEnvironment.live(home: home, applicationFolders: applicationFolders,
                                            projectRoots: quietRoots(roots, home: home, fullDiskAccess: fullDiskAccess),
                                            fullDiskAccess: fullDiskAccess, tempRoot: tempRoot, appNames: appNames)
-            return await CLI.report(areas: CLI.defaultAreas, env: env, hidden: hidden, running: running).totals
+            return await CLI.report(areas: CLI.defaultAreas, env: env, hidden: hidden, running: running,
+                                    rules: { quietRules($0, home: home, fullDiskAccess: fullDiskAccess) }).totals
         }.value
     }
 
@@ -137,15 +144,35 @@ final class ScheduledScan {
     /// where they lead. Can wait on a slow drive, so call it off the main thread.
     nonisolated static func quietRoots(_ roots: [URL], home: URL, fullDiskAccess: Bool) -> [URL] {
         guard !fullDiskAccess else { return roots }
+        let asks = asksAbout(home: home)
+        // By name first, so no link inside a guarded folder is followed.
+        return roots.filter { !asks($0) && !asks(SpaceMapScanner.realURL($0)) }
+    }
+
+    /// The rules that can run without macOS asking: without Full Disk Access, none whose folder is a link to a guarded
+    /// or cloud folder or another drive (dotfiles in Documents, AI models on an external disk). Like `quietRoots`.
+    nonisolated static func quietRules(_ rules: [Rule], home: URL, fullDiskAccess: Bool) -> [Rule] {
+        guard !fullDiskAccess else { return rules }
+        let asks = asksAbout(home: home), home = SpaceMapScanner.realURL(home)
+        return rules.filter { rule in
+            !rule.fixedFolders.contains { folder in
+                let named = home.appendingPathComponent(folder), real = SpaceMapScanner.realURL(named)
+                // One that isn't a link is where the rule means to look, and the scanner knows what to skip there.
+                return real.path.lowercased() != named.path.lowercased() && asks(real)
+            }
+        }
+    }
+
+    /// Whether macOS may ask before a folder is read without Full Disk Access: it is, is inside or holds a guarded or
+    /// cloud folder, or is on another drive.
+    private nonisolated static func asksAbout(home: URL) -> (URL) -> Bool {
         // Letter case doesn't matter: on most Macs "documents" is Documents.
         let guarded = SpaceMapScanner.avoided(home: home, fullDiskAccess: false).keys.map { $0.lowercased() } + ["/volumes"]
-        func asks(_ url: URL) -> Bool {
+        return { url in
             let path = url.path.lowercased()
             func isIn(_ a: String, _ b: String) -> Bool { a == b || a.hasPrefix(b.hasSuffix("/") ? b : b + "/") }
             return guarded.contains { isIn(path, $0) || isIn($0, path) }
         }
-        // By name first, so no link inside a guarded folder is followed.
-        return roots.filter { !asks($0) && !asks(SpaceMapScanner.realURL($0)) }
     }
 
     // MARK: Telling
