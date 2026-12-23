@@ -207,8 +207,10 @@ struct SettingsView: View {
 struct FinderServiceCard: View {
     var body: some View {
         SettingsCard(symbol: "contextualmenu.and.cursorarrow", color: Theme.lavender, title: "Uninstall from Finder",
-                     note: "Right-click an app in Finder and choose Uninstall with Dustbunny. If you don't see it, look under Services in the same menu. Dustbunny opens with the app picked; nothing moves until you confirm.") {
-            SettingsRow("You can turn it off in System Settings, under Keyboard Shortcuts, Services.") {
+                     note: "Dustbunny opens with the app picked, and nothing moves until you confirm. It works for the apps the Uninstaller lists.") {
+            Text("Right-click an app in Finder and choose “Uninstall with Dustbunny”. If you don't see it, look under Services in the same menu.")
+                .foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+            SettingsRow("To turn it off: Keyboard Shortcuts, then Services.", muted: true) {
                 Button("Keyboard settings") {
                     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
                 }

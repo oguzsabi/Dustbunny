@@ -224,6 +224,8 @@ final class AppModel {
             if !showConfirm && !pickedByBox.isEmpty { selected.subtract(pickedByBox); pickedByBox = [] }
             // Picks whose app opened meanwhile were kept for the confirm's list only.
             if !showConfirm && oldValue { setRunning(running) }
+            // Said in the sheet; in the window it would say again what's no longer so.
+            if !showConfirm && oldValue && notice == FinderService.Refusal.busy.sentence { notice = nil }
         }
     }
     /// What the confirm's "Also move its data" box picked, apart from files the person picked one by one.
@@ -588,6 +590,10 @@ final class AppModel {
         notice = FinderService.Refusal.busy.sentence
         return true
     }
+
+    /// Whether the note shows in the clean-up's sheet instead of the window, where the sheet would hide it: the answer
+    /// to a request from Finder that came in meanwhile.
+    var noticeIsInSheet: Bool { showConfirm && notice == FinderService.Refusal.busy.sentence }
 
     private func showAndPick(_ asked: [FinderService.Asked], folders: [URL], home: URL, openNow: () -> [RunningApp],
                              refusal: ((URL) -> String?)?) async {

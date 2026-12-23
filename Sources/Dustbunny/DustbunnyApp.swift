@@ -184,7 +184,7 @@ struct RootView: View {
             UpdateSheet().environment(model)
         }
         .overlay(alignment: .top) {
-            if let n = model.notice {
+            if let n = model.notice, !model.noticeIsInSheet {
                 Toast(text: n) { model.notice = nil }
                     .padding(.top, 14)
                     .transition(.move(edge: .top).combined(with: .opacity))

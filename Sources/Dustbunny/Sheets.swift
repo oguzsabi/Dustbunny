@@ -12,6 +12,11 @@ struct CleanFlowSheet: View {
             else { ConfirmSheet() }
         }
         .interactiveDismissDisabled(model.cleaning)
+        .overlay(alignment: .top) {
+            if model.noticeIsInSheet, let n = model.notice {
+                Toast(text: n) { model.notice = nil }.padding(14)
+            }
+        }
     }
 }
 

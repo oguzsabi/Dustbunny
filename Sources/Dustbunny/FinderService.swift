@@ -73,7 +73,7 @@ final class FinderService: NSObject {
 
     /// Why an app that was asked for can't be shown.
     enum Refusal: Equatable, Sendable {
-        case busy, gone, dustbunny, macOS, apple, elsewhere, someOfThem
+        case busy, gone, dustbunny, macOS, apple, elsewhere, someOfThem, noneOfThem
 
         var sentence: String {
             switch self {
@@ -81,9 +81,10 @@ final class FinderService: NSObject {
             case .gone: "That app isn't there any more."
             case .dustbunny: "Dustbunny can't uninstall itself. Quit it and drag it to the Trash in Finder."
             case .macOS: "That app is part of macOS, so it stays."
-            case .apple: "Dustbunny doesn't uninstall that app from Apple."
+            case .apple: "That app is from Apple, and Dustbunny doesn't uninstall it."
             case .elsewhere: "Dustbunny only uninstalls apps in your Applications folders."
             case .someOfThem: "Some of those apps can't be uninstalled here."
+            case .noneOfThem: "None of those apps can be uninstalled here."
             }
         }
     }
@@ -125,7 +126,12 @@ final class FinderService: NSObject {
             case .failure(let why): refusals.append(why.refusal)
             }
         }
-        out.refusal = out.apps.isEmpty ? refusals.first : refusals.isEmpty ? nil : .someOfThem
+        if !out.apps.isEmpty {
+            out.refusal = refusals.isEmpty ? nil : .someOfThem
+        } else {
+            // The other sentences are about one app.
+            out.refusal = refusals.count > 1 && Set(refusals) != [.elsewhere] ? .noneOfThem : refusals.first
+        }
         return out
     }
 

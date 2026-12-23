@@ -125,6 +125,19 @@ final class UninstallerModel {
         if !asked.isEmpty { asked = [] }
     }
 
+    /// What the screen says instead of its usual line while apps chosen in Finder are on top: that they are, and what
+    /// to press.
+    func askedLine(selected: Set<String>) -> String? {
+        let rows = apps.filter { asked.contains($0.id) }
+        guard !rows.isEmpty else { return nil }
+        let picked = rows.filter { selected.contains($0.id) }.count
+        let one = rows.count == 1, them = one ? "The app you chose in Finder is" : "The apps you chose in Finder are"
+        if rows.contains(where: { traces[$0.id] == nil }) { return "\(them) on top, being measured. Nothing moves until you confirm." }
+        if picked == 0 { return "\(them) on top, but not picked. Nothing moves until you confirm." }
+        return (picked == rows.count ? "\(them) picked." : "Some apps you chose in Finder are picked.")
+            + " Press Clean up next; nothing moves until you confirm."
+    }
+
     enum Sort: String, CaseIterable { case size = "Size", name = "Name", used = "Last opened" }
 
     /// The list as it's shown: what the search leaves, sorted, with the apps asked for in Finder on top.
@@ -168,7 +181,8 @@ struct UninstallerView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             ScreenHeader(screen: .uninstaller,
-                         subtitle: "Remove an app and, if you like, the files it keeps around your Mac. Everything goes to the Trash.") {
+                         subtitle: "Remove an app and, if you like, the files it keeps around your Mac. Everything goes to the Trash.",
+                         instead: u.askedLine(selected: model.selected)) {
                 if u.measured {
                     Button("Look again") { u.load(folders: model.applicationFolders, home: model.home, fullDiskAccess: model.hasFullDiskAccess) }
                         .buttonStyle(SoftButtonStyle())

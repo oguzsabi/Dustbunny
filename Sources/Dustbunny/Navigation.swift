@@ -242,6 +242,8 @@ struct RecentTools: Equatable {
 struct ScreenHeader<Trailing: View>: View {
     let screen: Screen
     let subtitle: String
+    /// Shown for now in the subtitle's place, which stays at least as tall as the subtitle, so a shorter line moves nothing.
+    var instead: String? = nil
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
@@ -249,8 +251,12 @@ struct ScreenHeader<Trailing: View>: View {
             IconBlob(symbol: screen.symbol, color: screen.color, size: 54)
             VStack(alignment: .leading, spacing: 4) {
                 Text(screen.title).font(.rounded(26, .bold)).foregroundStyle(Theme.ink)
-                Text(subtitle).font(.rounded(14)).foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
+                ZStack(alignment: .topLeading) {
+                    Text(subtitle).opacity(instead == nil ? 1 : 0).accessibilityHidden(instead != nil)
+                    if let instead { Text(instead) }
+                }
+                .font(.rounded(14)).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             trailing

@@ -1,10 +1,10 @@
 # Phase 29: "Uninstall with Dustbunny" in Finder
 
 ## Resume here
-- Stage: `/deep-test`, done (2026-12-23), not committed
-- Next: look at the rows and the sentences by eye, then the reviews with `/security-review` (step 7). The maintainer can check M0 and M1 with the installed build; if M1 fails, see "If the check fails". M2 to M4 need a build with these fixes. M0 to M7 are all open
+- Stage: `/deep-ui-test` and `/deep-ux`, done (2026-12-23), not committed
+- Next: commit, then `/deep-review` with `/security-review` (step 7). The maintainer can check M0 and M1 with the installed build; if M1 fails, see "If the check fails". M2 to M4 and M8 need a build with these changes. M0 to M8 are all open
 - Open questions: none
-- Working tree: v2 at 3c084e1 (the implementation) plus `/deep-test`'s changes, uncommitted. The build of 3c084e1 is installed
+- Working tree: v2 at 8d3ec43 (the implementation and `/deep-test`) plus the changes of these two steps, uncommitted. The build of 3c084e1 is installed
 
 ## Flow
 | Step | Status | Round | Outcome |
@@ -12,6 +12,8 @@
 | `/deep-plan` | done | 1 | a macOS service instead of a Finder extension; no open questions; M0 and M1 need a person |
 | implement | done | 1 | steps 1 to 4 and 6; logic and UI changed; two bugs found and fixed on the way; M0 to M7 open |
 | `/deep-test` | done | 1 | logic changed, UI a little (one sentence, the row while its app is measured); 7 bugs fixed, 1 of them a regression in the Uninstaller (its list after a Put back); 46 of 46 deliberate breaks caught; M0 to M7 open |
+| `/deep-ui-test` | done | 1 | 9 scenarios in pictures, light and dark, two sizes; 2 bugs fixed (the busy sentence hidden by a sheet; sentences about one app said of several); M8 added |
+| `/deep-ux` | done | 1 | logic changed a little, UI changed; the screen now says what was chosen and what to press, the card starts with how to use it, one sentence reworded; 5 suggestions left |
 
 ## Plan
 
@@ -126,7 +128,7 @@ Details that are easy to miss:
 - **After an update.** Apple says the list of services is built at login. Call `NSUpdateDynamicServices()` once per build (a stored build number, like `helperRegisteredBuild`), only from a real app bundle. It asks nothing of the person.
 
 ### What is said
-Shown as the usual note at the top of the window. One sentence, for the first reason that fits, and only when something asked for can't be shown:
+Shown as the usual note at the top of the window. One sentence, for the first reason that fits, and only when something asked for can't be shown. While a confirm, a clean or its result is up, the busy one shows at the top of that sheet, and goes with it:
 
 | Case | Sentence |
 |------|----------|
@@ -134,11 +136,21 @@ Shown as the usual note at the top of the window. One sentence, for the first re
 | Gone | "That app isn't there any more." |
 | Dustbunny | "Dustbunny can't uninstall itself. Quit it and drag it to the Trash in Finder." |
 | macOS's own | "That app is part of macOS, so it stays." |
-| Apple's, in an Applications folder, but not listed | "Dustbunny doesn't uninstall that app from Apple." |
+| Apple's, in an Applications folder, but not listed | "That app is from Apple, and Dustbunny doesn't uninstall it." |
 | Anything else not listed | "Dustbunny only uninstalls apps in your Applications folders." |
 | Some of several | "Some of those apps can't be uninstalled here." |
+| None of several, unless all are outside the Applications folders | "None of those apps can be uninstalled here." |
 
-Settings card "Uninstall from Finder", after "When you delete an app": "Right-click an app in Finder and choose Uninstall with Dustbunny. If you don't see it, look under Services in the same menu. Dustbunny opens with the app picked; nothing moves until you confirm. You can turn it off in System Settings, under Keyboard Shortcuts, Services." With a button "Keyboard settings", which opens that page (`x-apple.systempreferences:com.apple.Keyboard-Settings.extension`; the ID was read on macOS 27.2.1). No switch: macOS gives apps no way to read or change this one (`NSSetShowsServicesMenuItem` "has no effect").
+While the apps chosen in Finder are on top, the line under the Uninstaller's title says so instead of its usual text:
+
+| Case | Line |
+|------|------|
+| Being measured | "The app you chose in Finder is on top, being measured. Nothing moves until you confirm." |
+| Picked | "The app you chose in Finder is picked. Press Clean up next; nothing moves until you confirm." |
+| Some picked | "Some apps you chose in Finder are picked. Press Clean up next; nothing moves until you confirm." |
+| None picked (open, protected, or unpicked) | "The app you chose in Finder is on top, but not picked. Nothing moves until you confirm." |
+
+Settings card "Uninstall from Finder", after "When you delete an app": "Right-click an app in Finder and choose “Uninstall with Dustbunny”. If you don't see it, look under Services in the same menu." Then "To turn it off: Keyboard Shortcuts, then Services.", and as the note "Dustbunny opens with the app picked, and nothing moves until you confirm. It works for the apps the Uninstaller lists." With a button "Keyboard settings", which opens that page (`x-apple.systempreferences:com.apple.Keyboard-Settings.extension`; the ID was read on macOS 27.2.1). No switch: macOS gives apps no way to read or change this one (`NSSetShowsServicesMenuItem` "has no effect").
 
 ### Implementation order
 1. `FinderService.swift` with reading, matching and sentences, and its tests → verify: `swift test --filter FinderServiceTests`
@@ -234,6 +246,7 @@ Maintainer checks (a real Finder; pick any app, and stop before confirming):
 - **M5** After an update through Check now: the item is there without logging out, and the helper is still on
 - **M6** The card's button opens Keyboard settings (the page, not the Services list itself); the item turned off under Keyboard Shortcuts → Services is gone from the menu
 - **M7** M1 on macOS 14, 15 or 26, if a Mac with one is at hand
+- **M8** Uninstall something small, leave the result open, and choose the item on another app: the busy sentence is at the top of the result, once, and readable
 
 ### Assumptions (not verified)
 - That the item shows by default, and where, on any macOS version (M1, M7). Apple's page implies it and doesn't state it; nobody has seen it with this app.
@@ -266,6 +279,12 @@ All taken on the maintainer's standing answer of 2026-12-23 ("pick suggested sol
 | `/System/Volumes/Data/Applications` (`/deep-test`) | A read as `/Applications` / B refuse it | **A.** It is the same folder, and every check still follows |
 | An empty or unreadable request (`/deep-test`) | A the window, no word / B a sentence | **A.** Finder doesn't send one for an app, and there's nothing true to say about it |
 | Bringing the list up to date after an update | A once per build / B leave it to the next login | **A.** Otherwise the item may be missing until the next login |
+| The busy sentence behind an open sheet (`/deep-ui-test`) | A show that one sentence in the sheet / B show every note there / C leave it | **A.** R5 asks for it to be said, and hidden it isn't. B changes what other screens say, outside this phase; listed as a suggestion |
+| Several apps, none of which can be shown (`/deep-ui-test`) | A a sentence of its own / B the first reason, as planned | **A.** "That app is part of macOS" about three apps isn't true of all. When all are outside the Applications folders, that sentence fits and stays |
+| Telling what was chosen and what to press (`/deep-ux`) | A in the line under the title / B a note or box of its own / C a mark on the row / D leave it | **A.** First thing read, no new element, nothing moves. B pushes the list down; C doesn't say what to press |
+| The Apple sentence (`/deep-ux`) | A "That app is from Apple, and Dustbunny doesn't uninstall it." / B as it was | **A.** "uninstall that app from Apple" can be read as removing it from Apple |
+| The Settings card (`/deep-ux`) | A first how to use it, then how to turn it off / B as it was | **A.** Its first line told how to turn off something not yet explained |
+| The card's button (`/deep-ux`) | A keep "Keyboard settings" / B "Show me", as its neighbours / C "Open Settings" | **A.** It names the page, like "Login Items settings" on the Login Items screen; "Show me" opens Dustbunny's own guide |
 
 ## Implementation notes
 2026-12-23, steps 1 to 4 and 6. Step 5 (M1) waits for the installed build, step 7 for the review.
@@ -372,3 +391,96 @@ A request that moves, quits or confirms anything; endless "Measuring…"; an app
 | Helper | the same with `HelperTests.xctest` | 62, 1 skipped, 0 failures |
 
 The app bundle wasn't built again: `build-app.sh` and the Info.plist entry are unchanged.
+
+## UI test pass (deep-ui-test, 2026-12-23)
+
+**Verdict:** what a picture can show holds after two fixes. The real window, Finder and its menu stay maintainer checks.
+
+### Scope
+- Pictures drawn from the app's own views by a temporary test (removed), with made-up apps; not in the repo. No app was started, no request sent
+- Drawn: the Uninstaller with the Clean up bar and the note, as the main window puts them together, without the sidebar: 690 x 680 (the smallest window, 940 x 680) and 1150 x 860. Settings at its one size, 560 x 640. English only
+- Neighbours: the Uninstaller with nothing asked for, which also stands for every other screen that uses the changed header; every card around the new one; the confirm, the clean and the result
+- Independent scenario pass: skipped, one screen, one card and a sentence; `/deep-test` had one
+
+### Requirements
+| R# | Rows | Status |
+|----|------|--------|
+| R2 | S1, S2, S3, S5, S8 | verified in pictures; the window itself is M2, M3 |
+| R3 | S3, S4 | verified in pictures and tests |
+| R4 | S3, S6 | verified in pictures and tests |
+| R5 | S6, S9 | verified after a fix; over the real window it's M8 |
+| R7 | S7 | verified in pictures; the button is M6 |
+| R1, R6, R8 | none | nothing to see in a picture: M1, M5, and the docs |
+
+### Scenario matrix
+All light and dark, with made-up apps.
+
+| ID | R# | Scenario | Context | Expected | Status |
+|----|----|----------|---------|----------|--------|
+| S1 | R2 | The asked app while it's measured | smallest and wide | on top, spinner, tick disabled, files closed | pass |
+| S2 | R2 | Measured and picked | same | ticked, files open below it, Clean up at the bottom | pass |
+| S3 | R2, R3, R4 | Two asked, both picked; three asked: one picked, one open, one protected | same | on top in that order, each says why it isn't picked | pass |
+| S4 | R3 | An open app alone; a protected app alone | same | not picked, no Clean up bar, the row says why and has its button | pass |
+| S5 | R2 | Asked with a search typed, sorted by name, list scrolled down | same | search cleared, list at the top, sort kept | pass |
+| S6 | R4, R5 | Each of the eight sentences as the note at the top | same | whole, on one line, off the list | pass after U1 |
+| S7 | R7 | The card between its neighbours; also 497 wide, as with a scroll bar that always shows | 560 x 640 | lined up, nothing cut off | pass |
+| S8 | R2 | The Uninstaller with nothing asked for | smallest and wide | as before these two steps | pass, the same picture to the pixel |
+| S9 | R5 | The busy sentence while a confirm, a clean or a result is up | the sheet alone | readable, no button covered | pass after U2, the sheet over the window not seen |
+
+### Bugs fixed
+- **U1 (S6):** of several apps, none of which can be shown, a sentence about one was said ("That app is part of macOS"). Now "None of those apps can be uninstalled here." Test: `testEachRefusalHasItsSentence`
+- **U2 (S9):** the busy sentence was in the window, behind the sheet that made Dustbunny busy, and gone after six seconds. It now shows at the top of that sheet instead (`AppModel.noticeIsInSheet`), and goes when the sheet closes. Test: `testTheBusyNoteShowsInTheSheet`
+
+Found while making the change below: a line shorter than the usual one moved the search field and the list up by 14 points when a request came in. The line now keeps at least the usual one's height (`ScreenHeader.instead`). `testAScreenThatOpensOnARequestIsLaidOutAsUsual` caught it.
+
+### E2E
+None in this repo, none added.
+
+### Not verified
+- The sheet over the real window (M8), and whether macOS puts the note where the picture has it
+- That the window shows or leaves out the note by `noticeIsInSheet`: read in the code; the answer itself is tested
+- That the list stays put at every width: tested at one, seen at two. A line that wraps where the usual one doesn't would still move it by a line
+- The flicker of a small app's row while it's measured: a picture can't show it
+- With "always show scroll bars", only the card's width was drawn, not the whole screen
+
+### Checks
+| Check | Result |
+|-------|--------|
+| `swift build --build-tests`, from scratch in a folder of its own | no warnings |
+| DustbunnyCoreTests | 267, 5 skipped, 0 failures |
+| MonitorTests | 327 (36 in FinderServiceTests, 2 new), 0 failures |
+| HelperTests | 62, 1 skipped, 0 failures |
+| Deliberate breaks | 12 of 12 caught, all restored |
+
+## UX review (deep-ux, 2026-12-23)
+
+**Summary:** the right app was plainly picked, but nothing said it came from Finder, nor that "Clean up" is the button that uninstalls. One line under the title now does.
+
+### Scope
+- The Uninstaller after a request, the sentences, the Settings card. Compared with: the other cards, the Login Items screen, the confirm
+- Persona: someone who right-clicked an app and never saw the Uninstaller. Same pictures as above. Independent pass: skipped, one line, one card and the sentences
+
+### First impressions
+| Screen | What it seems to be for | Main action seen | Matches intent? |
+|--------|-------------------------|------------------|-----------------|
+| Uninstaller, picked | uninstalling; my app is on top with a tick | Clean up 150 MB | the app yes; "Clean up" isn't "uninstall": fixed with the line |
+| Uninstaller, measuring | a list; my app on top, greyed | none | unclear that anything will happen: fixed with the line |
+| Uninstaller, app open | my app is open | Quit | yes; that it isn't picked had to be guessed: fixed with the line |
+| Settings card | turning something off | Keyboard settings | no: it should tell how to use it. Fixed |
+
+### Suggestions, ranked
+Done, all small:
+1. **Friction:** say what was chosen in Finder, whether it's picked and what to press, under the title. It changes as apps are measured, picked, unpicked or uninstalled (`testTheScreenSaysWhatWasChosenInFinder`)
+2. **Friction:** the card starts with how to use the item; turning it off comes second, and says what to press on the page the button opens
+3. **Polish:** the Apple sentence reworded
+
+Kept as is: the card's place (after "When you delete an app") and its button's label; see Decisions.
+
+For `/security-review`: any program can send a request, and the line then says "you chose in Finder" of an app the person didn't choose. It names nothing from the request, says the app is picked, and nothing moves without the confirm.
+
+Left, for the maintainer or a later phase:
+1. **Friction, S:** every note set while the clean-up sheet is up is hidden the same way, among them "Moved to the Trash, but History couldn't be saved". Showing all of them there means dropping one condition in `noticeIsInSheet`, but other screens' notes need a look first
+2. **Friction, S:** once an open app has quit, the person ticks it by hand. Picking it by itself would go against "nothing is picked unseen"; the line says it isn't picked
+3. **Polish, S:** with several apps, mark each row chosen in Finder; today only their place on top tells
+4. **Polish, S:** VoiceOver isn't told when the line changes or a note shows, here or on any screen
+5. **Polish, S:** the confirm says "1 of these are marked" for one app. Older than this phase

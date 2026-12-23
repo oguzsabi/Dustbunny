@@ -266,9 +266,13 @@ final class FinderServiceTests: XCTestCase {
         let some = match([gone, app])
         XCTAssertEqual(some.apps.map(\.id), [app.path])
         XCTAssertEqual(some.refusal, .someOfThem)
-        XCTAssertEqual(match([gone, URL(fileURLWithPath: "/System/Applications/X.app")]).refusal, .gone, "none: the first reason")
+        // The sentences about one app aren't said of several.
+        XCTAssertEqual(match([gone, URL(fileURLWithPath: "/System/Applications/X.app")]).refusal, .noneOfThem)
+        XCTAssertEqual(match([gone, apps.appendingPathComponent("Gone Too.app")]).refusal, .noneOfThem)
+        let outside = ["A", "B"].map { root.appendingPathComponent("Documents/\($0).app") }
+        XCTAssertEqual(match(outside).refusal, .elsewhere, "this one fits several too")
 
-        let all: [Refusal] = [.busy, .gone, .dustbunny, .macOS, .apple, .elsewhere, .someOfThem]
+        let all: [Refusal] = [.busy, .gone, .dustbunny, .macOS, .apple, .elsewhere, .someOfThem, .noneOfThem]
         XCTAssertEqual(Set(all.map(\.sentence)).count, all.count)
         XCTAssertFalse(all.contains { $0.sentence.contains("Asked Name") })
     }
@@ -471,6 +475,24 @@ final class FinderServiceTests: XCTestCase {
         XCTAssertEqual(model.selected, [app.path], "and once that's over, it works")
     }
 
+    /// A confirm or a result covers the window's note, so the answer to a request shows in the sheet. Nothing else does.
+    func testTheBusyNoteShowsInTheSheet() async throws {
+        let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
+        model.cleaning = true
+        await ask(app)
+        XCTAssertEqual(model.notice, Refusal.busy.sentence)
+        XCTAssertFalse(model.noticeIsInSheet, "no sheet")
+        model.showConfirm = true
+        XCTAssertTrue(model.noticeIsInSheet)
+        model.showConfirm = false
+        XCTAssertNil(model.notice, "not said again in the window once the sheet is closed")
+        model.showConfirm = true
+        model.notice = "Something else."
+        XCTAssertFalse(model.noticeIsInSheet)
+        model.showConfirm = false
+        XCTAssertEqual(model.notice, "Something else.")
+    }
+
     // MARK: the list (R2)
 
     func testAskedAppsComeFirst() {
@@ -498,6 +520,28 @@ final class FinderServiceTests: XCTestCase {
         XCTAssertEqual(names(.name, search: "e"), ["Bee"], "a search still leaves out what doesn't match")
         u.forgetAsked()
         XCTAssertEqual(names(.name), ["Ant", "Bee", "Cat"])
+    }
+
+    /// The line under the screen's title: which apps are on top, whether they're picked, and what to press then.
+    func testTheScreenSaysWhatWasChosenInFinder() {
+        let u = UninstallerModel()
+        u.apps = ["Ant", "Bee", "Cat"].map { InstalledApp(url: URL(fileURLWithPath: "/Applications/\($0).app"), name: $0, bundleID: $0, version: nil) }
+        let ant = u.apps[0], bee = u.apps[1], cat = u.apps[2]
+        for a in u.apps { u.sizes[a.id] = 1; u.traces[a.id] = [] }
+        XCTAssertNil(u.askedLine(selected: [cat.id]), "nothing asked for")
+        u.measureAgain(ant)
+        u.ask(for: [ant])
+        XCTAssertEqual(u.askedLine(selected: [cat.id]), "The app you chose in Finder is on top, being measured. Nothing moves until you confirm.")
+        u.traces[ant.id] = []
+        XCTAssertEqual(u.askedLine(selected: [cat.id]), "The app you chose in Finder is on top, but not picked. Nothing moves until you confirm.")
+        XCTAssertEqual(u.askedLine(selected: [ant.id]), "The app you chose in Finder is picked. Press Clean up next; nothing moves until you confirm.")
+        u.ask(for: [bee])
+        XCTAssertEqual(u.askedLine(selected: [ant.id]), "Some apps you chose in Finder are picked. Press Clean up next; nothing moves until you confirm.")
+        XCTAssertEqual(u.askedLine(selected: [ant.id, bee.id]), "The apps you chose in Finder are picked. Press Clean up next; nothing moves until you confirm.")
+        XCTAssertEqual(u.askedLine(selected: []), "The apps you chose in Finder are on top, but not picked. Nothing moves until you confirm.")
+        // Uninstalled since: the usual line is back.
+        u.removeTrashed([ant.id, bee.id])
+        XCTAssertNil(u.askedLine(selected: []))
     }
 
     /// The Uninstaller with made-up apps, in a window that is never shown. Nothing in it looks at the disk's apps.
