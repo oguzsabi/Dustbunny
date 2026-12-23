@@ -854,10 +854,7 @@ final class AppModel {
         uninstaller.removeTrashed(gone)
         duplicates.removeTrashed(gone, model: self)
         similar.removeTrashed(gone, model: self)
-        // Also whatever sat inside a moved folder.
-        findings = findings.compactMap { $0.without(gone) }
-        extra = extra.compactMap { $0.without(gone) }
-        pruneSelection()
+        forget(gone)
         if !session.records.isEmpty {
             history.insert(session, at: 0)
             if !store.save(history) {
@@ -868,6 +865,17 @@ final class AppModel {
         cleaning = false
         refreshDisk()
         showResult = true
+    }
+
+    /// Takes what moved off the lists, also whatever sat inside a moved folder. Once a "Safe" find of Smart Scan went,
+    /// the figure on the scheduled scan's note is old, as after a scan by hand (`ScheduledScan.scannedByHand`). Any
+    /// other leaves the note up: closed, it wouldn't come back for a day, week or month.
+    func forget(_ gone: Set<String>) {
+        let safe = { (all: [Finding]) in all.filter { $0.safety == .safe } }, before = safe(findings)
+        findings = findings.compactMap { $0.without(gone) }
+        extra = extra.compactMap { $0.without(gone) }
+        pruneSelection()
+        if safe(findings) != before { LeftoverAlert.dismiss(ScheduledScan.notificationID) }
     }
 
     /// What stayed in the last clean because an app was open (its data too, as that follows the app), still

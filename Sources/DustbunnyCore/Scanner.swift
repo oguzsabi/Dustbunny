@@ -381,7 +381,7 @@ public struct Scanner: Sendable {
 
     /// App data folders handled by their own rules, or never looked into.
     static let appDataSkip: Set<String> = ["Code", "Cursor", "Claude", "Dustbunny", "MobileSync", "AddressBook", "CallHistoryDB",
-                                           "Knowledge", "FileProvider", "CloudDocs"]
+                                           "Knowledge", "FaceTime", "FileProvider", "CloudDocs"]
 
     func appSupportCaches(_ rule: Rule) -> [Finding] {
         cacheFolders(rule, in: env.home.appendingPathComponent("Library/Application Support"), owners: [], isAppData: true)
@@ -435,14 +435,16 @@ public struct Scanner: Sendable {
     // MARK: old tool versions
 
     /// The version an alias file names, following alias-to-alias links (nvm's "lts/iron", "lts/*") a few steps.
-    func resolvedAlias(_ aliasFile: String) -> String? {
-        let aliases = env.home.appendingPathComponent(aliasFile).deletingLastPathComponent()
-        var value = try? String(contentsOf: env.home.appendingPathComponent(aliasFile), encoding: .utf8)
+    /// `mayRead` is asked about each file first; nil when it says no.
+    public static func resolvedAlias(_ aliasFile: String, home: URL, mayRead: (URL) -> Bool = { _ in true }) -> String? {
+        func read(_ url: URL) -> String? { mayRead(url) ? try? String(contentsOf: url, encoding: .utf8) : nil }
+        let aliases = home.appendingPathComponent(aliasFile).deletingLastPathComponent()
+        var value = read(home.appendingPathComponent(aliasFile))
         for _ in 0..<4 {
             guard let v = value?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty else { return nil }
             if v.first == "v" || v.first?.isNumber == true { return v }
             guard !v.contains(".."), !v.hasPrefix("/") else { return nil }
-            value = try? String(contentsOf: aliases.appendingPathComponent(v), encoding: .utf8)
+            value = read(aliases.appendingPathComponent(v))
         }
         return nil
     }
@@ -467,7 +469,7 @@ public struct Scanner: Sendable {
                 if let first = rest.split(separator: "/").first { keep.insert(String(first)) }
             }
         }
-        if let aliasFile = t.aliasFile, let alias = resolvedAlias(aliasFile) {
+        if let aliasFile = t.aliasFile, let alias = Scanner.resolvedAlias(aliasFile, home: env.home) {
             let bare = alias.hasPrefix("v") ? String(alias.dropFirst()) : alias
             if let match = versions.last(where: {
                 let n = $0.lastPathComponent
@@ -547,10 +549,10 @@ public struct Scanner: Sendable {
 
     func orphans(_ rule: Rule) -> [Finding] {
         let ids = Set(AppTraces.installedApps(in: env.applicationFolders).map(\.bundleID))
-        return AppTraces.orphans(home: env.home, installedIDs: ids, appExists: env.appExists).compactMap { url in
+        let skip = env.fullDiskAccess ? [] : Set(SpaceMapScanner.asksFirst)
+        return AppTraces.orphans(home: env.home, installedIDs: ids, skip: skip, appExists: env.appExists).compactMap { url in
             guard !isSymlink(url) else { return nil }
             let folder = url.deletingLastPathComponent().lastPathComponent
-            if !env.fullDiskAccess && (folder == "Containers" || folder == "Group Containers") { return nil }
             let size = DiskSize.allocated(url)
             // Launch agents are tiny but matter: they try to start the missing app at every login.
             let isAgent = folder == "LaunchAgents"

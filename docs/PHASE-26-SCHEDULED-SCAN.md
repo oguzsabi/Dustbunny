@@ -1,10 +1,10 @@
 # Phase 26: scheduled scan
 
 ## Resume here
-- Stage: `/deep-ui-test` and `/deep-ux`, done (2026-12-23): two wrong hints fixed, the card's name and texts improved, all tests pass
-- Next: `/deep-review`, with `/code-review`, `/simplify` and `/security-review`
+- Stage: `/deep-review` round 1, done (2026-12-23): 7 findings fixed, all tests pass
+- Next: a short `/deep-test` on what the review changed (`quietRules`, `quietRoots`, the alias files, the clean that closes the note), then `/deep-ship`; a release needs the maintainer's yes
 - Open questions: none (every choice took the recommended option, see Decisions)
-- Working tree: v2 at f20525a (the implementation and `/deep-test`); the edits of these two steps are uncommitted
+- Working tree: v2 at 7411bde (everything up to `/deep-ux`); the review's edits are uncommitted
 
 ## Flow
 | Step | Status | Round | Outcome |
@@ -14,7 +14,7 @@
 | `/deep-test` | done | 1 | 2 bugs fixed (links into guarded folders; an old note after a scan by hand), 4 tests added, 30 of 30 breaks caught |
 | `/deep-ui-test` | done | 1 | rendered pictures, no browser: 11 rows, 2 wrong hints fixed, 3 tests added, 10 of 10 breaks caught |
 | `/deep-ux` | done | 1 | 5 small changes to the card's name and texts; 5 suggestions left as they are or for later |
-| `/deep-review` | to do | | with `/code-review`, `/simplify`, `/security-review` as AGENTS.md asks |
+| `/deep-review` | done | 1 | 7 findings fixed (3 on what is read without Full Disk Access), 7 tests added, 24 breaks tried and all caught; ready after a short `/deep-test` on the fixes |
 
 ## Plan
 
@@ -94,7 +94,7 @@ every hour, first 5 minutes after start:
 | Tests/MonitorTests/ScheduledScanTests.swift (new) | see Tests | |
 | README.md, docs/ROADMAP.md, docs/FOR-AI-AGENTS.md | "Alerts" and Smart Scan lines; phase 26 (it says "proposal" until then) and Status log; the settings keys | R9 |
 
-Deliberately not changing: `Scanner`, `Rules`, `PathGuard`, `Cleaner`, `HistoryStore`, the updater, the root helper, entitlements, Info.plist, build and release scripts, the JSON of `dustbunny scan`, the storage alerts' limits and rules.
+Deliberately not changing (but see the Decisions from `/deep-test` and `/deep-review` on `Rules` and `Scanner`): `Scanner`, `Rules`, `PathGuard`, `Cleaner`, `HistoryStore`, the updater, the root helper, entitlements, Info.plist, build and release scripts, the JSON of `dustbunny scan`, the storage alerts' limits and rules.
 
 Details that are easy to miss:
 - **Project folders without Full Disk Access** (`quietRoots`): leave out each folder that is, is inside, or contains a place in `SpaceMapScanner.avoided(home:fullDiskAccess: false)` (Desktop, Documents, Downloads, iCloud Drive and other cloud folders), or is under `/Volumes` (macOS asks for removable and network drives too). Compare the plain paths first and drop those; only then resolve links (`SpaceMapScanner.realURL`) in the folders that are left and compare again, so a link into Documents counts and no path inside a guarded folder is touched. Do it in the detached task: a dead drive can be slow to answer. With Full Disk Access all folders stay in.
@@ -352,6 +352,56 @@ Notifications: Settings counts provisional permission as allowed and `canTell` d
 - **"Last scan: 30 seconds ago"** stays as it was drawn while Settings is open (polish): the Updates card does the same.
 - **Home itself as a project folder** is left out whole, while the hint speaks of folders kept in Documents and the like (polish): rare, kept short.
 
+## Review (deep-review, round 1, 2026-12-23)
+
+**Verdict:** ready after a short `/deep-test` on the fixes. Every requirement is built and nothing was added that wasn't asked for. The gaps were in R5 (what is read without Full Disk Access), and all found are closed. One rare case stays, under "Not verified".
+
+### How
+- Range bfc659a..7411bde. Two passes: this one and an independent reviewer that got the plan, not the conclusions. `/code-review` (high) ran as well and found V1 and V2 on its own.
+- `/code-review` (high) ran again on the fixes alone and named four things: two were real and are part of V2 and V5 below (a drive mounted inside a tool's folder; a leftover moved closed the note for a month). The other two are under "Left as they are".
+- `/simplify` and `/security-review` were done by hand, in one read of the whole change with the fixes, against AGENTS.md: the security skill took a much longer range, back to phase 35, and the simplify skill's four agents were too much for a change this size. Simplify: the two path checks became one (`touches`). Security: V1, V2 and V4, nothing else of high or medium weight.
+
+### Findings, all fixed
+| ID | Severity | Finding | Test |
+|----|----------|---------|------|
+| V1 (R5) | medium | The rule for old Node versions also reads `.nvm/alias/default` and the files it names. With one of those linked into Documents, the scan opened a file there. Now each is looked at before it's read | `testQuietRulesFollowTheFileNamingTheVersionInUse` |
+| V2 (R5) | medium | Only `/Volumes` counted as another drive. One mounted elsewhere (a network folder in home or in a project folder) was walked, also when mounted at or inside a tool's folder, and a link through `/System/Volumes/Data` hid where it leads. Now macOS's list of mounted drives counts | `testOtherDrivesAreLeftOutWhereverTheyAre` |
+| V3 | low | The loop ran at the priority of whoever started it, which raised the scan above `.utility`. Now it's `.utility` itself | `testTheLoopLooksAtLowPriority` |
+| V4 (R5) | low | FaceTime's folder was looked through for caches, and `Library/Cookies` listed without Full Disk Access, though the app counts both as places macOS asks about. Not known whether macOS asks or only refuses | `RulesSafetyTests.testAppDataMacOSAsksAboutIsLeftOut` |
+| V5 | low | A clean left the note up with its old figure, where it held back the next scan. Now it closes once a "Safe" find went (B2 did it for a scan by hand); any other find leaves it up | `testACleanOfWhatSmartScanFoundClosesTheNote` |
+| V6 | low | Settings: on a slow drive, the answer from before Full Disk Access was turned on could replace the new one, and the hint stayed | `testAnOldAnswerForSettingsIsDropped` |
+| V7 | low, tests | Nothing covered what the loop hands the scan and the note: "Full Disk Access always on" passed every test. The two are functions of their own now (`scan`, `tell`) | `testTheScanReadsFullDiskAccessAgain`, `testWhatHappensToANoteThatIsUp` |
+
+- This document's "Resume here" was out of date; corrected.
+- That macOS lists a drive mounted outside `/Volumes` was checked with a small disk image, mounted in a temporary folder and removed again.
+- 24 deliberate breaks, all caught in the end and restored. One was missed at first (a drive mounted above a tool's folder); its test was added.
+- One fix was wrong at first: with a home kept on a drive in `/Volumes`, every rule with a folder of its own was left out. Fixed, and in `testOtherDrivesAreLeftOutWhereverTheyAre`.
+
+Left as they are:
+- **A drive mounted in an Applications folder** is read by the scan. `LeftoverWatcher` already lists those folders in the background from the start, so the scan adds no new question; leaving the folder out would make its apps look deleted.
+- **`Library/Cookies` in `LeftoverWatcher` and the Uninstaller** is read without Full Disk Access, as before this phase (`AppTraces.traces`). Out of scope; if the maintainer check shows that macOS asks there, close it the same way.
+
+### Requirements
+| R# | Where | Proven by | Status |
+|----|-------|-----------|--------|
+| R1, R2 | `Every`, `due`, `scanned`, `loop` | `testOffUntilAskedFor`, `testDueOncePerPeriod`, `testALookScansOnlyWhenItCanTell` | done |
+| R3, R4 | `quietScan`, `CLI.report` | `testQuietScanCountsWhatTheCommandLineDoes` | done |
+| R5 | `quietRoots`, `quietRules`, `scan`, `LeftoverAlert.canTell` | the tests on them, V1, V2, V4 | done; macOS's silence is a maintainer check |
+| R6, R7 | `inTheWay`, `look`, `worthTelling` | `testWaitsWhenInTheWay`, `testEachBusyStateOfTheAppIsInTheWay`, `testSpeaksOnlyFromOneGigabyte` | done |
+| R8 | `open`, `clickScans`, `told(by:)` | `testClickOpensTheRightPlace` | done; the click itself is a maintainer check |
+| R9 | README, roadmap, FOR-AI-AGENTS | read against the code | done |
+
+### Checks
+| Check | Result |
+|-------|--------|
+| `swift build` from scratch, in a folder of its own | complete, no warnings |
+| `swift test` | 267 core (5 skipped), 291 monitor, 62 helper (1 skipped), 0 failures |
+
+### Not verified (maintainer checks, besides those above)
+- Whether macOS asks or only refuses in V1, V2 and V4: the tests prove what is opened. Third check of the plan: also with a network folder mounted inside a project folder, no Full Disk Access.
+- A drive mounted into a project folder in the seconds the scan runs is walked: the list is read when it starts.
+- `AppModel.clean()` reaching `forget` (V5): it uses the real Trash, so no test calls it.
+
 ## Decisions
 The maintainer's standing answer (2026-12-23): "pick suggested solutions, don't ask me anything unless absolutely needed". Each line is the recommended option taken on the maintainer's standing answer; none was answered one by one. No choice needs a new permission or touches a hard rule.
 
@@ -381,6 +431,9 @@ The maintainer's standing answer (2026-12-23): "pick suggested solutions, don't 
 | **Tool folders left out** (`/deep-ui-test`) | A. Settings says so too; B. only the README | A: the hint should follow what the scan does |
 | **No date stored** (`/deep-ux`) | A. say when the first scan is due; B. keep "No scan yet" | A: B is wrong for someone who scanned with an older version |
 | **The card's length** (`/deep-ux`) | A. two lines, without the hourly look; B. keep three | A |
+| **`Scanner` changes after all** (V1, V4, `/deep-review`) | A. leave FaceTime's folder alone always, `Library/Cookies` without Full Disk Access; B. only for the scheduled scan; C. only a maintainer check | A: only stricter, and FaceTime's neighbours were left out already. This also changes the Scan button and `dustbunny scan`: no cache in FaceTime's folder is listed any more, and without Full Disk Access no leftover in `Library/Cookies`. Containers were left out without it before; now they aren't even listed. Whether macOS asks there or only refuses is not verified |
+| **A project folder with a drive mounted inside** (V2, `/deep-review`) | A. leave it out whole, a tool's folder too; B. walk it but not the drive | A: as for one that holds a guarded folder, and `Scanner`'s walk stays as it is |
+| **A clean while the note is up** (V5, `/deep-review`) | A. close the note once a "Safe" find was moved; B. after any clean; C. leave it | A: its figure is old then. With B, moving one leftover would silence a monthly scan for a month |
 | **The picker's look** (`/deep-ux`) | A. macOS's own, as elsewhere in the app; B. draw one, as the switches | A: still readable, and four pickers would have to change |
 
 ## Questions

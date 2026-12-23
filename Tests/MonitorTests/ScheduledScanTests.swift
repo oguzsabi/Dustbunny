@@ -141,6 +141,22 @@ final class ScheduledScanTests: XCTestCase {
         XCTAssertNil(d.object(forKey: S.lastKey))
     }
 
+    /// Found in review: the loop ran at the priority of whoever started it, which raised the scan above its own.
+    @MainActor func testTheLoopLooksAtLowPriority() async throws {
+        var seen: [TaskPriority] = []
+        let loop = S.loop(first: .zero, every: .milliseconds(10)) {
+            // As `quietScan` does: raised if the one waiting has a higher priority.
+            seen.append(await Task.detached(priority: .utility) {
+                try? await Task.sleep(for: .milliseconds(20))
+                return Task.currentPriority
+            }.value)
+        }
+        for _ in 0..<200 where seen.count < 2 { try? await Task.sleep(for: .milliseconds(25)) }
+        loop.cancel()
+        XCTAssertGreaterThanOrEqual(seen.count, 2, "it looks again")
+        XCTAssertEqual(seen.filter { $0 != .utility }, [])
+    }
+
     // MARK: Telling
 
     func testSpeaksOnlyFromOneGigabyte() {
@@ -176,10 +192,7 @@ final class ScheduledScanTests: XCTestCase {
         let d = try temporaryDefaults()
         d.set("week", forKey: S.key)
         var spaceTold = 0
-        func scheduled() async -> Bool {
-            await LeftoverAlert.note(S.text(totals(picked: 5 * gb, all: 5 * gb)), id: S.notificationID, givesWay: true, button: "Show me",
-                                     replaced: { S.replaced(d) }, action: {})
-        }
+        func scheduled() async -> Bool { await S.tell(totals(picked: 5 * gb, all: 5 * gb), d) }
         func space() async -> Bool {
             await LeftoverAlert.note(StorageAlerts.text(.space, bytes: gb), id: StorageAlerts.Kind.space.notificationID, button: "Open",
                                      replaced: { spaceTold += 1 }, action: {})
@@ -241,6 +254,39 @@ final class ScheduledScanTests: XCTestCase {
         XCTAssertFalse(shown, "the storage note stays")
     }
 
+    /// Found in review: a clean left the note up with its old figure, where it also held back the next scan.
+    @MainActor func testACleanOfWhatSmartScanFoundClosesTheNote() async throws {
+        LeftoverAlert.findIcon = { NSRect(x: -30_000, y: -30_000, width: 24, height: 24) }
+        defer { LeftoverAlert.dismiss(); LeftoverAlert.findIcon = LeftoverAlert.menuBarIconFrame }
+        let d = try temporaryDefaults()
+        let dir = fm.temporaryDirectory.appendingPathComponent("ScheduledScanTests-\(UUID())")
+        defer { try? fm.removeItem(at: dir) }
+        let model = AppModel(store: HistoryStore(directory: dir))
+        func find(_ name: String, _ area: Area, _ safety: Safety = .safe) -> Finding {
+            Finding(ruleID: "x", area: area, url: dir.appendingPathComponent(name), title: name, detail: "", bytes: 1, safety: safety)
+        }
+        model.findings = [find("cache", .junk), find("other", .junk), find("left", .leftovers, .review)]
+        model.extra = [find("film", .largeFiles, .review)]
+        func noteUp() async -> Bool { await !LeftoverAlert.canTell(givesWay: true) }
+
+        let shown = await S.tell(totals(picked: 5 * gb, all: 5 * gb), d)
+        XCTAssertTrue(shown)
+        let real = PathGuard.resolve(dir).path
+        model.forget([real + "/film"])
+        XCTAssertEqual(model.extra, [])
+        var up = await noteUp()
+        XCTAssertTrue(up, "a large file isn't in the note's figure")
+        model.forget([real + "/left"])
+        XCTAssertEqual(model.findings.map(\.title), ["cache", "other"])
+        up = await noteUp()
+        XCTAssertTrue(up, "nor is a deleted app's leftover, which Leftovers lists without a Smart Scan too")
+        model.forget([real + "/cache"])
+        XCTAssertEqual(model.findings.map(\.title), ["other"])
+        up = await noteUp()
+        XCTAssertFalse(up)
+        XCTAssertFalse(d.bool(forKey: S.owedKey), "answered, not owed")
+    }
+
     func testAReplacedNoteIsOwedAndKeepsTheDate() throws {
         let d = try temporaryDefaults()
         d.set("month", forKey: S.key)
@@ -300,6 +346,117 @@ final class ScheduledScanTests: XCTestCase {
         defer { try? fm.removeItem(at: link) }
         let roots = [at("Documents/work"), link.appendingPathComponent("Documents/work"), link.appendingPathComponent("www")]
         XCTAssertEqual(S.quietRoots(roots, home: link, fullDiskAccess: false), [roots[2]])
+    }
+
+    /// Found in review: only /Volumes counted as another drive. A network folder can be mounted anywhere.
+    func testOtherDrivesAreLeftOutWhereverTheyAre() throws {
+        let home = try temporaryHome()
+        func at(_ rel: String) -> URL { home.appendingPathComponent(rel) }
+        for rel in ["nas/code", "www/site/remote", "code", ".ollama"] {
+            try fm.createDirectory(at: at(rel), withIntermediateDirectories: true)
+        }
+        try fm.createSymbolicLink(at: at("work"), withDestinationURL: at("nas/code"))
+        try fm.createSymbolicLink(at: at(".npm"), withDestinationURL: at("nas"))
+        let mounts = ["/", home.deletingLastPathComponent().path, at("NAS").path, at("www/site/remote").path]
+        func roots(_ rels: [String], _ mounts: [String]) -> [URL] {
+            S.quietRoots(rels.map(at), home: home, fullDiskAccess: false, mounts: mounts)
+        }
+        XCTAssertEqual(roots(["nas", "nas/code", "work", "www", "code"], mounts), [at("code")],
+                       "on one, linked to one, or with one inside; the drives home is on don't count")
+        XCTAssertEqual(roots(["nas/code", "www"], ["/"]), [at("nas/code"), at("www")], "nothing mounted there")
+        // The long way to a folder on the start-up disk hides where it leads.
+        XCTAssertEqual(S.quietRoots([URL(fileURLWithPath: "/System/Volumes/Data" + at("Documents").path)], home: home,
+                                    fullDiskAccess: false, mounts: ["/"]), [])
+
+        // Asked of macOS when not made up: every Mac has this one, outside /Volumes.
+        let preboot = [URL(fileURLWithPath: "/System/Volumes/Preboot")]
+        XCTAssertEqual(S.quietRoots(preboot, home: home, fullDiskAccess: false, mounts: ["/"]), preboot)
+        XCTAssertEqual(S.quietRoots(preboot, home: home, fullDiskAccess: false), [])
+
+        func leftOut(_ mounts: [String]) -> Set<String> {
+            Set(Rules.all.map(\.id)).subtracting(S.quietRules(Rules.all, home: home, fullDiskAccess: false, mounts: mounts).map(\.id))
+        }
+        XCTAssertEqual(leftOut(["/"]), [])
+        XCTAssertEqual(leftOut(mounts), ["npm-cache"], "a link to one")
+        XCTAssertEqual(leftOut(["/", at(".ollama").path]), ["ollama-models"], "one mounted in the folder's own place")
+        XCTAssertEqual(leftOut(["/", at(".nvm").path]), ["nvm-versions"], "or above it")
+        XCTAssertEqual(leftOut(["/", at(".ollama/models").path]), ["ollama-models"], "or in it, where it would be measured")
+        XCTAssertEqual(leftOut(["/", at("Library/Caches/com.example.disk").path]).contains("app-caches"), true)
+
+        // A home kept on another drive (made up, nothing is there): its own drive doesn't count, the others do.
+        let away = URL(fileURLWithPath: "/Volumes/dustbunny-none/me"), mounted = ["/", "/Volumes/dustbunny-none", "/Volumes/Other"]
+        XCTAssertEqual(S.quietRules(Rules.all, home: away, fullDiskAccess: false, mounts: mounted).count, Rules.all.count)
+        let www = away.appendingPathComponent("www")
+        XCTAssertEqual(S.quietRoots([www, URL(fileURLWithPath: "/Volumes/Other/www")], home: away, fullDiskAccess: false, mounts: mounted), [www])
+    }
+
+    /// Found in review: the rule for old Node versions also reads the file naming the one in use, and those it names.
+    func testQuietRulesFollowTheFileNamingTheVersionInUse() throws {
+        let nvm = try XCTUnwrap(Rules.rule("nvm-versions"))
+        /// `links`: what in .nvm is a link to the same place in `target`; `files`: what the alias files say.
+        func kept(links: [String], files: [String: String] = ["alias/default": "18"], to target: String = "Documents/dotfiles") throws -> Bool {
+            let home = try temporaryHome()
+            func at(_ rel: String) -> URL { home.appendingPathComponent(rel) }
+            try fm.createDirectory(at: at(".nvm/versions/node"), withIntermediateDirectories: true)
+            for (file, says) in files {
+                let place = links.contains { file == $0 || file.hasPrefix($0 + "/") } ? target : ".nvm"
+                try fm.createDirectory(at: at("\(place)/\(file)").deletingLastPathComponent(), withIntermediateDirectories: true)
+                try says.write(to: at("\(place)/\(file)"), atomically: true, encoding: .utf8)
+            }
+            for link in links {
+                try fm.createDirectory(at: at("\(target)/alias"), withIntermediateDirectories: true)
+                try fm.createDirectory(at: at(".nvm/\(link)").deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.createSymbolicLink(at: at(".nvm/\(link)"), withDestinationURL: at("\(target)/\(link)"))
+            }
+            return !S.quietRules([nvm], home: home, fullDiskAccess: false).isEmpty
+        }
+        let chain = ["alias/default": "lts/*", "alias/lts/*": "lts/iron", "alias/lts/iron": "v20.1.0"]
+        XCTAssertTrue(try kept(links: []))
+        XCTAssertTrue(try kept(links: [], files: chain))
+        XCTAssertTrue(try kept(links: [], files: [:]), "no alias at all")
+        XCTAssertFalse(try kept(links: ["alias"]))
+        XCTAssertFalse(try kept(links: ["alias"], files: [:]), "a linked folder without the file")
+        XCTAssertFalse(try kept(links: ["alias/default"]))
+        XCTAssertFalse(try kept(links: ["alias/lts"], files: chain), "a file the first one names")
+        XCTAssertFalse(try kept(links: ["alias/lts/iron"], files: chain), "and one that one names")
+        XCTAssertTrue(try kept(links: ["alias"], to: "dotfiles"), "a link to a folder nothing guards")
+    }
+
+    /// Found in review: on a slow drive, the answer from before Full Disk Access was turned on came after the new one.
+    func testAnOldAnswerForSettingsIsDropped() async throws {
+        let home = try temporaryHome()
+        let documents = home.appendingPathComponent("Documents")
+        let asked = await S.leavesOutNow([documents], home: home, fullDiskAccess: false)
+        XCTAssertEqual(asked, true)
+        let old = Task { await S.leavesOutNow([documents], home: home, fullDiskAccess: false) }
+        old.cancel()
+        let answer = await old.value
+        XCTAssertNil(answer)
+    }
+
+    /// What the loop hands the scan: Full Disk Access as it is now, not as it was when a window was last open.
+    @MainActor func testTheScanReadsFullDiskAccessAgain() async throws {
+        final class Mac: @unchecked Sendable { var fullDiskAccess = true }
+        let mac = Mac()
+        let access = SystemAccess(system: .init(read: { .init() }, fullDiskAccess: { mac.fullDiskAccess }, setLogin: { _ in },
+                                                askNotifications: {}, askFinder: {}, guide: { _ in }, onPermissionChange: { _ in }))
+        let home = try temporaryHome(), blob = home.appendingPathComponent("Documents/.ollama/models/blob")
+        try fm.createDirectory(at: blob.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: 21_000_000).write(to: blob)
+        try fm.createSymbolicLink(at: home.appendingPathComponent(".ollama"), withDestinationURL: home.appendingPathComponent("Documents/.ollama"))
+        let d = try temporaryDefaults()
+        d.set([String](), forKey: AppModel.projectRootsKey)
+        func found() async -> Int {
+            let totals = await S.scan(d, access: access, home: home, applicationFolders: [], tempRoot: home.appendingPathComponent("tmp"))
+            return totals.count
+        }
+        var count = await found()
+        XCTAssertEqual(count, 1)
+        mac.fullDiskAccess = false
+        XCTAssertTrue(access.now.fullDiskAccess, "nothing has read it since")
+        count = await found()
+        XCTAssertEqual(count, 0)
+        XCTAssertFalse(access.now.fullDiskAccess)
     }
 
     /// One link at a time: only the rules that would follow it are left out.

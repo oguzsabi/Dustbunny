@@ -141,11 +141,12 @@ public enum AppTraces {
 
     /// Library items whose app is no longer on this Mac.
     /// `appExists` asks macOS whether any app with that bundle ID is known.
-    public static func orphans(home: URL, installedIDs: Set<String>, appExists: (String) -> Bool) -> [URL] {
+    /// `skip`: folders not to look in (`orphanFolders`' names).
+    public static func orphans(home: URL, installedIDs: Set<String>, skip: Set<String> = [], appExists: (String) -> Bool) -> [URL] {
         let fm = FileManager.default
         let installed = installedIDs.map { $0.lowercased() }
         var out: [URL] = []
-        for folder in orphanFolders.sorted() {
+        for folder in orphanFolders.subtracting(skip).sorted() {
             let dir = home.appendingPathComponent(folder)
             for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] {
                 guard let id = bundleID(fromEntry: name, folder: folder) else { continue }

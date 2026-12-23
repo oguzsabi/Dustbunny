@@ -98,7 +98,8 @@ public struct Rule: Sendable, Identifiable {
 
     /// The folders in home this rule lists or looks into by a fixed name, relative to home, for leaving the rule out
     /// when one is a link to a place macOS asks about (`ScheduledScan.quietRules`). None for rules that take their
-    /// folders from the environment, never follow a link there, or aren't part of Smart Scan.
+    /// folders from the environment, never follow a link there, or aren't part of Smart Scan. An alias file
+    /// (`ToolVersions.aliasFile`) isn't among them: it names others to read, so `quietRules` follows it.
     public var fixedFolders: [String] {
         switch kind {
         case .children(let folder): return [folder]

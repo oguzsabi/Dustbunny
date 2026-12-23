@@ -192,6 +192,17 @@ The root helper uses the same guard, so the exception would have let it put a ro
 
 One row can stand for tens of thousands of files. Each is checked and moved on its own, and has its own line in History. Saving History after every move would take hours there, so once a save takes over 10 ms it's done less often, using about a tenth of the time. A quit or crash in between can leave the last few seconds' items in the Trash without a line in History; Finder's own Put Back is then the way back.
 
+## The scheduled scan (phase 26, 2026-12-23)
+
+It scans with nobody there, so without Full Disk Access it must not open a place macOS asks about. It only reads, keeps a date and a flag, and its note has sizes only: no name or path. It adds no network code, `Process` call, permission or background item. Found and fixed, each with a test in `ScheduledScanTests` that fails without the fix:
+
+- **A tool's folder linked into Documents, a cloud folder or another drive was followed** (`~/.nvm` to dotfiles). Such rules are left out (`ScheduledScan.quietRules`). Tests: `testQuietScanFollowsNoLinkIntoAGuardedFolder`, `testQuietRulesLeaveOutOnlyWhatALinkLeadsAway`.
+- **The file naming the Node version in use was read wherever it led** (`.nvm/alias/default`, and the files it names). Test: `testQuietRulesFollowTheFileNamingTheVersionInUse`.
+- **Only `/Volumes` counted as another drive.** One mounted elsewhere, inside a project folder or a tool's folder, was walked. macOS's list of mounted drives counts now. Test: `testOtherDrivesAreLeftOutWhereverTheyAre`.
+- **FaceTime's folder and `Library/Cookies`** were looked in without Full Disk Access, by every scan. FaceTime's is now left alone always, Cookies without it. Test: `RulesSafetyTests.testAppDataMacOSAsksAboutIsLeftOut`.
+
+The tests prove what is opened, not when macOS asks: that is a check by hand, listed in the phase's plan.
+
 ## Not verified
 
 Updated in phase 23 (2026-12-07). What could be automated now has tests; the rest is checked by hand.

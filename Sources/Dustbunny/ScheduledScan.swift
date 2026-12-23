@@ -84,12 +84,19 @@ final class ScheduledScan {
     /// Its own loop, apart from `StorageAlerts`: a project folder on a dead drive could hold a scan up for long.
     func start() {
         guard timer == nil else { return }
-        timer = Task {
-            // Not at the busiest moment, right after login.
-            try? await Task.sleep(for: .seconds(300))
+        // The first not at the busiest moment, right after login.
+        timer = Self.loop(first: .seconds(300), every: .seconds(3600)) {
+            if let model = AppModel.shared { await Self.look(model) }
+        }
+    }
+
+    /// At low priority itself: a scan is raised to the priority of whoever waits for it.
+    static func loop(first: Duration, every: Duration, look: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        Task(priority: .utility) {
+            try? await Task.sleep(for: first)
             while !Task.isCancelled {
-                if let model = AppModel.shared { await Self.look(model) }
-                try? await Task.sleep(for: .seconds(3600))
+                await look()
+                try? await Task.sleep(for: every)
             }
         }
     }
@@ -98,18 +105,24 @@ final class ScheduledScan {
         let d = UserDefaults.standard
         await look(d, now: { Date() }, inTheWay: { inTheWay(model) },
                    canTell: { await LeftoverAlert.canTell(givesWay: true) },
-                   scan: {
-                       // Read again: it may be old when no window is open, and with an old "on" macOS would ask about
-                       // other apps' containers.
-                       SystemAccess.shared.refreshFullDiskAccess()
-                       return await quietScan(home: model.home, applicationFolders: model.applicationFolders,
-                                              settings: d.stringArray(forKey:), fullDiskAccess: model.hasFullDiskAccess,
-                                              running: AppModel.runningApps(), appNames: LeftoverWatcher.loadNames(d))
-                   },
-                   tell: { totals in
-                       await LeftoverAlert.note(text(totals), id: notificationID, givesWay: true, button: "Show me",
-                                                replaced: { replaced() }, action: { open() })
-                   })
+                   scan: { await scan(d, access: .shared, home: model.home, applicationFolders: model.applicationFolders) },
+                   tell: { await tell($0, d) })
+    }
+
+    /// The quiet scan with the settings and Full Disk Access as they are now. That is read again: it may be old when no
+    /// window is open, and with an old "on" macOS would ask about other apps' containers.
+    static func scan(_ d: UserDefaults, access: SystemAccess, home: URL, applicationFolders: [URL],
+                     tempRoot: URL = Rules.systemTemp) async -> ScanReport.Totals {
+        access.refreshFullDiskAccess()
+        return await quietScan(home: home, applicationFolders: applicationFolders, settings: d.stringArray(forKey:),
+                               fullDiskAccess: access.now.fullDiskAccess, running: AppModel.runningApps(),
+                               appNames: LeftoverWatcher.loadNames(d), tempRoot: tempRoot)
+    }
+
+    /// The note. Any other may take its place, and then it's owed. False when it wasn't shown.
+    static func tell(_ totals: ScanReport.Totals, _ d: UserDefaults) async -> Bool {
+        await LeftoverAlert.note(text(totals), id: notificationID, givesWay: true, button: "Show me",
+                                 replaced: { replaced(d) }, action: { open() })
     }
 
     /// One look: scans only when it's due, someone can be told and nothing is in the way. The scan counts once the
@@ -142,24 +155,36 @@ final class ScheduledScan {
     /// The project folders that can be read without macOS asking the person, who may not be there: without Full Disk
     /// Access, none that is, is inside or holds a guarded or cloud folder, nor any on another drive. Links count as
     /// where they lead. Can wait on a slow drive, so call it off the main thread.
-    nonisolated static func quietRoots(_ roots: [URL], home: URL, fullDiskAccess: Bool) -> [URL] {
+    nonisolated static func quietRoots(_ roots: [URL], home: URL, fullDiskAccess: Bool, mounts: [String]? = nil) -> [URL] {
         guard !fullDiskAccess else { return roots }
-        let asks = asksAbout(home: home)
+        let asked = guarded(home: home) + otherDrives(home: home, mounts: mounts)
         // By name first, so no link inside a guarded folder is followed.
-        return roots.filter { !asks($0) && !asks(SpaceMapScanner.realURL($0)) }
+        return roots.filter { !touches($0, asked) && !touches(SpaceMapScanner.realURL($0), asked) }
     }
 
     /// The rules that can run without macOS asking: without Full Disk Access, none whose folder is a link to a guarded
-    /// or cloud folder or another drive (dotfiles in Documents, AI models on an external disk). Like `quietRoots`.
-    nonisolated static func quietRules(_ rules: [Rule], home: URL, fullDiskAccess: Bool) -> [Rule] {
+    /// or cloud folder, or is on or holds another drive (dotfiles in Documents, AI models on an external disk). Like `quietRoots`.
+    nonisolated static func quietRules(_ rules: [Rule], home: URL, fullDiskAccess: Bool, mounts: [String]? = nil) -> [Rule] {
         guard !fullDiskAccess else { return rules }
-        let asks = asksAbout(home: home), home = SpaceMapScanner.realURL(home)
+        let drives = otherDrives(home: home, mounts: mounts), asked = guarded(home: home) + drives
+        let home = SpaceMapScanner.realURL(home)
+        func leadsAway(_ named: URL) -> Bool {
+            let real = SpaceMapScanner.realURL(named), isLink = real.path.lowercased() != named.path.lowercased()
+            // One that isn't a link is where the rule means to look, and the scanner knows what to skip there. But a
+            // drive can be mounted in its place or inside it.
+            return touches(real, isLink ? asked : drives)
+        }
         return rules.filter { rule in
-            !rule.fixedFolders.contains { folder in
-                let named = home.appendingPathComponent(folder), real = SpaceMapScanner.realURL(named)
-                // One that isn't a link is where the rule means to look, and the scanner knows what to skip there.
-                return real.path.lowercased() != named.path.lowercased() && asks(real)
+            if rule.fixedFolders.contains(where: { leadsAway(home.appendingPathComponent($0)) }) { return false }
+            guard case .oldVersions(let tool) = rule.kind, let aliasFile = tool.aliasFile else { return true }
+            // Also reads the file naming the version in use, and those it names: each is looked at before it's read,
+            // with its folder, as a file that isn't there says nothing about where it would be.
+            var away = false
+            _ = Scanner.resolvedAlias(aliasFile, home: home) { file in
+                away = leadsAway(file.deletingLastPathComponent()) || leadsAway(file)
+                return !away
             }
+            return !away
         }
     }
 
@@ -171,22 +196,44 @@ final class ScheduledScan {
             || quietRules(rules, home: home, fullDiskAccess: fullDiskAccess).count < rules.count
     }
 
-    /// Whether macOS may ask before a folder is read without Full Disk Access: it is, is inside or holds a guarded or
-    /// cloud folder, or is on another drive.
-    private nonisolated static func asksAbout(home: URL) -> (URL) -> Bool {
-        // Letter case doesn't matter: on most Macs "documents" is Documents.
-        let guarded = SpaceMapScanner.avoided(home: home, fullDiskAccess: false).keys.map { $0.lowercased() } + ["/volumes"]
-        return { url in
-            let path = url.path.lowercased()
-            func isIn(_ a: String, _ b: String) -> Bool { a == b || a.hasPrefix(b.hasSuffix("/") ? b : b + "/") }
-            return guarded.contains { isIn(path, $0) || isIn($0, path) }
-        }
+    /// The guarded and cloud folders macOS may ask about without Full Disk Access. Lower case: on most Macs "documents"
+    /// is Documents.
+    private nonisolated static func guarded(home: URL) -> [String] {
+        SpaceMapScanner.avoided(home: home, fullDiskAccess: false).keys.map { $0.lowercased() }
+    }
+
+    /// Whether `url` is, is inside or holds one of these places.
+    private nonisolated static func touches(_ url: URL, _ places: [String]) -> Bool {
+        let path = url.path.lowercased()
+        return places.contains { isIn(path, $0) || isIn($0, path) }
+    }
+
+    /// Where other drives are, in lower case: /Volumes, and any mounted elsewhere (a network folder in a project
+    /// folder). Not the one home is on, which may itself be in /Volumes. The long way to the start-up disk counts as
+    /// another: a link through there would hide where it leads.
+    private nonisolated static func otherDrives(home: URL, mounts: [String]?) -> [String] {
+        let home = SpaceMapScanner.realURL(home).path.lowercased()
+        // Only lists them: asks no drive, so a dead one doesn't hold this up.
+        let mounts = mounts ?? (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: []) ?? []).map(\.path)
+        return (["/volumes", "/system/volumes/data"] + mounts.map { $0.lowercased() }).filter { !isIn(home, $0) }
+    }
+
+    private nonisolated static func isIn(_ path: String, _ folder: String) -> Bool {
+        path == folder || path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
     }
 
     // MARK: Telling
 
+    /// `leavesOut` for Settings, off the main thread. Nil when Settings asked anew meanwhile (its task was cancelled):
+    /// the answer of a slow drive must not replace a newer one.
+    nonisolated static func leavesOutNow(_ roots: [URL], home: URL, fullDiskAccess: Bool) async -> Bool? {
+        let answer = await Task.detached { leavesOut(roots, home: home, fullDiskAccess: fullDiskAccess) }.value
+        return Task.isCancelled ? nil : answer
+    }
+
     /// Settings' line on the last scan, by itself or by hand. `last` is 0 when none is known: Dustbunny 2.6.0 and older
-    /// didn't note it, so it says what comes next instead of "never". Only "due": it may wait (`inTheWay`). Nothing comes while nobody could be told.
+    /// didn't note it, so it says what comes next instead of "never". Only "due": it may wait (`inTheWay`). Nothing
+    /// comes while nobody could be told.
     nonisolated static func lastScanText(_ last: Double, canTell: Bool) -> String {
         guard last > 0 else { return canTell ? "The first scan is due within the hour." : "No scan yet." }
         // Never "in 2 hours", after the clock was set back.

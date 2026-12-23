@@ -104,6 +104,23 @@ final class RulesSafetyTests: XCTestCase {
         XCTAssertEqual(try snapshot(h.root), before)
     }
 
+    /// Found in review: FaceTime's folder was looked through for caches, and Library/Cookies listed without Full Disk
+    /// Access, though Dustbunny itself counts both as places macOS asks about.
+    func testAppDataMacOSAsksAboutIsLeftOut() async throws {
+        let guarded = SpaceMapScanner.asksFirst.filter { $0.hasPrefix("Library/Application Support/") }
+        XCTAssertGreaterThan(guarded.count, 3)
+        for folder in guarded { try h.put(folder + "/Profile/GPUCache/blob", bytes: 3_000_000) }
+        try h.put("Library/Application Support/Example/GPUCache/blob", bytes: 3_000_000)
+        let caches = await h.scan([Rules.rule("app-data-caches")!])
+        XCTAssertEqual(caches.map(\.title), ["Example · GPUCache"])
+
+        try h.put("Library/Cookies/com.example.gone.binarycookies", bytes: 20_000)
+        let orphans = [Rules.rule("orphans")!], cookies = h.home.appendingPathComponent("Library/Cookies").path
+        let with = await h.scan(orphans), without = await h.scan(orphans, fullDiskAccess: false)
+        XCTAssertTrue(with.contains { $0.url.path.hasPrefix(cookies) })
+        XCTAssertFalse(without.contains { $0.url.path.hasPrefix(cookies) })
+    }
+
     func testWithoutFullDiskAccessSafariAndContainersAreLeftOut() async throws {
         try h.plantEveryRule()
         try h.put("Library/Containers/com.example.gone2/Data/blob")

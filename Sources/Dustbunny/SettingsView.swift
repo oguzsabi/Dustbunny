@@ -128,9 +128,7 @@ struct SettingsView: View {
                           leavesOut: leavesOut)
             .task(id: [model.projectRoots.map(\.path), [model.hasFullDiskAccess ? "on" : "off"]]) {
                 let roots = model.projectRoots, home = model.home, fullDiskAccess = model.hasFullDiskAccess
-                leavesOut = await Task.detached {
-                    ScheduledScan.leavesOut(roots, home: home, fullDiskAccess: fullDiskAccess)
-                }.value
+                if let now = await ScheduledScan.leavesOutNow(roots, home: home, fullDiskAccess: fullDiskAccess) { leavesOut = now }
             }
     }
 
