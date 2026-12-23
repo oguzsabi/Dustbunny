@@ -122,6 +122,30 @@ final class AuditTests: XCTestCase {
         }
     }
 
+    /// The Uninstaller lists a folder macOS asks about without looking in it (`lookingInside`): only that one check is
+    /// left out, and the move makes it all the same.
+    func testAFolderListedWithoutALookIsLookedInAtTheMove() async throws {
+        let holds = home.appendingPathComponent("Library/Containers/com.example.app")
+        try file(holds.appendingPathComponent("Data/Own.photoslibrary/database/Photos.sqlite"), bytes: 10)
+        let plain = try file(home.appendingPathComponent("Library/Containers/com.example.other/Data/f"), bytes: 10)
+            .deletingLastPathComponent().deletingLastPathComponent()
+        XCTAssertNoThrow(try pathGuard.check(holds, lookingInside: false))
+        let session = await Cleaner(pathGuard: pathGuard, trasher: FakeTrasher(trashDir: trash)).clean([finding(holds), finding(plain)])
+        XCTAssertEqual(session.records.map(\.originalPath), [PathGuard.resolveParent(plain).path])
+        XCTAssertEqual(session.failures.map(\.path), [holds.path])
+        XCTAssertTrue(fm.fileExists(atPath: holds.path))
+        // Everything told from the path alone is refused as ever.
+        for rel in ["Library/Keychains/k", "Library/Containers/com.apple.Notes/Data/n", "Pictures/Own.photoslibrary/database/p",
+                    "Library/Application Support/AddressBook/a", "Library/Safari/Bookmarks.plist"] {
+            let u = try file(home.appendingPathComponent(rel), bytes: 10)
+            XCTAssertThrowsError(try pathGuard.check(u, lookingInside: false), rel)
+        }
+        for rel in ["Pictures/Own.photoslibrary", "Library/Keychains", "Library/Containers"] {
+            XCTAssertThrowsError(try pathGuard.check(home.appendingPathComponent(rel), lookingInside: false), rel)
+        }
+        XCTAssertThrowsError(try pathGuard.check(home.appendingPathComponent("Library/Gone"), lookingInside: false)) { XCTAssertEqual($0 as? GuardError, .missing) }
+    }
+
     func testGuardRefusesFoldersHoldingAMediaLibrary() throws {
         try file(home.appendingPathComponent("Pictures/Old Mac/Photos Library.photoslibrary/database/Photos.sqlite"), bytes: 10)
         try file(home.appendingPathComponent("Music/Music/Music Library.musiclibrary/Library.musicdb"), bytes: 10)

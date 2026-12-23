@@ -516,10 +516,11 @@ final class AppModel {
         ["Containers", "Group Containers"].contains(url.deletingLastPathComponent().lastPathComponent)
     }
 
-    /// Whether macOS asks the person, or refuses, when this file of an app's is read without Full Disk Access.
+    /// Whether macOS asks the person, or refuses, when this file of an app's is read without Full Disk Access. All of
+    /// an app's are in the Library: one that's only called Downloads there, or a home folder that is, doesn't count.
     nonisolated static func asksFirst(_ url: URL) -> Bool {
         let path = url.path.lowercased() + "/"
-        return SpaceMapScanner.asksFirst.contains { path.contains("/\($0.lowercased())/") }
+        return SpaceMapScanner.asksFirst.contains { $0.hasPrefix("Library/") && path.contains("/\($0.lowercased())/") }
     }
 
     /// The app itself as something to move, in the Uninstaller.
@@ -561,6 +562,8 @@ final class AppModel {
     /// with one box, and each can be picked on its own in the list.
     func toggleUninstall(_ app: InstalledApp, traces: [AppTrace], refusal: ((URL) -> String?)? = nil) {
         let ids = [app.url.path] + traces.map(\.url.path)
+        // A tick by hand while a request still waits to pick this one: the person's click counts.
+        measuringAsked.remove(app.id)
         if selected.contains(app.url.path) { return unpick(ids, in: .uninstall) }
         let appFinding = uninstallFinding(app)
         guard pickLock(appFinding) == nil else { return }
@@ -589,7 +592,8 @@ final class AppModel {
         let folders = folders ?? applicationFolders, home = home ?? self.home
         guard !busyForFinder() else { return }
         open(.uninstaller)
-        askedWaiting += asked.filter { !askedWaiting.contains($0) }.prefix(FinderService.limit - askedWaiting.count)
+        // The latest first, as on the screen; over the limit it's the oldest that go.
+        askedWaiting = Array((asked + askedWaiting.filter { !asked.contains($0) }).prefix(FinderService.limit))
         // The one under way answers these too, together: requests sent over and over don't pile up.
         guard !answeringFinder else { return }
         answeringFinder = true
@@ -612,7 +616,8 @@ final class AppModel {
     /// Asked for while the folders are looked through, to be answered after that.
     @ObservationIgnored private var askedWaiting: [FinderService.Asked] = []
     @ObservationIgnored private var answeringFinder = false
-    /// The apps being measured for a request, by ID: asked for again meanwhile, one isn't measured and picked twice.
+    /// The apps being measured for a request, by ID: asked for again meanwhile, one isn't measured and picked twice. One
+    /// ticked by hand meanwhile isn't among them any more.
     @ObservationIgnored private var measuringAsked: Set<String> = []
 
     /// A request came in that couldn't be read in time. A note that's up may matter more.
@@ -656,10 +661,10 @@ final class AppModel {
             // Before the rest of the list: a row can be picked, with its size, only once it's measured.
             await uninstaller.measure(app, home: home, fullDiskAccess: hasFullDiskAccess)
             let file = await Task.detached(priority: .userInitiated) { FinderService.Look.at(app.url.path) }.value
-            measuringAsked.remove(app.id)
+            let stillAsked = measuringAsked.remove(app.id) != nil
             guard !busyForFinder() else { measuringAsked.subtract(match.apps.map(\.id)); return }
             // Not on top any more, after another screen or Look again: the person moved on, so nothing is picked unseen.
-            guard uninstaller.asked.contains(app.id) else { continue }
+            guard stillAsked, uninstaller.asked.contains(app.id) else { continue }
             guard file == match.files[app.id] else {
                 notice = (file == nil ? FinderService.Refusal.gone : .changed).sentence
                 continue

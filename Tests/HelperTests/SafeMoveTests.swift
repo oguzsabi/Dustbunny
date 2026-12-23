@@ -58,6 +58,16 @@ final class SafeMoveTests: XCTestCase {
         XCTAssertTrue(world.exists(app))
     }
 
+    /// The app may list a folder without looking in it; the helper always looks.
+    func testAnAppThatHoldsAMediaLibraryStays() throws {
+        let app = try world.app("iMovie.app")
+        try world.file(app.appendingPathComponent("Own.photoslibrary/database/Photos.sqlite"))
+        XCTAssertNoThrow(try world.policy.pathGuard.check(app, lookingInside: false))
+        XCTAssertEqual(world.mover.wouldMove(app).refusal, .outsideGuard)
+        XCTAssertEqual(toTrash(app), .failure(.outsideGuard))
+        XCTAssertTrue(world.exists(app))
+    }
+
     func testMovesIntoTheTrashAndKeepsTheFileNumber() throws {
         let app = try world.app("iMovie.app")
         let before = try XCTUnwrap(world.id(app))

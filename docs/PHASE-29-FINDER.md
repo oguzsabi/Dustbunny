@@ -1,10 +1,10 @@
 # Phase 29: "Uninstall with Dustbunny" in Finder
 
 ## Resume here
-- Stage: `/deep-review` with `/security-review`, done (2026-12-23), not committed
-- Next: commit, then a second `/deep-test` on the review's fixes only (requests answered together, the one-second read). Then build and install, for the maintainer's checks: M0 and M1 first; if M1 fails, see "If the check fails". M0 to M9 are all open
+- Stage: built and reviewed, not released. The last step, `/deep-test` round 2 on the review's fixes, is done (2026-12-23), not committed
+- Next: commit. Then build and install, for the maintainer's checks: M0 and M1 first; if M1 fails, see "If the check fails". M0 to M9 are all open
 - Open questions: none
-- Working tree: v2 at 4770dc8 (the implementation, `/deep-test`, `/deep-ui-test`, `/deep-ux`) plus the review's fixes, uncommitted. The build of 3c084e1 is installed
+- Working tree: v2 at c19947f (everything up to `/deep-review`) plus round 2's fixes and tests, uncommitted. The build of 3c084e1 is installed
 
 ## Flow
 | Step | Status | Round | Outcome |
@@ -15,6 +15,7 @@
 | `/deep-ui-test` | done | 1 | 9 scenarios in pictures, light and dark, two sizes; 2 bugs fixed (the busy sentence hidden by a sheet; sentences about one app said of several); M8 added |
 | `/deep-ux` | done | 1 | logic changed a little, UI changed; the screen now says what was chosen and what to press, the card starts with how to use it, one sentence reworded; 5 suggestions left |
 | `/deep-review` | done | 1 | ready once the fixes are committed; 18 findings fixed, 16 of them by changing code, each with a test; logic changed, UI a little (three sentences, the line under the title, apps first in the confirm); M9 added |
+| `/deep-test` | done | 2 | the review's fixes only; logic changed a little, UI not; 4 bugs fixed, all small; 36 deliberate breaks caught |
 
 ## Plan
 
@@ -99,7 +100,7 @@ then, on the main actor:
 - **The Info.plist entry:** `NSMessage` `uninstallApp`; `NSPortName` `Dustbunny`; `NSMenuItem` default "Uninstall with Dustbunny"; `NSSendFileTypes` `com.apple.application-bundle`; `NSRequiredContext` with `NSApplicationIdentifier` `com.apple.finder`. No `NSReturnTypes`. No `NSRestricted`: the request opens a window and nothing else.
 - **The provider** is a small object with that one method, set as `NSApp.servicesProvider` last in `applicationDidFinishLaunching`, since a request can arrive the moment it's set. macOS allows one provider per app.
 - **The handler returns at once.** Finder waits for it. It reads only file URLs (`urlReadingFileURLsOnly`), at most 100, and leaves the rest to a task. A program can promise the data and never hand it over, so reading gets one second on a thread of its own; after one that took longer nothing is read for 30 seconds, nor while it's still stuck (`/deep-review`).
-- **One look through the folders at a time.** Requests that come in meanwhile are answered together after it, and an app that's being measured for one isn't measured again for the next (`/deep-review`).
+- **One look through the folders at a time.** Requests that come in meanwhile are answered together after it, the latest first, and an app that's being measured for one isn't measured again for the next (`/deep-review`).
 - **A location is a question, never an answer.** It is only compared with the apps the Uninstaller found itself. No `InstalledApp` or `Finding` is ever made from it, so a request can't bring in a path, name or bundle ID of its own.
 - **No location outside the Applications folders is touched, not even looked at.** What a tick by hand reads is read for a request too: the app's own files in the Library, but without Full Disk Access nothing inside another app's container, and whether macOS knows another copy of the app, without a look at network drives (`/deep-review`). The path as written must start with one of the two folders (any letter case, no `..` in it); anything else gets its sentence unread. Otherwise any program could make macOS ask about Documents or a drive in Dustbunny's name, or hold the look up on a dead network drive.
 - **Inside them, compared by device and file number** (`lstat` on `url.path`), not by spelling. Letter case, `//` and linked subfolders then lead to the same app, and a link in an app's place is itself, so it matches nothing. `url.path` drops a trailing slash; keep it so, because `lstat` follows a link written with one.
@@ -298,6 +299,9 @@ All taken on the maintainer's standing answer of 2026-12-23 ("pick suggested sol
 | An app hidden with "Never show this again" (`/deep-review`) | A show it, not picked, and say why / B pick it and count it / C unhide it | **A.** B and C change what "never show" means everywhere |
 | What's inside a folder macOS asks about, without Full Disk Access (`/deep-review`) | A list it without a look, the move checks / B leave it out of the list / C look, as before | **A.** B would leave most sandboxed apps' data behind unsaid. The guard at the move is unchanged |
 | The order in the confirm (`/deep-review`) | A apps first, always / B only what a request picked | **A.** Apps weigh the most, and one order is simpler |
+| Which requests go when more than 100 locations wait at once (`/deep-test`, round 2) | A the oldest / B the newest, as before | **A.** The newest is the one the person just chose. The latest is also on top and open, as when requests come one by one |
+| What counts as a folder macOS asks about, for an app's files (`/deep-test`, round 2) | A only the ones in the Library / B any of that name | **A.** An app's files are all looked for in the Library, and the test says so if that changes. B took any folder called Downloads for the person's own |
+| An app ticked or unticked by hand while a request waits to pick it (`/deep-test`, round 2) | A the click counts, the request leaves it / B picked all the same | **A.** A request never undoes what the person did |
 | The card's button (`/deep-ux`) | A keep "Keyboard settings" / B "Show me", as its neighbours / C "Open Settings" | **A.** It names the page, like "Login Items settings" on the Login Items screen; "Show me" opens Dustbunny's own guide |
 
 ## Implementation notes
@@ -405,6 +409,43 @@ A request that moves, quits or confirms anything; endless "Measuring…"; an app
 | Helper | the same with `HelperTests.xctest` | 62, 1 skipped, 0 failures |
 
 The app bundle wasn't built again: `build-app.sh` and the Info.plist entry are unchanged.
+
+### Round 2 (2026-12-23): the review's fixes only
+**Verdict:** proven at code level. Target: c19947f against 4770dc8. No independent pass: a small, scoped round.
+
+| Checked | Result | Test |
+|---------|--------|------|
+| Three requests at once while a clean, a confirm, another screen, Look again or a Put back starts, during the listing and during the measuring | nothing left waiting: the next request is answered, measured and picked | `testNothingStaysBlockedWhateverComesInBetween` |
+| Several requests answered together | two bugs, below | `testTheLatestOfSeveralWaitingIsOnTop`, `testARequestAfterALongOneIsNotDropped` |
+| Data that is slow but in time; too late; the pause after it; a good request after that | as planned; requests turned away don't make the pause longer | `testASlowRequestInTimeIsAnsweredAndALateOneOnlyPauses` |
+| Data that never comes | nothing is read until it ends, then requests work again | `testARequestThatHoldsItsDataBackDoesNotStopDustbunny` (kept) |
+| A folder with a media library, listed without a look | `Cleaner` and the root helper's `SafeMove` refuse it; the check that is left out is the only one | `testAFolderListedWithoutALookIsLookedInAtTheMove`, `testAnAppThatHoldsAMediaLibraryStays`, `testARequestReadsNoContainerWithoutFullDiskAccess` (now up to the move, with a made-up Trash) |
+| The Uninstaller by hand, with and without Full Disk Access | one bug, below; otherwise only guarded folders differ | `testOnlyGuardedFoldersAreLeftOutWithoutFullDiskAccess` |
+| Another copy of the app, on this Mac | as before: also compared with the old code on 112 apps of this Mac, only read, without three copies elsewhere: no difference | `testCopiesOnThisMacAreJudgedByWhatIsThere` |
+| A picked app that was opened since | its tick unpicks it, and doesn't pick it again | `testAPickedAppCanAlwaysBeUnpicked` (stricter) |
+| The confirm's order | every area once, apps first | `testTheConfirmListsAppsFirst` (kept) |
+
+Phase 34's question about deleted apps (`copyOutsideTrash`) has its own code, which the review didn't change.
+
+Bugs fixed, each with a test that failed without the fix:
+- Of several requests answered together, the first was on top and open, not the latest (`testTheLatestOfSeveralWaitingIsOnTop`)
+- A request that came in while one for a hundred things was waiting was dropped without a word. Now the oldest go over the limit (`testARequestAfterALongOneIsNotDropped`)
+- Without Full Disk Access, the files of an app named Downloads, Desktop or Documents counted as guarded: no size, and listed without the guard's look. With a home folder of that name, every app's (`testOnlyGuardedFoldersAreLeftOutWithoutFullDiskAccess`)
+- Asked for together with a big app, a small one can be measured with the rest of the list first. Ticked and unticked by hand by then, it was picked again when its turn came (`testOneUntickedBeforeItsTurnStaysUnticked`)
+
+Noted, not changed:
+- A program that never hands its data over keeps the item from working until it quits, while the sentence says to wait half a minute. Accepted in the review (SECURITY-AUDIT.md)
+- An app asked for, then a Put back of its files, then asked for again, all while it's still being measured: it's picked with the files known before the Put back. The same as for an app picked before a Put back; Leftovers offers the rest afterwards. Read in the code, not tried
+
+Not verified: that the confirm's view uses the tested order (read in the code); a copy on a real network drive; M0 to M9. `testASlowRequestInTimeIsAnsweredAndALateOneOnlyPauses` works with real waits, with 0.3 seconds to spare: it passed on every run here, also beside the other bundles, but a very slow machine could fail it.
+
+| Check | Result |
+|-------|--------|
+| `swift build --build-tests` | no warnings |
+| DustbunnyCoreTests | 268 (1 new), 5 skipped, 0 failures, twice |
+| MonitorTests | 348 (57 in FinderServiceTests, 7 new), 0 failures, twice |
+| HelperTests | 63 (1 new), 1 skipped, 0 failures, twice |
+| Deliberate breaks | 36 tried, all caught in the end, all restored; one was missed at first, and its test is stricter now |
 
 ## UI test pass (deep-ui-test, 2026-12-23)
 

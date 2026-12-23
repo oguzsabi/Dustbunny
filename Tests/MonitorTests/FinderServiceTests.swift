@@ -88,7 +88,9 @@ final class FinderServiceTests: XCTestCase {
     }
 
     /// Asks as Finder's request does, with this test's folders and home.
-    func ask(_ urls: URL...) async {
+    func ask(_ urls: URL...) async { await ask(all: urls) }
+
+    func ask(all urls: [URL]) async {
         await model.uninstallFromFinder(urls.map { .path($0.path) }, folders: folders, home: home, openNow: { self.openNow }, refusal: { _ in nil })
     }
 
@@ -356,6 +358,27 @@ final class FinderServiceTests: XCTestCase {
         XCTAssertEqual(model.selected, [one.path], "the same app: the second doesn't unpick it")
     }
 
+    /// Several that wait for the same look through the folders are answered together, still the latest first.
+    func testTheLatestOfSeveralWaitingIsOnTop() async throws {
+        let all = try ["One", "Two", "Three"].map { try make(apps.appendingPathComponent("\($0).app"), id($0)) }
+        for task in all.map({ app in Task { await ask(app) } }) { await task.value }
+        XCTAssertEqual(model.uninstaller.asked, all.reversed().map(\.path))
+        XCTAssertEqual(model.uninstaller.open, all[2].path)
+        XCTAssertEqual(model.selected, Set(all.map(\.path)))
+        XCTAssertLessThan(model.uninstaller.askedCount, 3, "together")
+    }
+
+    /// The most that wait at once: a program that asks for a hundred things leaves room for the next request.
+    func testARequestAfterALongOneIsNotDropped() async throws {
+        let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
+        let first = Task { await ask(apps.appendingPathComponent("Gone.app")) }
+        let long = Task { await model.uninstallFromFinder((0..<FinderService.limit).map { .path("/Gone/\($0).app") }, folders: folders, home: home,
+                                                          openNow: { [] }, refusal: { _ in nil }) }
+        let last = Task { await ask(app) }
+        for task in [first, long, last] { await task.value }
+        XCTAssertEqual(model.selected, [app.path])
+    }
+
     func testAnOpenOrProtectedAppIsShownNotPicked() async throws {
         let open = try make(apps.appendingPathComponent("Open.app"), id("open"))
         openNow = [RunningApp(bundleID: id("open"), name: "Open")]
@@ -479,6 +502,47 @@ final class FinderServiceTests: XCTestCase {
         XCTAssertEqual(model.selected, [app.path, other.path], "and once that's over, it works")
     }
 
+    /// Three requests, one answered and two waiting, when something else starts: while the folders are looked through, or
+    /// while the app is measured. Afterwards nothing is left waiting: each app can be asked for, measured and picked.
+    func testNothingStaysBlockedWhateverComesInBetween() async throws {
+        let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
+        let other = try make(apps.appendingPathComponent("Other.app"), id("other"))
+        let u = model.uninstaller
+        let between: [(what: String, start: @MainActor () -> Void, end: @MainActor () -> Void)] = [
+            ("a clean", { self.model.cleaning = true }, { self.model.cleaning = false }),
+            ("a confirm", { self.model.showConfirm = true }, { self.model.showConfirm = false }),
+            ("another screen", { self.model.go(.history) }, {}),
+            ("Look again", { u.load(folders: self.folders, home: self.home, fullDiskAccess: false) }, {}),
+            ("a Put back", { self.model.listsMayMissPutBack() }, {}),
+        ]
+        for (what, start, end) in between {
+            for listing in [true, false] {
+                let when = "\(what) while \(listing ? "listing" : "measuring")"
+                model.unpick([app.path, other.path], in: .uninstall)
+                var started = false
+                let change: @MainActor () -> Void = { Task { started = true; start() } }
+                if listing {
+                    withObservationTracking { _ = u.loading } onChange: { MainActor.assumeIsolated(change) }
+                } else {
+                    whenAsked(change)
+                }
+                for task in [[app], [other], [app, other]].map({ asked in Task { await self.ask(all: asked) } }) { await task.value }
+                XCTAssertTrue(started, when)
+                end()
+                model.notice = nil
+                model.unpick([app.path, other.path], in: .uninstall)
+                await ask(app, other)
+                XCTAssertEqual(model.selected, [app.path, other.path], when)
+                XCTAssertNil(model.notice, when)
+                let deadline = Date().addingTimeInterval(20)
+                while (u.loading || !u.measured) && Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }
+                XCTAssertFalse(u.loading, when)
+                XCTAssertTrue(u.measured, when)
+                XCTAssertEqual(Set(u.traces.keys), [app.path, other.path], when)
+            }
+        }
+    }
+
     /// A confirm or a result covers the window's note, so the answer to a request shows in the sheet. Nothing else does.
     func testTheBusyNoteShowsInTheSheet() async throws {
         let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
@@ -566,6 +630,32 @@ final class FinderServiceTests: XCTestCase {
         XCTAssertEqual(reads.withLock { $0 }, 1)
     }
 
+    /// Data that comes a little slowly but in time is used; after one that came too late, requests work again once the
+    /// pause is over, and those turned away meanwhile don't make it longer.
+    func testASlowRequestInTimeIsAnsweredAndALateOneOnlyPauses() async throws {
+        let takes = OSAllocatedUnfairLock(initialState: 0.2)
+        var asked = 0, late = 0
+        let provider = FinderService(raise: {}, ask: { _ in asked += 1 }, late: { late += 1 }, read: { _ in
+            Thread.sleep(forTimeInterval: takes.withLock { $0 })
+            return [.path("/Applications/A.app")]
+        }, wait: 1, pause: 1.5)
+        var error: NSString = ""
+        func request() { provider.uninstallApp(self.pasteboard([]), userData: "", error: &error) }
+        for _ in 0..<2 { request() }
+        XCTAssertEqual(asked, 2, "slow, but in time")
+        XCTAssertEqual(late, 0)
+        takes.withLock { $0 = 1.3 }
+        request()
+        let paused = Date()
+        XCTAssertEqual(late, 1)
+        takes.withLock { $0 = 0 }
+        while Date().timeIntervalSince(paused) < 1 { try await Task.sleep(for: .milliseconds(200)); request() }
+        XCTAssertEqual(asked, 2, "its data is in by now, but not used, and nothing is read yet")
+        try await Task.sleep(for: .milliseconds(800))
+        request()
+        XCTAssertEqual(asked, 3)
+    }
+
     /// Without Full Disk Access macOS asks when another app's container is read, so a request must not make Dustbunny
     /// read one: neither to measure it nor for the guard's look for a media library. A folder without read permission
     /// would hide the difference, so the library shows whether it was looked in.
@@ -582,6 +672,52 @@ final class FinderServiceTests: XCTestCase {
         XCTAssertEqual(model.selected, [app.path])
         XCTAssertEqual(Set(model.extra.map(\.id)), [app.path, container.path], "listed without a look; the other folder was looked in")
         XCTAssertNotNil(model.trashRefusal(container), "at the move it is looked in, and stays")
+        // The move itself, with a made-up Trash: the app goes, what was listed without a look doesn't.
+        let session = await Cleaner(pathGuard: own, trasher: MadeUpTrash(folder: root.appendingPathComponent("trash")))
+            .clean(model.extra, dependsOn: [container.path: app.path])
+        XCTAssertEqual(session.records.map(\.originalPath), [PathGuard.resolveParent(app).path])
+        XCTAssertEqual(session.failures.map(\.path), [container.path])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: container.path))
+    }
+
+    struct MadeUpTrash: Trasher {
+        let folder: URL
+        func trash(_ url: URL) async throws -> URL? {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let to = folder.appendingPathComponent(url.lastPathComponent)
+            try FileManager.default.moveItem(at: url, to: to)
+            return to
+        }
+    }
+
+    /// By hand, too: everything of an app's is measured, but for the folders macOS asks about. One that's only called
+    /// Downloads, like the app, isn't such a folder.
+    func testOnlyGuardedFoldersAreLeftOutWithoutFullDiskAccess() async throws {
+        let own = PathGuard(home: home, applicationFolders: folders)
+        let app = try make(apps.appendingPathComponent("Downloads.app"), id("downloads"))
+        let plain = ["Library/Application Support/Downloads", "Library/Caches/Downloads", "Library/Logs/Downloads",
+                     "Library/WebKit/\(id("downloads"))", "Library/HTTPStorages/\(id("downloads"))"]
+        let guarded = ["Library/Containers/\(id("downloads"))"]
+        for folder in (plain + guarded).map({ home.appendingPathComponent($0) }) {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try Data(count: 5000).write(to: folder.appendingPathComponent("f"))
+        }
+        // The guard still looks in here before it's listed.
+        try FileManager.default.createDirectory(at: home.appendingPathComponent(plain[1] + "/Own.photoslibrary"), withIntermediateDirectories: true)
+        func paths(_ list: [String]) -> Set<String> { Set(list.map { home.appendingPathComponent($0).path }) }
+        XCTAssertTrue(AppTraces.places.allSatisfy { $0.folder.hasPrefix("Library/") }, "`asksFirst` counts on it")
+        for full in [true, false] {
+            model = AppModel(store: HistoryStore(directory: root.appendingPathComponent("history")), pathGuard: own, access: access(full))
+            model.running = []
+            let u = model.uninstaller
+            await u.list(folders: folders)
+            await u.measureRest(home: home, fullDiskAccess: full)
+            let traces = try XCTUnwrap(u.traces[app.path])
+            XCTAssertEqual(Set(traces.map(\.url.path)), paths(plain + guarded))
+            XCTAssertEqual(Set(u.sizes.keys).subtracting([app.path]), paths(full ? plain + guarded : plain), "Full Disk Access: \(full)")
+            model.toggleUninstall(u.apps[0], traces: traces)
+            XCTAssertEqual(Set(model.extra.map(\.id)), paths(plain + guarded).subtracting(paths([plain[1]])).union([app.path]), "Full Disk Access: \(full)")
+        }
     }
 
     /// What this Mac would say of Full Disk Access, without asking it.
@@ -656,6 +792,27 @@ final class FinderServiceTests: XCTestCase {
         XCTAssertFalse(LeftoverWatcher.isAnotherCopy([root.path + "/Gone/Real.app"], of: real, drives: [root.path], look: { _ in nil }), "looked at on its own drive")
     }
 
+    /// Without a network drive in play, only another copy that is there and not in a Trash counts, however it's spelled.
+    func testCopiesOnThisMacAreJudgedByWhatIsThere() throws {
+        let app = try make(apps.appendingPathComponent("Real.app"), id("real"))
+        let copy = try make(root.appendingPathComponent("Documents/Real.app"), id("real"))
+        let trashed = try make(home.appendingPathComponent(".Trash/Real.app"), id("real"))
+        let toApp = try link(root.appendingPathComponent("Link.app"), to: app.path), toCopy = try link(root.appendingPathComponent("Copy.app"), to: copy.path)
+        let nowhere = try link(root.appendingPathComponent("Nowhere.app"), to: root.path + "/gone.app")
+        let linked = try link(root.appendingPathComponent("Apps"), to: apps.path).appendingPathComponent("Real.app")
+        let drives = LeftoverWatcher.networkDrives()
+        XCTAssertFalse(drives.contains { $0 == "/" || root.path.hasPrefix($0 + "/") }, "\(drives)")
+        func another(_ place: URL, of app: URL) -> Bool { LeftoverWatcher.isAnotherCopy([place.path], of: app, drives: drives) }
+        XCTAssertTrue(another(copy, of: app))
+        XCTAssertTrue(another(toCopy, of: app))
+        for place in [app, toApp, linked, trashed, nowhere, root.appendingPathComponent("Gone.app")] {
+            XCTAssertFalse(another(place, of: app), place.path)
+        }
+        XCTAssertFalse(another(app, of: linked), "the app itself, reached through a link")
+        XCTAssertTrue(LeftoverWatcher.isAnotherCopy([app, trashed, copy].map(\.path), of: app, drives: drives), "one of several")
+        XCTAssertFalse(LeftoverWatcher.isAnotherCopy([], of: app, drives: drives))
+    }
+
     /// Sent over and over, requests are answered together, and an app that's being measured isn't measured again.
     func testAFloodOfRequestsIsAnsweredTogether() async throws {
         let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
@@ -683,6 +840,31 @@ final class FinderServiceTests: XCTestCase {
         XCTAssertEqual(model.selected, [])
     }
 
+    /// Asked for with a big app, a small one can be measured with the rest of the list first. Ticked and unticked by hand
+    /// by then, it isn't picked when its turn comes.
+    func testOneUntickedBeforeItsTurnStaysUnticked() async throws {
+        let big = try make(apps.appendingPathComponent("Big.app"), id("big"))
+        for i in 0..<2000 { try Data(count: 1).write(to: big.appendingPathComponent("Contents/\(i)")) }
+        let small = try make(apps.appendingPathComponent("Small.app"), id("small"))
+        let u = model.uninstaller
+        var seen: [Set<String>] = []
+        whenAsked {
+            Task {
+                guard let app = u.apps.first(where: { $0.id == small.path }) else { return }
+                await u.measure(app, home: self.home, fullDiskAccess: false)
+                for _ in 0..<2 {
+                    self.model.toggleUninstall(app, traces: u.traces[app.id] ?? [], refusal: { _ in nil })
+                    seen.append(self.model.selected)
+                }
+            }
+        }
+        await ask(big, small)
+        XCTAssertEqual(seen, [[small.path], []], "by hand, before the big one is measured")
+        XCTAssertEqual(model.selected, [big.path])
+        await ask(small)
+        XCTAssertEqual(model.selected, [big.path, small.path], "asked for again, it is")
+    }
+
     /// Clean up leaves an app hidden with "Never show this again", so a tick on it would promise what doesn't happen.
     func testAHiddenAppIsShownNotPicked() async throws {
         let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
@@ -707,6 +889,15 @@ final class FinderServiceTests: XCTestCase {
         XCTAssertTrue(UninstallerModel.tickIsOff(picked: false, measured: true, open: true))
         XCTAssertTrue(UninstallerModel.tickIsOff(picked: false, measured: false, open: false))
         XCTAssertFalse(UninstallerModel.tickIsOff(picked: false, measured: true, open: false))
+        // And the tick does it: it's open, so it can't be picked again.
+        let app = InstalledApp(url: URL(fileURLWithPath: "/Applications/\(root.lastPathComponent).app"), name: "Open", bundleID: id("open"), version: nil)
+        model.toggleUninstall(app, traces: [], refusal: { _ in nil })
+        XCTAssertEqual(model.selected, [app.id])
+        model.running = [RunningApp(bundleID: id("open"), name: "Open")]
+        for _ in 0..<2 {
+            model.toggleUninstall(app, traces: [], refusal: { _ in nil })
+            XCTAssertEqual(model.selected, [])
+        }
     }
 
     // MARK: the list (R2)
