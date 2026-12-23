@@ -15,6 +15,8 @@ final class FinderServiceTests: XCTestCase {
     var home: URL!
     var model: AppModel!
     var folders: [URL] { [apps, homeApps] }
+    /// The apps macOS says are open, when a request asks.
+    var openNow: [RunningApp] = []
 
     override func setUp() async throws {
         // Its real path (/private/var…), as Finder would give it.
@@ -55,7 +57,27 @@ final class FinderServiceTests: XCTestCase {
     func id(_ name: String) -> String { "com.example.\(root.lastPathComponent).\(name)" }
 
     func match(_ asked: [URL]) -> FinderService.Match {
+        match(asked.map { .path($0.path) })
+    }
+
+    func match(_ asked: [FinderService.Asked]) -> FinderService.Match {
         FinderService.match(asked, installed: AppTraces.installedApps(in: folders), folders: folders)
+    }
+
+    /// The location Finder can send instead of a path: the file's number, as text.
+    func byNumber(_ file: URL) throws -> String {
+        let text = CFURLGetString(try XCTUnwrap(CFURLCreateFileReferenceURL(nil, file as CFURL, nil)?.takeRetainedValue())) as String
+        XCTAssertTrue(text.hasPrefix("file:///.file/id="), text)
+        return text
+    }
+
+    /// What a request made of these texts asks for.
+    func sent(_ locations: [String]) -> [FinderService.Asked] {
+        FinderService.files(on: pasteboard(locations.map { text in
+            let item = NSPasteboardItem()
+            item.setString(text, forType: .fileURL)
+            return item
+        }))
     }
 
     func assertRefused(_ asked: URL, _ why: Refusal, _ message: String = "", line: UInt = #line) {
@@ -66,7 +88,7 @@ final class FinderServiceTests: XCTestCase {
 
     /// Asks as Finder's request does, with this test's folders and home.
     func ask(_ urls: URL...) async {
-        await model.uninstallFromFinder(urls, folders: folders, home: home, refusal: { _ in nil })
+        await model.uninstallFromFinder(urls.map { .path($0.path) }, folders: folders, home: home, openNow: { self.openNow }, refusal: { _ in nil })
     }
 
     // MARK: the request (R1, R3)
@@ -92,29 +114,58 @@ final class FinderServiceTests: XCTestCase {
     func testReadsOnlyFileURLs() throws {
         let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
         let mixed = pasteboard([try XCTUnwrap(NSURL(string: "https://example.com/Notes.app")), app as NSURL, "/Applications/Text.app" as NSString])
-        XCTAssertEqual(FinderService.files(on: mixed).map(\.path), [app.path])
+        XCTAssertEqual(FinderService.files(on: mixed), [.path(app.path)])
         let many = pasteboard((0..<150).map { NSURL(fileURLWithPath: "/Applications/\($0).app") })
         XCTAssertEqual(FinderService.files(on: many).count, 100)
-        // Finder can name a file by its number instead of its path.
-        let byNumber = NSPasteboardItem()
-        let reference = try XCTUnwrap(CFURLCreateFileReferenceURL(nil, app as CFURL, nil)?.takeRetainedValue())
-        let text = CFURLGetString(reference) as String
-        XCTAssertTrue(text.hasPrefix("file:///.file/id="), text)
-        byNumber.setString(text, forType: .fileURL)
-        XCTAssertEqual(FinderService.files(on: pasteboard([byNumber])).map(\.path), [app.path])
+        // Older programs send a list of paths instead.
+        let names = NSPasteboard.PasteboardType("NSFilenamesPboardType"), old = pasteboard([])
+        old.declareTypes([names], owner: nil)
+        old.setPropertyList([app.path], forType: names)
+        XCTAssertEqual(FinderService.files(on: old), [.path(app.path)])
+        XCTAssertEqual(FinderService.files(on: pasteboard([])), [], "nothing at all")
+    }
+
+    /// Finder can name a file by its number instead of its path. The number is compared with the apps' own, never
+    /// turned into a path: that would make macOS look up any file, on any drive.
+    func testAFileNumberIsComparedNotLookedUp() throws {
+        let app = try make(apps.appendingPathComponent("Sub/Notes Plus.app"), id("notes"))
+        let outside = try make(root.appendingPathComponent("Documents/A.app"), id("a"))
+        for file in [app, outside] {
+            let text = try byNumber(file), asked = sent([text])
+            guard case .number(let number)? = asked.first else { return XCTFail("\(asked)") }
+            XCTAssertTrue(text.contains("id=" + number), "still the number: \(number)")
+        }
+        XCTAssertEqual(match(sent([try byNumber(app)])).apps.map(\.id), [app.path])
+        XCTAssertNil(match(sent([try byNumber(app)])).refusal)
+        XCTAssertEqual(match(sent([try byNumber(app), try byNumber(outside)])).apps.map(\.id), [app.path])
+
+        func why(_ text: String) -> Refusal? {
+            let m = match(sent([text]))
+            XCTAssertEqual(m.apps, [], text)
+            return m.refusal
+        }
+        XCTAssertEqual(why(try byNumber(outside)), .elsewhere)
+        XCTAssertEqual(why(try byNumber(app) + "/Contents/Inner.app"), .elsewhere, "something in the app")
+        XCTAssertEqual(why("file:///.file/id=1.2"), .elsewhere, "no such file")
+        XCTAssertEqual(why("file:///.file/id="), .elsewhere, "no number")
+        XCTAssertEqual(why(try byNumber(try link(apps.appendingPathComponent("Link.app"), to: app.path))), .elsewhere, "a link to it")
+        XCTAssertEqual(why(try byNumber(try link(apps.appendingPathComponent("Browser.app"), to: "/System/Applications/Browser.app"))), .macOS)
+        // Any of macOS's own apps; only its number is read.
+        let own = try XCTUnwrap(try FileManager.default.contentsOfDirectory(atPath: "/System/Applications").first { $0.hasSuffix(".app") })
+        XCTAssertEqual(why(try byNumber(URL(fileURLWithPath: "/System/Applications/" + own))), .macOS)
     }
 
     /// The window comes forward for any request; only one with files goes on.
     func testTheRequestRaisesTheWindowAndHandsOverTheFiles() throws {
-        var raised = 0, asked: [[String]] = []
-        let provider = FinderService(raise: { raised += 1 }, ask: { asked.append($0.map(\.path)) })
+        var raised = 0, asked: [[FinderService.Asked]] = []
+        let provider = FinderService(raise: { raised += 1 }, ask: { asked.append($0) })
         var error: NSString = ""
         provider.uninstallApp(pasteboard(["text" as NSString]), userData: "", error: &error)
         XCTAssertEqual(raised, 1)
         XCTAssertEqual(asked, [])
         provider.uninstallApp(pasteboard([NSURL(fileURLWithPath: "/Applications/A.app")]), userData: "", error: &error)
         XCTAssertEqual(raised, 2)
-        XCTAssertEqual(asked, [["/Applications/A.app"]])
+        XCTAssertEqual(asked, [[.path("/Applications/A.app")]])
     }
 
     // MARK: matching (R3, R4)
@@ -130,6 +181,9 @@ final class FinderServiceTests: XCTestCase {
             XCTAssertNil(m.refusal, url.path)
         }
         XCTAssertEqual(match([app, shortcut.appendingPathComponent("Notes Plus.app")]).apps.count, 1, "one app, once")
+        // The same place by its longer name.
+        let long = "/System/Volumes/Data" + app.path
+        if FileManager.default.fileExists(atPath: long) { XCTAssertEqual(match([URL(fileURLWithPath: long)]).apps.map(\.id), [app.path]) }
         let upper = URL(fileURLWithPath: root.path + "/APPLICATIONS/sub/NOTES plus.app")
         try XCTSkipUnless(FileManager.default.fileExists(atPath: upper.path), "a case-sensitive disk")
         XCTAssertEqual(match([upper]).apps.map(\.id), [app.path])
@@ -148,9 +202,10 @@ final class FinderServiceTests: XCTestCase {
         var seen: [String] = []
         let outside = ["/Users/someone/Documents/A.app", "/Volumes/Drive/A.app", "/Applications2/A.app", "/Applications",
                        "/Applications/../Users/someone/Documents/A.app", "/Applications/../A.app", "/Applications/Sub/Deep/A.app",
-                       "/Applications/A.app/Contents/B.app", "/", "/System/Applications/Mail.app", "/System/../Users/A.app"]
+                       "/Applications/A.app/Contents/B.app", "/", "/System/Applications/Mail.app", "/System/../Users/A.app",
+                       "/System/Volumes/Data/Users/A.app", "/System/Volumes/Data/../../Users/A.app"]
         for path in outside {
-            let m = FinderService.match([URL(fileURLWithPath: path)], installed: installed, folders: [URL(fileURLWithPath: "/Applications")],
+            let m = FinderService.match([.path(path)], installed: installed, folders: [URL(fileURLWithPath: "/Applications")],
                                         look: { seen.append($0); return nil })
             XCTAssertTrue(m.apps.isEmpty, path)
             XCTAssertEqual(m.refusal, path == "/System/Applications/Mail.app" ? .macOS : .elsewhere, path)
@@ -167,7 +222,7 @@ final class FinderServiceTests: XCTestCase {
         _ = try link(apps.appendingPathComponent("Up"), to: "../Documents")
         for name in ["Out", "Again", "Up"] {
             var seen: [String] = []
-            let m = FinderService.match([apps.appendingPathComponent("\(name)/A.app")], installed: [], folders: folders,
+            let m = FinderService.match([.path(apps.appendingPathComponent("\(name)/A.app").path)], installed: [], folders: folders,
                                         look: { seen.append($0); return FinderService.Look.at($0) })
             XCTAssertEqual(m.refusal, .elsewhere, name)
             XCTAssertFalse(seen.contains { $0.hasSuffix("A.app") }, "\(name): \(seen)")
@@ -197,9 +252,9 @@ final class FinderServiceTests: XCTestCase {
         let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
         let gone = apps.appendingPathComponent("Asked Name.app")
         assertRefused(gone, .gone)
-        // Dustbunny by its bundle ID, wherever a copy of it is, and macOS's own.
+        // Dustbunny by its bundle ID, wherever a copy of it is. An app of Apple's in these folders isn't part of macOS.
         assertRefused(try make(apps.appendingPathComponent("Copy.app"), "com.oguzsabitay.dustbunny"), .dustbunny)
-        assertRefused(try make(apps.appendingPathComponent("Own.app"), "com.apple.Own"), .macOS)
+        assertRefused(try make(apps.appendingPathComponent("Own.app"), "com.apple.Own"), .apple)
         assertRefused(URL(fileURLWithPath: "/System/Applications/Asked Name.app"), .macOS)
         assertRefused(try link(apps.appendingPathComponent("Browser.app"), to: "/System/Cryptexes/App/Browser.app"), .macOS)
         let up = String(repeating: "../", count: apps.pathComponents.count - 1)
@@ -213,7 +268,7 @@ final class FinderServiceTests: XCTestCase {
         XCTAssertEqual(some.refusal, .someOfThem)
         XCTAssertEqual(match([gone, URL(fileURLWithPath: "/System/Applications/X.app")]).refusal, .gone, "none: the first reason")
 
-        let all: [Refusal] = [.busy, .gone, .dustbunny, .macOS, .elsewhere, .someOfThem]
+        let all: [Refusal] = [.busy, .gone, .dustbunny, .macOS, .apple, .elsewhere, .someOfThem]
         XCTAssertEqual(Set(all.map(\.sentence)).count, all.count)
         XCTAssertFalse(all.contains { $0.sentence.contains("Asked Name") })
     }
@@ -251,6 +306,33 @@ final class FinderServiceTests: XCTestCase {
         XCTAssertEqual(model.uninstaller.asked, [app.path])
     }
 
+    /// Asked for again and unpicked by the person while it's measured: their click counts.
+    func testOneUnpickedMeanwhileStaysUnpicked() async throws {
+        let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
+        await ask(app)
+        whenAsked { self.model.selected.remove(app.path) }
+        await ask(app)
+        XCTAssertEqual(model.selected, [])
+    }
+
+    /// An app that was measured before shows that it's measured again, and can't be picked until then.
+    func testTheRowShowsThatTheAppIsMeasured() async throws {
+        let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
+        await model.uninstaller.list(folders: folders)
+        await model.uninstaller.measureRest(home: home, fullDiskAccess: false)
+        XCTAssertNotNil(model.uninstaller.traces[app.path])
+        var traces: [AppTrace]?, size: Int64?, asked = 0
+        whenAsked { traces = self.model.uninstaller.traces[app.path]; size = self.model.uninstaller.sizes[app.path]; asked += 1 }
+        await ask(app)
+        XCTAssertEqual(asked, 1)
+        XCTAssertNil(traces)
+        XCTAssertNil(size)
+        XCTAssertEqual(model.selected, [app.path])
+        whenAsked { traces = self.model.uninstaller.traces[app.path] }
+        await ask(app)
+        XCTAssertNotNil(traces, "one that's picked stays as it is")
+    }
+
     /// Two requests close together: both are shown, the later one first, and both are picked.
     func testTwoRequestsAtOnce() async throws {
         let one = try make(apps.appendingPathComponent("One.app"), id("one"))
@@ -261,21 +343,42 @@ final class FinderServiceTests: XCTestCase {
         XCTAssertEqual(model.selected, [one.path, two.path])
         XCTAssertEqual(Set(model.uninstaller.asked), [one.path, two.path])
         XCTAssertEqual(Set(model.uninstaller.traces.keys), [one.path, two.path])
+
+        model.unpick([one.path, two.path], in: .uninstall)
+        async let again: Void = ask(one)
+        async let same: Void = ask(one)
+        _ = await (again, same)
+        XCTAssertEqual(model.selected, [one.path], "the same app: the second doesn't unpick it")
     }
 
     func testAnOpenOrProtectedAppIsShownNotPicked() async throws {
         let open = try make(apps.appendingPathComponent("Open.app"), id("open"))
-        model.running = [RunningApp(bundleID: id("open"), name: "Open")]
+        openNow = [RunningApp(bundleID: id("open"), name: "Open")]
         await ask(open)
         XCTAssertEqual(model.uninstaller.asked, [open.path])
         XCTAssertEqual(model.selected, [])
         XCTAssertNil(model.notice, "its row says why")
+
+        // Quit since. macOS doesn't say so for an app without a Dock icon, so the list of open apps is still the old one.
+        XCTAssertEqual(model.running.count, 1)
+        openNow = []
+        await ask(open)
+        XCTAssertEqual(model.selected, [open.path])
 
         // One that belongs to macOS's system account, as an App Store app does. Only its owner is read.
         let protected = InstalledApp(url: URL(fileURLWithPath: "/usr/share"), name: "Protected", bundleID: id("protected"), version: nil)
         model.uninstaller.traces[protected.id] = []
         XCTAssertTrue(model.needsPassword(protected.url))
         model.pickAsked(protected)
+        XCTAssertEqual(model.selected, [open.path])
+    }
+
+    /// Why nothing is shown is said in the window, on the screen that opened.
+    func testARefusalIsSaid() async throws {
+        await ask(apps.appendingPathComponent("Gone.app"))
+        XCTAssertEqual(model.notice, Refusal.gone.sentence)
+        XCTAssertEqual(model.screen, .uninstaller)
+        XCTAssertEqual(model.uninstaller.asked, [])
         XCTAssertEqual(model.selected, [])
     }
 
@@ -283,8 +386,12 @@ final class FinderServiceTests: XCTestCase {
         let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
         model.pick(Finding(ruleID: "r", area: .largeFiles, url: root.appendingPathComponent("big"), title: "", detail: "", bytes: 1,
                            safety: .review))
+        // One whose app has opened since it was picked, too: a request never unpicks.
+        model.pick(Finding(ruleID: "r", area: .largeFiles, url: root.appendingPathComponent("cache"), title: "", detail: "", bytes: 1,
+                           safety: .review, ownerHints: [id("editor")]))
+        openNow = [RunningApp(bundleID: id("editor"), name: "Editor")]
         await ask(app)
-        XCTAssertEqual(model.selected, [app.path, root.appendingPathComponent("big").path])
+        XCTAssertEqual(model.selected, [app.path, root.appendingPathComponent("big").path, root.appendingPathComponent("cache").path])
     }
 
     /// Gone by the time it was measured, or another app put in its place.
@@ -394,13 +501,14 @@ final class FinderServiceTests: XCTestCase {
     }
 
     /// The Uninstaller with made-up apps, in a window that is never shown. Nothing in it looks at the disk's apps.
-    func host(asked: Bool) throws -> (view: NSView, field: NSTextField, list: NSScrollView) {
+    func host(asked: Bool, measured: Bool = true) throws -> (view: NSView, field: NSTextField, list: NSScrollView) {
         model.phase = .scanned
         let u = model.uninstaller
         u.apps = (10..<40).map { InstalledApp(url: URL(fileURLWithPath: "/Applications/\(root.lastPathComponent)-\($0).app"), name: "App \($0)", bundleID: id("\($0)"), version: nil) }
         for a in u.apps { u.sizes[a.id] = 1; u.traces[a.id] = [AppTrace(url: home.appendingPathComponent("x"), exact: true)] }
         u.loaded = true
         u.measured = true
+        if !measured { u.measureAgain(u.apps[29]) }
         if asked { u.ask(for: [u.apps[29]]) }
         let host = NSHostingView(rootView: UninstallerView().environment(model).frame(width: 830, height: 640))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 830, height: 640), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -425,6 +533,17 @@ final class FinderServiceTests: XCTestCase {
         model.open(.uninstaller)
         let asked = try host(asked: true)
         XCTAssertEqual(asked.field.convert(asked.field.bounds, to: nil), usual)
+        // Its files come in once it's measured, after the first layout.
+        let u = model.uninstaller, app = u.apps[29], traces = try XCTUnwrap(u.traces[app.id])
+        u.forgetAsked()
+        u.open = nil
+        let measuring = try host(asked: true, measured: false)
+        XCTAssertNil(u.traces[app.id])
+        XCTAssertEqual(measuring.field.convert(measuring.field.bounds, to: nil), usual, "while it's measured")
+        u.sizes[app.id] = 1
+        u.traces[app.id] = traces
+        settle()
+        XCTAssertEqual(measuring.field.convert(measuring.field.bounds, to: nil), usual, "and after")
     }
 
     /// Scrolled down and searching for another app when the request comes in.
@@ -462,6 +581,124 @@ final class FinderServiceTests: XCTestCase {
         XCTAssertEqual(model.uninstaller.asked, [], "Look again")
         while !model.uninstaller.measured { await Task.yield() }
         XCTAssertGreaterThan(try XCTUnwrap(model.uninstaller.sizes[app.path]), 400_000, "everything is measured again")
+    }
+
+    /// A Put back brought files of an app back: they're found again, also when a request from Finder opens the list first.
+    func testARequestAfterAPutBackMeasuresEverythingAgain() async throws {
+        let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
+        let other = try make(apps.appendingPathComponent("Other.app"), id("other"))
+        let data = home.appendingPathComponent("Library/Caches/\(id("other"))")
+        await ask(app)
+        XCTAssertEqual(model.uninstaller.traces[other.path]?.count, 0)
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        model.listsMayMissPutBack()
+        var measured = true
+        whenAsked { measured = self.model.uninstaller.measured }
+        await ask(app)
+        XCTAssertFalse(measured, "in name order until all are measured again")
+        XCTAssertEqual(model.uninstaller.traces[other.path]?.map(\.url.path), [data.path])
+        XCTAssertTrue(model.uninstaller.loaded)
+        XCTAssertTrue(model.uninstaller.measured)
+    }
+
+    /// Moved on before the app was measured: it isn't on top any more, so it isn't picked unseen.
+    func testNothingIsPickedOnceItIsNotOnTop() async throws {
+        let app = try make(apps.appendingPathComponent("Notes Plus.app"), id("notes"))
+        func whenListing(_ change: @escaping @MainActor () -> Void) {
+            withObservationTracking { _ = model.uninstaller.loading } onChange: { MainActor.assumeIsolated(change) }
+        }
+        whenListing { self.model.go(.history) }
+        await ask(app)
+        XCTAssertEqual(model.selected, [], "another screen while the apps are listed")
+        XCTAssertEqual(model.screen, .history)
+
+        whenAsked { self.model.go(.history) }
+        await ask(app)
+        XCTAssertEqual(model.selected, [], "another screen while it's measured")
+
+        whenAsked { Task { self.model.go(.history); self.model.go(.uninstaller) } }
+        await ask(app)
+        XCTAssertEqual(model.selected, [], "gone and back")
+
+        whenAsked { Task { self.model.uninstaller.load(folders: self.folders, home: self.home, fullDiskAccess: false) } }
+        await ask(app)
+        XCTAssertEqual(model.selected, [], "Look again")
+        XCTAssertNil(model.notice)
+        while model.uninstaller.loading || !model.uninstaller.measured { await Task.yield() }
+        XCTAssertNotNil(model.uninstaller.traces[app.path])
+
+        await ask(app)
+        XCTAssertEqual(model.selected, [app.path], "and the next request works")
+    }
+
+    /// Opening the screen, Look again and requests in any order, and an app that goes meanwhile: in the end every app
+    /// there is has been measured, and nothing waits for ever.
+    func testTheListIsCompleteWhateverOverlaps() async throws {
+        let one = try make(apps.appendingPathComponent("One.app"), id("one"))
+        let two = try make(apps.appendingPathComponent("Two.app"), id("two"))
+        let u = model.uninstaller
+        func load() { u.load(folders: folders, home: home, fullDiskAccess: false) }
+        func check(_ what: String, apps: Set<String>, line: UInt = #line) async {
+            let end = Date().addingTimeInterval(20)
+            while (u.loading || !u.measured || !apps.isSubset(of: u.traces.keys)) && Date() < end { try? await Task.sleep(for: .milliseconds(5)) }
+            // Whatever is still on its way would change this.
+            try? await Task.sleep(for: .milliseconds(100))
+            XCTAssertFalse(u.loading, what, line: line)
+            XCTAssertTrue(u.loaded, what, line: line)
+            XCTAssertTrue(u.measured, what, line: line)
+            XCTAssertEqual(Set(u.apps.map(\.id)), apps, what, line: line)
+            for app in u.apps { XCTAssertNotNil(u.total(app), what, line: line) }
+        }
+        load()
+        await ask(one)
+        await check("the screen opened, then a request", apps: [one.path, two.path])
+        XCTAssertEqual(model.selected, [one.path])
+
+        let request = Task { await ask(two) }
+        await Task.yield()
+        load()
+        load()
+        await request.value
+        await check("a request, then Look again twice", apps: [one.path, two.path])
+
+        whenAsked { Task { load() } }
+        await ask(two)
+        await check("Look again while it's measured", apps: [one.path, two.path])
+
+        whenAsked { try? FileManager.default.removeItem(at: one) }
+        await ask(two)
+        await check("another app went while this one was measured", apps: [one.path, two.path])
+        await ask(two)
+        await check("and is off the list the next time", apps: [two.path])
+        XCTAssertTrue(model.selected.contains(two.path))
+    }
+
+    /// Two looks through the folders at once: the later one counts, however long the first takes.
+    func testAnOlderListNeverReplacesANewerOne() async throws {
+        for i in 0..<300 { try make(apps.appendingPathComponent("App \(i).app"), id("\(i)"), bytes: 1) }
+        let one = try make(homeApps.appendingPathComponent("One.app"), id("one"))
+        let u = model.uninstaller
+        let first = Task { await u.list(folders: folders) }
+        while !u.loading { await Task.yield() }
+        await u.list(folders: [homeApps])
+        await first.value
+        XCTAssertEqual(u.apps.map(\.id), [one.path])
+    }
+
+    /// Measured twice at once, the one under way does it all, and only then are the sizes "all in".
+    func testOnlyOneMeasuresTheList() async throws {
+        for name in ["One", "Two"] { try make(apps.appendingPathComponent("\(name).app"), id(name)) }
+        let u = model.uninstaller
+        await u.list(folders: folders)
+        let first = Task { await u.measureRest(home: home, fullDiskAccess: false) }
+        await Task.yield()
+        for _ in 0..<2 {
+            await u.measureRest(home: home, fullDiskAccess: false)
+            XCTAssertFalse(u.measured)
+        }
+        await first.value
+        XCTAssertTrue(u.measured)
+        XCTAssertEqual(u.traces.count, 2)
     }
 
     /// macOS's own apps and Dustbunny aren't offered, but what they use still counts as another app's data.

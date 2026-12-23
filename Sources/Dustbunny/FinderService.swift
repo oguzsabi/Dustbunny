@@ -10,10 +10,10 @@ final class FinderService: NSObject {
     nonisolated static let limit = 100
 
     private let raise: () -> Void
-    private let ask: ([URL]) -> Void
+    private let ask: ([Asked]) -> Void
 
     /// `raise` brings the main window forward, `ask` gets the locations; tests give their own.
-    init(raise: @escaping () -> Void, ask: @escaping ([URL]) -> Void) {
+    init(raise: @escaping () -> Void, ask: @escaping ([Asked]) -> Void) {
         self.raise = raise
         self.ask = ask
     }
@@ -29,10 +29,31 @@ final class FinderService: NSObject {
         if !asked.isEmpty { ask(asked) }
     }
 
+    /// Where a request says a file is. Finder can name it by its number instead of its path
+    /// (`file:///.file/id=<drive>.<file>`), and turning that into a path makes macOS look the file up, wherever it is.
+    enum Asked: Hashable, Sendable {
+        case path(String), number(String)
+
+        /// Stays an `NSURL`: as a `URL`, a file number is looked up at once.
+        init(_ url: NSURL) {
+            self = url.isFileReferenceURL() ? .number(Asked.number(url)) : .path(url.path ?? "")
+        }
+
+        /// The number of the file at `path`, itself if it's a link.
+        static func number(at path: String) -> String? {
+            CFURLCreateFileReferenceURL(nil, URL(fileURLWithPath: path) as CFURL, nil).map { number($0.takeRetainedValue()) }
+        }
+
+        private static func number(_ url: NSURL) -> String {
+            (CFURLGetString(url) as String).replacingOccurrences(of: "file:///.file/id=", with: "", options: .anchored)
+                .trimmingCharacters(in: ["/"])
+        }
+    }
+
     /// The file locations on `pasteboard`, no other kind of address, at most `limit`.
-    nonisolated static func files(on pasteboard: NSPasteboard) -> [URL] {
-        let found = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        return Array(found.prefix(limit))
+    nonisolated static func files(on pasteboard: NSPasteboard) -> [Asked] {
+        let found = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [NSURL] ?? []
+        return found.prefix(limit).map(Asked.init)
     }
 
     // MARK: Matching
@@ -52,7 +73,7 @@ final class FinderService: NSObject {
 
     /// Why an app that was asked for can't be shown.
     enum Refusal: Equatable, Sendable {
-        case busy, gone, dustbunny, macOS, elsewhere, someOfThem
+        case busy, gone, dustbunny, macOS, apple, elsewhere, someOfThem
 
         var sentence: String {
             switch self {
@@ -60,6 +81,7 @@ final class FinderService: NSObject {
             case .gone: "That app isn't there any more."
             case .dustbunny: "Dustbunny can't uninstall itself. Quit it and drag it to the Trash in Finder."
             case .macOS: "That app is part of macOS, so it stays."
+            case .apple: "Dustbunny doesn't uninstall that app from Apple."
             case .elsewhere: "Dustbunny only uninstalls apps in your Applications folders."
             case .someOfThem: "Some of those apps can't be uninstalled here."
             }
@@ -77,17 +99,26 @@ final class FinderService: NSObject {
 
     /// The apps among `installed` (all that were found in `folders`) that `asked` points at, by file and not by
     /// spelling. Off the main thread: a folder can be on a slow drive. `look` is `lstat`; tests record it.
-    nonisolated static func match(_ asked: [URL], installed: [InstalledApp], folders: [URL],
+    nonisolated static func match(_ asked: [Asked], installed: [InstalledApp], folders: [URL],
                                   look: (String) -> Look? = { Look.at($0) }) -> Match {
         let known = Dictionary(installed.compactMap { app in look(app.url.path).map { ($0, app) } },
                                uniquingKeysWith: { a, _ in a })
         var out = Match(), refusals: [Refusal] = []
         let places = folders.map { parts($0.path) }
-        for url in asked {
-            switch one(url.path, known: known, folders: places, look: look) {
+        var numbers: [String: String]?
+        for location in asked {
+            let path: String
+            switch location {
+            case .path(let written): path = written
+            case .number(let number):
+                if numbers == nil { numbers = pathsByNumber(installed: installed, folders: folders) }
+                guard let known = numbers?[number] else { refusals.append(.elsewhere); continue }
+                path = known
+            }
+            switch one(path, known: known, folders: places, look: look) {
             case .success(let (app, file)):
                 if !UninstallerModel.listed(app.bundleID) {
-                    refusals.append(AppTraces.isApple(app.bundleID.lowercased()) ? .macOS : .dustbunny)
+                    refusals.append(AppTraces.isApple(app.bundleID.lowercased()) ? .apple : .dustbunny)
                 } else if out.files.updateValue(file, forKey: app.id) == nil {
                     out.apps.append(app)
                 }
@@ -107,6 +138,8 @@ final class FinderService: NSObject {
                                         look: (String) -> Look?) -> Result<(InstalledApp, Look), NoMatch> {
         func refuse(_ r: Refusal) -> Result<(InstalledApp, Look), NoMatch> { .failure(NoMatch(refusal: r)) }
         var place = parts(path)
+        // The same folders by their longer name: "/System/Volumes/Data/Applications" is "/Applications".
+        if place.prefix(3).map({ $0.lowercased() }) == ["system", "volumes", "data"] { place.removeFirst(3) }
         if isSystem(place) { return refuse(.macOS) }
         guard isInside(place, folders, depths: 1...2) else { return refuse(.elsewhere) }
         // The folder in between can be a link: followed once, and only to another place in the Applications folders.
@@ -122,6 +155,17 @@ final class FinderService: NSObject {
         if let app = known[found] { return .success((app, found)) }
         // Safari is a link into /System. Where a link leads is read for the sentence only.
         return refuse(found.isLink && destination(place).map(isSystem) == true ? .macOS : .elsewhere)
+    }
+
+    /// The paths a file number may stand for: the apps found, what else is right in their folders, and macOS's own apps,
+    /// for the sentence. Any other number stays one, so nothing elsewhere is looked up.
+    private nonisolated static func pathsByNumber(installed: [InstalledApp], folders: [URL]) -> [String: String] {
+        let macOS = ["/System/Applications", "/System/Applications/Utilities", "/System/Cryptexes/App/System/Applications"]
+        let inside = (folders.map(\.path) + macOS).flatMap { folder in
+            ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).map { folder + "/" + $0 }
+        }
+        return Dictionary((installed.map(\.url.path) + inside).compactMap { path in Asked.number(at: path).map { ($0, path) } },
+                          uniquingKeysWith: { a, _ in a })
     }
 
     /// The names in a path, without empty ones and ".". Like all of this but `destination`, it works on the text alone.

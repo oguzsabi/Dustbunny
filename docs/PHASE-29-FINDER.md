@@ -1,16 +1,17 @@
 # Phase 29: "Uninstall with Dustbunny" in Finder
 
 ## Resume here
-- Stage: implementation, done (2026-12-23), not committed
-- Next: `/deep-test`, then the reviews with `/security-review` (step 7). The maintainer checks M1 with the build installed; if it fails, see "If the check fails". M0 to M7 are all open
+- Stage: `/deep-test`, done (2026-12-23), not committed
+- Next: look at the rows and the sentences by eye, then the reviews with `/security-review` (step 7). The maintainer can check M0 and M1 with the installed build; if M1 fails, see "If the check fails". M2 to M4 need a build with these fixes. M0 to M7 are all open
 - Open questions: none
-- Working tree: v2 at 2b8ab00 plus this phase's changes, uncommitted; `build/Dustbunny.app` is a signed build of them, not installed
+- Working tree: v2 at 3c084e1 (the implementation) plus `/deep-test`'s changes, uncommitted. The build of 3c084e1 is installed
 
 ## Flow
 | Step | Status | Round | Outcome |
 |------|--------|-------|---------|
 | `/deep-plan` | done | 1 | a macOS service instead of a Finder extension; no open questions; M0 and M1 need a person |
 | implement | done | 1 | steps 1 to 4 and 6; logic and UI changed; two bugs found and fixed on the way; M0 to M7 open |
+| `/deep-test` | done | 1 | logic changed, UI a little (one sentence, the row while its app is measured); 7 bugs fixed, 1 of them a regression in the Uninstaller (its list after a Put back); 46 of 46 deliberate breaks caught; M0 to M7 open |
 
 ## Plan
 
@@ -133,6 +134,7 @@ Shown as the usual note at the top of the window. One sentence, for the first re
 | Gone | "That app isn't there any more." |
 | Dustbunny | "Dustbunny can't uninstall itself. Quit it and drag it to the Trash in Finder." |
 | macOS's own | "That app is part of macOS, so it stays." |
+| Apple's, in an Applications folder, but not listed | "Dustbunny doesn't uninstall that app from Apple." |
 | Anything else not listed | "Dustbunny only uninstalls apps in your Applications folders." |
 | Some of several | "Some of those apps can't be uninstalled here." |
 
@@ -257,6 +259,12 @@ All taken on the maintainer's standing answer of 2026-12-23 ("pick suggested sol
 | While a clean, confirm or Put back is up | A drop the request and say so / B do it afterwards | **A.** The screen never changes by itself later |
 | Several apps | A all that are listed / B only the first | **A.** Same as ticking them by hand |
 | Turning it off | A in System Settings, with a card that says where / B a switch in Dustbunny | **A.** macOS offers apps no way to do B |
+| The person leaves the Uninstaller, or presses Look again, before the app is measured (`/deep-test`) | A not picked / B picked all the same | **A.** The defence for the tick is that the app is on top and seen; here it isn't. Also when they come back meanwhile. Choosing the item again costs one click |
+| A location sent as a file number (`/deep-test`) | A compare the number with the listed apps' own / B refuse it / C let macOS turn it into a path | **A.** C looks up any file on any drive, on the main thread; B would break the item if Finder sends numbers, which only M1 can show |
+| What is said of an Apple app that isn't listed but isn't part of macOS (`/deep-test`) | A a sentence of its own / B the macOS one / C list it | **A.** B isn't true; C widens what can be uninstalled, which is the maintainer's call |
+| Which apps are open, for a request (`/deep-test`) | A ask macOS again right before picking, leave other picks alone / B the list Dustbunny keeps / C refresh as after a scan | **A.** B can be old for apps without a Dock icon; C can unpick other things (R3) |
+| `/System/Volumes/Data/Applications` (`/deep-test`) | A read as `/Applications` / B refuse it | **A.** It is the same folder, and every check still follows |
+| An empty or unreadable request (`/deep-test`) | A the window, no word / B a sentence | **A.** Finder doesn't send one for an app, and there's nothing true to say about it |
 | Bringing the list up to date after an update | A once per build / B leave it to the next login | **A.** Otherwise the item may be missing until the next login |
 
 ## Implementation notes
@@ -281,9 +289,86 @@ Deviations from the plan, none changing scope:
 - In the Settings card, where to turn it off stands next to the button, the rest in the note below.
 - Extra tests: the request's two actions, two copies of an app, two requests at once, an app that changed meanwhile, what is forgotten when, what listing again keeps, containers without Full Disk Access.
 
-For the reviews:
-- A location can also come as a file number instead of a path (`file:///.file/id=…`). macOS turns it into a path when it is read, wherever the file is, before the check on the path. Nothing else is looked at.
-- Leaving the Uninstaller while the apps are still being listed: the app is still picked, with nothing on top; the bar at the bottom and the confirm show it. Kept, as the person asked for it.
+For the reviews (the file number and leaving early were settled in `/deep-test`):
 - When the request comes in and `AppModel.shared` isn't there yet, it is dropped without a word. The model is made before the provider is set, so it shouldn't happen (M3).
 
 Seen, not changed (out of scope): macOS keeps an app's Info.plist in memory for as long as Dustbunny runs (`Bundle(url:)`), so an app replaced in place by another, or updated, is listed with its old version and bundle ID until Dustbunny restarts, also after Look again. Tried in a small program. The Uninstaller did this before this phase; reading Info.plist from the disk in `AppTraces.installedApps` would fix it.
+
+## Unit test pass (deep-test, 2026-12-23)
+
+**Verdict:** proven at code level. What only a real Finder can show (M0 to M7) is open.
+
+### Scope
+- Target: 3c084e1 against 2b8ab00. Units: the request (`FinderService`), `UninstallerModel`, `uninstallFromFinder` and `pickAsked`, `refreshOnce`. Reference: this plan
+- Baseline: 267 core (5 skipped), 316 monitor, 62 helper (1 skipped), 0 failures
+- Independent edge-case pass: 12 cases; 5 fixed, 7 noted below
+- Seen on this Mac, read-only (`pbs -dump`): the build of 3c084e1 is in Applications and macOS lists its service, with `NSMessage` uninstallApp, `NSPortName` Dustbunny, `com.apple.application-bundle` and the Finder context, as planned. Whether the item shows on a right-click (M1) is still open
+
+### Change model
+| Unit | Purpose | Inputs and sources | Must hold |
+|------|---------|--------------------|-----------|
+| `files(on:)`, `Asked` | R3 | the pasteboard of any program: paths, file numbers, old path lists, other addresses, nothing | reads only file locations; looks nothing up |
+| `match` | R3, R4 | those, and the apps found in the folders | only listed apps; nothing outside looked at |
+| `list`, `measureRest`, `measure`, `measureAgain` | R2 | opening the screen, Look again, Put back, requests, in any order | the newest list counts; in the end `loading` is off, `measured` on, every app measured |
+| `uninstallFromFinder`, `pickAsked` | R2, R3, R5 | the match; the screen, picks and open apps, which change at each wait | picks only what's on top; never unpicks; not while busy |
+
+### Edge cases
+| Case | Real path | Test |
+|------|-----------|------|
+| Leaves, leaves and comes back, or Look again before the pick | a slow listing or a big app | `testNothingIsPickedOnceItIsNotOnTop` |
+| A file number: listed app, outside, inside an app, a link, macOS's own, no such file | Finder may send one; any program can | `testAFileNumberIsComparedNotLookedUp` |
+| Old path list, nothing at all | older programs, a forged request | `testReadsOnlyFileURLs`, `testTheRequestRaisesTheWindowAndHandsOverTheFiles` |
+| Request after a Put back | History, then Finder, without opening the Uninstaller | `testARequestAfterAPutBackMeasuresEverythingAgain` |
+| Opening, Look again and requests on top of each other; an app removed meanwhile | clicks during a long measuring | `testTheListIsCompleteWhateverOverlaps`, `testAnOlderListNeverReplacesANewerOne`, `testOnlyOneMeasuresTheList` |
+| The same app twice at once | a double choice | `testTwoRequestsAtOnce` |
+| App replaced or gone while measured | an update, another tool | `testAnAppThatChangedMeanwhileIsNotPicked` |
+| App quit or opened without macOS saying so | menu bar apps | `testAnOpenOrProtectedAppIsShownNotPicked` |
+| Unpicked while measured again | choosing a picked app once more | `testOneUnpickedMeanwhileStaysUnpicked` |
+
+### Bugs fixed
+Each test failed without its fix.
+- After a Put back, a request opened the Uninstaller without looking again: an app kept its short file list, so uninstalling it left the put-back files behind. Brought by this phase's split of `load` (`testARequestAfterAPutBackMeasuresEverythingAgain`)
+- An app was picked unseen after the person had moved on (`testNothingIsPickedOnceItIsNotOnTop`)
+- A file number was turned into a path, wherever the file is, on the main thread, before any check (`testAFileNumberIsComparedNotLookedUp`)
+- An app just quit was shown as open, or an open one picked, when it has no Dock icon: per Apple's documentation macOS doesn't tell of those. The open apps are read again right before picking, without changing other picks (`testAnOpenOrProtectedAppIsShownNotPicked`, `testOtherPicksStay`)
+- A picked app that the person unpicked while it was measured was picked again (`testOneUnpickedMeanwhileStaysUnpicked`), and an app measured before didn't show that it was being measured again (`testTheRowShowsThatTheAppIsMeasured`)
+- "That app is part of macOS" was said of Apple's App Store apps that Dustbunny doesn't list (`testEachRefusalHasItsSentence`)
+- An app named by the long form of its folder, `/System/Volumes/Data/Applications`, was called macOS's own (`testMatchesByFileNotSpelling`)
+
+### Test audit
+- Kept: all 25. Stricter: `testReadsOnlyFileURLs` (old path lists, an empty pasteboard; its file-number part moved), `testMatchesByFileNotSpelling`, `testLocationsOutsideAreNeverLookedAt`, `testEachRefusalHasItsSentence` (an Apple app in the folders now has its own sentence), `testAnOpenOrProtectedAppIsShownNotPicked`, `testOtherPicksStay`, `testTwoRequestsAtOnce` (the same app twice), `testAScreenThatOpensOnARequestIsLaidOutAsUsual` (the app's files coming in after the first layout)
+- Added, 9: the five new ones above, `testARefusalIsSaid`, `testTheListIsCompleteWhateverOverlaps`, `testAnOlderListNeverReplacesANewerOne`, `testOnlyOneMeasuresTheList`. Removed: none
+- Sorting with nothing asked for is unchanged: compared with the code before the split, and `testAskedAppsComeFirst` covers each order
+- Deliberate breaks: 46 of 46 caught in the end. Five were missed at first; tests were added or made stricter for them. All restored
+
+### Ruled out
+A request that moves, quits or confirms anything; endless "Measuring…"; an app that went or was replaced while it was measured (another file number, not picked); an older measurement left for an app that came back (cleared when it's listed again).
+
+### Noted, not changed
+- An app already picked in Unused Apps or the Space Map stays picked when it's chosen in Finder, but its files can't be picked and the confirm has no "Also move its data" box. The same by hand today; Leftovers offers the data afterwards
+- The result of the last uninstall still open counts as busy, and the sentence shows behind that sheet for six seconds. For the look by eye
+- "Protected by macOS" is remembered per path until the next Smart Scan. Older than this phase
+- Of more than 100 apps chosen at once, the rest are dropped without a word
+- A request while Maintenance asks about a permanent action changes the screen under the question. Nothing runs
+- The new Pages ("Pages Creator Studio", `com.apple.Pages`) isn't in `AppTraces.removableApple`, so it isn't listed. Adding it widens what can be uninstalled: the maintainer's call
+- An app that is gone and was sent by its number gets the "Applications folders" sentence, as the number says nothing about where it was
+
+### For the look by eye
+- An asked app that was measured before: spinner for its size, tick disabled, files closed until it's measured, then open. For a small app this may flicker
+- The new sentence, and the busy one behind an open result
+
+### Not verified
+- The new sentence and the row while it's measured were not looked at in a rendered picture; only where the search field stays is tested
+- Which form Finder sends, a path or a file number: both work here
+- `MonitorWindows.raiseMain`, `FinderService.start` and the card's button, which reach macOS itself (M2, M3, M5, M6)
+- That macOS says nothing when an app without a Dock icon opens or quits: from Apple's documentation, not tried
+
+### Checks
+| Check | Command | Result |
+|-------|---------|--------|
+| Build | `swift build --build-tests` | no warnings |
+| Core | `xcrun xctest .build/out/Products/Debug/DustbunnyCoreTests.xctest` | 267, 5 skipped, 0 failures |
+| Monitor | the same with `MonitorTests.xctest` | 325 (34 in FinderServiceTests), 0 failures |
+| Helper | the same with `HelperTests.xctest` | 62, 1 skipped, 0 failures |
+
+The app bundle wasn't built again: `build-app.sh` and the Info.plist entry are unchanged.

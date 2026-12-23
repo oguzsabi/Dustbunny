@@ -60,10 +60,11 @@ final class UninstallerModel {
             let all = await Task.detached(priority: .userInitiated) { AppTraces.installedApps(in: folders) }.value
             let found = all.filter { UninstallerModel.listed($0.bundleID) }
             // One that wasn't there, or is another version, is measured; what an earlier one in its place had is forgotten.
-            for app in Set(found).subtracting(apps) {
-                sizes[app.id] = nil
-                traces[app.id] = nil
-                toMeasure.insert(app.id)
+            for app in Set(found).subtracting(apps) { measureAgain(app) }
+            // After a Put back (`loaded` is off) what's known may miss what came back.
+            if !loaded {
+                measured = false
+                toMeasure.formUnion(found.map(\.id))
             }
             installed = all
             apps = found
@@ -72,6 +73,13 @@ final class UninstallerModel {
         }
         listing = task
         await task.value
+    }
+
+    /// Forgets an app's size and files until it's measured: its row shows that, and can't be picked meanwhile.
+    func measureAgain(_ app: InstalledApp) {
+        sizes[app.id] = nil
+        traces[app.id] = nil
+        toMeasure.insert(app.id)
     }
 
     /// Sizes, last use and traces fill in as they're measured, one app at a time, in the list's order.

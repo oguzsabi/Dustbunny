@@ -570,13 +570,14 @@ final class AppModel {
     /// "Uninstall with Dustbunny" in Finder (`FinderService`): opens the Uninstaller with those apps on top and
     /// picked. Choosing the item is the person's own pick, but any program can send one, so it shows and picks only
     /// apps the Uninstaller lists itself, and never unpicks, quits, confirms or moves anything.
-    /// Tests give their own folders, home and guard.
-    func uninstallFromFinder(_ asked: [URL], folders: [URL]? = nil, home: URL? = nil, refusal: ((URL) -> String?)? = nil) async {
+    /// Tests give their own folders, home, open apps and guard.
+    func uninstallFromFinder(_ asked: [FinderService.Asked], folders: [URL]? = nil, home: URL? = nil,
+                             openNow: @escaping () -> [RunningApp] = AppModel.runningApps, refusal: ((URL) -> String?)? = nil) async {
         let folders = folders ?? applicationFolders, home = home ?? self.home
         guard !busyForFinder() else { return }
         open(.uninstaller)
         await uninstaller.list(folders: folders)
-        await showAndPick(asked, folders: folders, home: home, refusal: refusal)
+        await showAndPick(asked, folders: folders, home: home, openNow: openNow, refusal: refusal)
         // The rest of the list, also when the request came to nothing.
         await uninstaller.measureRest(home: home, fullDiskAccess: hasFullDiskAccess)
     }
@@ -588,7 +589,8 @@ final class AppModel {
         return true
     }
 
-    private func showAndPick(_ asked: [URL], folders: [URL], home: URL, refusal: ((URL) -> String?)?) async {
+    private func showAndPick(_ asked: [FinderService.Asked], folders: [URL], home: URL, openNow: () -> [RunningApp],
+                             refusal: ((URL) -> String?)?) async {
         let installed = uninstaller.installed
         let match = await Task.detached(priority: .userInitiated) {
             FinderService.match(asked, installed: installed, folders: folders)
@@ -596,13 +598,23 @@ final class AppModel {
         // One of those can start during each wait here.
         guard !busyForFinder() else { return }
         if let refusal = match.refusal { notice = refusal.sentence }
-        if screen == .uninstaller, !match.apps.isEmpty { uninstaller.ask(for: match.apps) }
+        let picked = selected
+        if screen == .uninstaller, !match.apps.isEmpty {
+            for app in match.apps where !picked.contains(app.id) { uninstaller.measureAgain(app) }
+            uninstaller.ask(for: match.apps)
+        }
         for app in match.apps {
             // Before the rest of the list: a row can be picked, with its size, only once it's measured.
             await uninstaller.measure(app, home: home, fullDiskAccess: hasFullDiskAccess)
             let file = await Task.detached(priority: .userInitiated) { FinderService.Look.at(app.url.path) }.value
             guard !busyForFinder() else { return }
+            // Not on top any more, after another screen or Look again: the person moved on, so nothing is picked unseen.
+            guard uninstaller.asked.contains(app.id) else { continue }
             guard file == match.files[app.id] else { notice = FinderService.Refusal.gone.sentence; continue }
+            // One picked before the request and unpicked since stays that way.
+            guard !picked.contains(app.id) else { continue }
+            // macOS doesn't tell when an app without a Dock icon opens or quits. Only the list of open apps: no pick changes.
+            running = openNow()
             pickAsked(app, refusal: refusal)
         }
     }
