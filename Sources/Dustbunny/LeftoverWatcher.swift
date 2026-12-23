@@ -260,30 +260,47 @@ final class LeftoverWatcher {
 @MainActor
 enum LeftoverAlert {
     private static var panel: NSPanel?
-    /// What the note that's up tells, when it's a storage alert.
-    private static var storageKind: StorageAlerts.Kind?
+    /// Set while the note that's up came through `note`: what to do when another takes its place unanswered, and
+    /// whether any other note may.
+    private static var up: (replaced: () -> Void, givesWay: Bool)?
 
     static func show(_ offers: [LeftoverOffer]) {
         if let icon = menuBarIconFrame() {
-            if let kind = storageKind { StorageAlerts.replaced(kind) }
+            up?.replaced()
             showPanel(text(offers), button: "Review…", action: review, under: icon)
         } else {
             notify(offers)
         }
     }
 
-    /// Another short note, told the same way (`StorageAlerts`). It never replaces a note that's up, and never makes
-    /// macOS ask about notifications. False when it wasn't shown.
-    static func note(_ text: (title: String, body: String), kind: StorageAlerts.Kind, button: String, action: @escaping () -> Void) async -> Bool {
+    /// Another short note, told the same way (`StorageAlerts`, `ScheduledScan`). It replaces a note that's up only if
+    /// that one gives way, and never makes macOS ask about notifications. False when it wasn't shown.
+    /// `replaced` is called when another note takes its place before anyone answered it.
+    static func note(_ text: (title: String, body: String), id: String, givesWay: Bool = false, button: String,
+                     replaced: @escaping () -> Void, action: @escaping () -> Void) async -> Bool {
+        guard await canTell(givesWay: givesWay) else { return false }
         if let icon = menuBarIconFrame() {
-            guard panel == nil else { return false }
+            up?.replaced()
             showPanel(text, button: button, action: { dismiss(); action() }, under: icon)
-            storageKind = kind
+            up = (replaced, givesWay)
             return true
         }
-        guard canNotify,
-              await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized else { return false }
-        return (try? await UNUserNotificationCenter.current().add(request(text, id: kind.notificationID))) != nil
+        guard canNotify else { return false }
+        return (try? await UNUserNotificationCenter.current().add(request(text, id: id))) != nil
+    }
+
+    /// Whether `note` could tell the person now. Never makes macOS ask about notifications.
+    static func canTell(givesWay: Bool) async -> Bool {
+        if menuBarIconFrame() != nil {
+            return mayShow(noteUp: panel != nil, upGivesWay: up?.givesWay ?? false, givesWay: givesWay)
+        }
+        guard canNotify else { return false }
+        return await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized
+    }
+
+    /// One note at a time: the first stays, unless it gives way and the new one doesn't.
+    nonisolated static func mayShow(noteUp: Bool, upGivesWay: Bool, givesWay: Bool) -> Bool {
+        !noteUp || (upGivesWay && !givesWay)
     }
 
     private nonisolated static func request(_ text: (title: String, body: String), id: String) -> UNNotificationRequest {
@@ -296,7 +313,7 @@ enum LeftoverAlert {
     static func dismiss() {
         panel?.orderOut(nil)
         panel = nil
-        storageKind = nil
+        up = nil
     }
 
     /// Opens the Leftovers screen with the deleted apps' files listed.
@@ -388,10 +405,21 @@ final class LeftoverNotificationClicks: NSObject, UNUserNotificationCenterDelega
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let id = response.notification.request.identifier
         Task { @MainActor in
-            if let kind = StorageAlerts.Kind.allCases.first(where: { $0.notificationID == id }) { StorageAlerts.open(kind) }
-            else { LeftoverAlert.review() }
+            switch Self.told(by: id) {
+            case .storage(let kind): StorageAlerts.open(kind)
+            case .scheduledScan: ScheduledScan.open()
+            case .leftovers: LeftoverAlert.review()
+            }
         }
         completionHandler()
+    }
+
+    enum Told: Equatable { case storage(StorageAlerts.Kind), scheduledScan, leftovers }
+
+    /// What a notification with this ID was about.
+    static func told(by id: String) -> Told {
+        if let kind = StorageAlerts.Kind.allCases.first(where: { $0.notificationID == id }) { return .storage(kind) }
+        return id == ScheduledScan.notificationID ? .scheduledScan : .leftovers
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,

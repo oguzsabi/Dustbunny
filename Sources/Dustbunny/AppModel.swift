@@ -695,6 +695,7 @@ final class AppModel {
         selected = AppModel.prePicks(results, blockedBy: pickLock, ignored: ignored)
             .union(selected.filter { id in extra.contains { $0.id == id } })
         refreshDisk()
+        ScheduledScan.scanned()
         withAnimation(.spring) { phase = .scanned }
     }
 

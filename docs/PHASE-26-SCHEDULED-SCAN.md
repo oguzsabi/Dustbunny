@@ -1,0 +1,238 @@
+# Phase 26: scheduled scan
+
+## Resume here
+- Stage: implemented (2026-12-23), all six steps; build and all tests pass; see Implementation notes
+- Next: `/deep-test`
+- Open questions: none (every choice took the recommended option, see Decisions)
+- Working tree: v2 at bfc659a (2.6.0); the whole change is uncommitted (new: this file, `ScheduledScan.swift`, `ScheduledScanTests.swift`)
+
+## Flow
+| Step | Status | Round | Outcome |
+|------|--------|-------|---------|
+| `/deep-plan` | done | 1 | this plan, no open questions |
+| implement | done | 1 | as planned, small deviations noted; 12 new tests, 32 of 33 breaks caught (the last: unneeded code, removed) |
+| `/deep-test` | next | | due rule, quiet project folders, busy states, the shared scan |
+| `/deep-ui-test` | to do | | no browser here: rendered pictures of the Settings card and the note, light and dark; the live run is a maintainer check |
+| `/deep-ux` | to do | | wording and place of the Settings card, the note's text |
+| `/deep-review` | to do | | with `/code-review`, `/simplify`, `/security-review` as AGENTS.md asks |
+
+## Plan
+
+### Sources reviewed
+- ROADMAP.md: ground rules, phases 19, 26, 27, 34, 38, Status log up to v2.6.0; AGENTS.md hard rules; README promises; PHASE-27-CLI.md
+- Code: `StorageAlerts`, `LeftoverWatcher.swift` (`LeftoverWatcher`, `LeftoverAlert`, `LeftoverNotificationClicks`), `AppModel` (scan, clean, settings), `CLI`, `ScanEnvironment+Live`, `ScanReport`, `Scanner`, `SpaceMapScanner.asksFirst` / `avoided`, `SystemAccess`, `AppPresence`, `SettingsView`, `HomeView`, `DustbunnyApp`, `MonitorComponents` (`openMain`, `MenuBarPanelReader`)
+- Tests: StorageAlertsTests, CLITests, LeftoverOfferTests, `temporaryDefaults`
+- Measured on this Mac, read-only: `Dustbunny scan` (2.6.0) took 3.0 s the first time and 0.9 s right after, about 3 s of processor time, 57 MB; 122 items, 16.65 GB, 5 GB of it picked. No project folder is guarded there.
+- Baseline at bfc659a: `swift build` complete; `swift test` 266 core (5 skipped), 266 monitor, 62 helper (1 skipped), 0 failures
+- Not available: the trail tools weren't offered in this session; the code was read directly
+
+### Goal
+If the person asks for it, Dustbunny scans once a day, week or month while it runs and says how much could be cleaned. It only tells. Nothing is picked, listed or moved until the person looks, picks, presses Clean up and confirms.
+
+### Requirements
+- R1 A setting: never (default), every day, every week, every month. Acceptance: a fresh install and an update from 2.6.0 never scan by themselves.
+- R2 The scan runs only while Dustbunny runs, and a missed one is made up later. Acceptance: the due rule, tested with dates.
+- R3 Same scan as the Scan button (Smart Scan areas, hidden items, pre-picks). Acceptance: one shared function with `dustbunny scan`, tested on a fake home.
+- R4 Only reads and only tells: the lists, picks and screen in the app stay as they are. Acceptance: the quiet scan returns totals only; the fake home is unchanged after it.
+- R5 Never makes macOS ask for anything while nobody is there: no folder question, no notification question, no password. Acceptance: guarded project folders are left out without Full Disk Access; notifications are used only when already allowed.
+- R6 Waits when it would be in the way: Low Power Mode, a hot Mac, a scan, a clean, a confirm or a Put back under way. Acceptance: tested per state.
+- R7 Says something only when it's worth it: 1 GB or more that Smart Scan would pick. Acceptance: tested at the limit.
+- R8 A click opens Home and scans again, so what's shown and cleaned is never the old finding. Acceptance: no path or finding is kept from the quiet scan.
+- R9 Docs: README, roadmap (phase and Status log), FOR-AI-AGENTS settings table.
+- Implicit: no network code, dependency, entitlement, permission, login item or background agent; Full Disk Access stays optional; the text names no file or app.
+- Non-goals: cleaning by itself; scanning while Dustbunny is closed; choosing a time of day or the areas; Large Files, Downloads, Duplicates or Mail on a schedule; showing past scheduled scans; a scheduled command-line scan.
+
+### Current state
+- `StorageAlerts` (l. 53–62) already looks once an hour while the app runs, first 120 s after start, and tells through `LeftoverAlert.note`: a panel under the menu bar icon, or a notification only when the icon is hidden and notifications are already allowed. It returns false when another note is up.
+- `LeftoverAlert.note` takes a `StorageAlerts.Kind` (l. 277) and remembers it in `storageKind` (l. 264), so a replaced storage note is told again. `LeftoverNotificationClicks` (l. 386) sends every ID it doesn't know to Leftovers.
+- `AppModel.scan()` (l. 675) sets `phase`, `findings` and `selected`. Run in the background it would change the screen and drop picks made by hand, so the scheduled scan can't use it.
+- `CLI.report` (l. 153) makes the same scan, filters and picks without touching the app, as `ScanReport` with totals. But it waits on a semaphore (`CLI.wait`): from the main actor it would freeze the app for the whole scan.
+- `ScanEnvironment.fullDiskAccess` leaves out other apps' containers when off. `hasFullDiskAccess` follows macOS only while a window or System Settings is open (`SystemAccess.follow`), so in a menu-bar-only app it can be old.
+- Project folders the person added may sit in Documents or Desktop. The default ones never do (`defaultProjectRoots`). Without Full Disk Access macOS asks when such a folder is read.
+- Open at login exists (`AppPresence`, Settings → Permissions): only the menu bar helper starts.
+- Nothing remembers when the last scan was.
+
+### Approach
+**A look once an hour inside the running app (recommended, chosen).** A small `ScheduledScan` has its own loop, like `StorageAlerts`. Each look asks, in this order: is it on, is it due, can it tell anyone, is now a good moment. Only then it runs the shared scan off the main thread, keeps the totals and tells.
+
+Alternatives considered:
+- A login agent (`SMAppService.agent`) or launchd job that scans with the app closed: a new background item that macOS announces, with its own Full Disk Access story. More to sign and explain, for a case Open at login already covers.
+- `NSBackgroundActivityScheduler`: also works only while the app runs, and hides when and why it ran. The hourly look is easier to test and already used here.
+- Calling `AppModel.scan()`: replaces what's on screen and the picks.
+- Adding a third `StorageAlerts.Kind`: its setting is an on/off key and its "told until cleared" rule doesn't fit (see "How often it speaks").
+
+The look, in one place:
+
+```
+every hour, first 5 minutes after start:
+  every != never  and  due(last scan, now)     else wait
+  refresh Full Disk Access
+  someone can be told (icon shown and no note up, or notifications already allowed)   else wait
+  not in the way (R6)                                                                 else wait
+  totals = quiet scan (detached, .utility)
+  a scan, clean, confirm or Put back started meanwhile → drop it, say nothing
+  under 1 GB pickable → remember the date, say nothing
+  tell; shown → remember the date; not shown → try at the next look
+```
+
+- **Due:** `now - last >= length - 30 min`, or no date yet, or a date in the future (the clock was set back), or a note still owed (below). Lengths are 1, 7 and 30 days. Looks are an hour apart: with the half hour, a Mac that stays on scans at about the same time each day, and one opened a few minutes earlier than yesterday isn't put off by an hour. One stored date covers sleep, a closed app and missed runs: a missed scan runs once, never several times.
+- **Any Smart Scan counts:** `AppModel.scan()` stores the same date when it ends. `dustbunny scan` doesn't: it writes no settings (phase 27, R3).
+- **Asking "can anyone be told" before scanning** means no scan runs for nobody, and a hidden icon with notifications off can't cause a scan every hour.
+- **A note that was replaced before anyone answered is owed:** a separate flag (`scheduledScanOwed`) makes the next look due. The date stays, so Settings keeps showing the last scan. A shown note, a scan with nothing to tell and a scan by hand clear the flag.
+- **Its own loop, not `StorageAlerts`'s:** a project folder on a dead network drive could hold a scan up for long; the storage alerts must keep working.
+
+### Changes
+| File | Change | Why |
+|------|--------|-----|
+| Sources/Dustbunny/ScheduledScan.swift (new) | `Every` (never, day, week, month; key `scheduledScan`), `lastKey` (`lastScan`), `owedKey` (`scheduledScanOwed`), pure `due`, `quietRoots`, `inTheWay` (takes plain booleans, like `AppPresence.wantsDockIcon`), `worthTelling`, `text`; `static quietScan(home:applicationFolders:settings:fullDiskAccess:running:…) async -> ScanReport.Totals`, detached at `.utility`; the hourly loop; `open()` for the click; `notificationID` `scheduled-scan` | R1–R8 |
+| Sources/Dustbunny/CLI.swift | Split `report`: an `async` core `report(areas:env:hidden:running:protected:now:)`, and the present function builds the environment and waits for it. Same output | R3 |
+| Sources/Dustbunny/AppModel.swift | `scan()` stores the date at its end; nothing else. The quiet scan is a function outside the model, so it can't touch lists or picks | R3, R4 |
+| Sources/Dustbunny/LeftoverWatcher.swift | `LeftoverAlert.note` takes an `id` and a `replaced` closure instead of a `StorageAlerts.Kind`; a note can be marked as giving way, so a storage note can take the scheduled scan's place; `canTell()`; the click handler knows `scheduled-scan` | R5, R8 |
+| Sources/Dustbunny/StorageAlerts.swift | The one call to `note` passes its `id` and `replaced` | needed by the line above |
+| Sources/Dustbunny/DustbunnyApp.swift | `ScheduledScan.shared.start()` next to `StorageAlerts.shared.start()` | R2 |
+| Sources/Dustbunny/SettingsView.swift | A card after "When space runs low" with a picker, when the last scan was, and a hint when it can't run or tell; the Notifications note names it too | R1, R5 |
+| Tests/MonitorTests/ScheduledScanTests.swift (new) | see Tests | |
+| README.md, docs/ROADMAP.md, docs/FOR-AI-AGENTS.md | "Alerts" and Smart Scan lines; phase 26 (it says "proposal" until then) and Status log; the settings keys | R9 |
+
+Deliberately not changing: `Scanner`, `Rules`, `PathGuard`, `Cleaner`, `HistoryStore`, the updater, the root helper, entitlements, Info.plist, build and release scripts, the JSON of `dustbunny scan`, the storage alerts' limits and rules.
+
+Details that are easy to miss:
+- **Project folders without Full Disk Access** (`quietRoots`): leave out each folder that is, is inside, or contains a place in `SpaceMapScanner.avoided(home:fullDiskAccess: false)` (Desktop, Documents, Downloads, iCloud Drive and other cloud folders), or is under `/Volumes` (macOS asks for removable and network drives too). Compare the plain paths first and drop those; only then resolve links (`SpaceMapScanner.realURL`) in the folders that are left and compare again, so a link into Documents counts and no path inside a guarded folder is touched. Do it in the detached task: a dead drive can be slow to answer. With Full Disk Access all folders stay in.
+- **Full Disk Access** is read again right before each scan (`SystemAccess.refreshFullDiskAccess()`); an old "on" would walk other apps' containers and make macOS ask.
+- **`quietScan` must not use** `pickLock` or `needsPassword` of the model: they fill `protectedPaths`, which the rows on screen use. Use the shared core with `AppModel.runningApps()` and `MoveCheck.needsPassword`, as the command line does.
+- **Click:** `openMain`, then Home and `scan()`. While a clean, a confirm or its result, or a Put back is up, it only brings the window forward.
+
+### The setting and the note (proposed text, for `/deep-ux`)
+- Card "Scan by itself", with a picker: Never, Every day, Every week, Every month.
+- Card note: "Runs the same scan as the Scan button while Dustbunny is open or in the menu bar, and tells you when there's over 1 GB to clean. It looks once an hour whether it's time, and waits in Low Power Mode. It only looks: nothing is picked or moved until you do it."
+- Under the picker, when it's on: "Last scan: yesterday" or "No scan yet".
+- Hints, only when it's on: Open at login is off → "Dustbunny has to be running. Open at login, above, takes care of that."; no icon and notifications not allowed → "Dustbunny can't tell you: its menu bar icon is hidden and notifications are off."; a project folder is left out → "Without Full Disk Access it leaves out project folders in Documents, Desktop, Downloads, cloud folders and other drives."
+- Note title: "5 GB can be cleaned". Body: "Your scheduled scan found caches, logs and build data that rebuild themselves. Another 11.6 GB is for you to look through. Nothing moves until you pick and confirm." The middle sentence goes when there's nothing else. Buttons: Not now, Show me.
+
+### Implementation order
+1. Split `CLI.report` → verify: CLITests and ScanReportTests unchanged and green
+2. `LeftoverAlert.note` with `id`, `replaced` and giving way; `StorageAlerts` passes its own → verify: StorageAlertsTests, LeftoverOfferTests
+3. `ScheduledScan`'s pure parts with their tests → verify: focused tests
+4. `quietScan`, the date in `AppModel.scan()`, the loop, the click, the start → verify: build without warnings, focused tests
+5. Settings card → verify: rendered pictures, light and dark, each hint shown
+6. Docs → verify: `swift build` without warnings, all of `swift test`
+
+### Cross-repo / ship order
+N/A: one repo. Releasing needs the maintainer's yes; the cask changes only with a release.
+
+### Edge cases
+| Case | Handling |
+|------|----------|
+| Setting never touched, or a value this version doesn't know | Never |
+| Turned on for the first time | No date yet, so it's due: runs within the hour. A recent Smart Scan by hand moves it |
+| Changed from month to day | Due at the next look if a day has passed |
+| Turned off during a scan | The setting is read again before telling; nothing is said |
+| App closed when due | Runs 5 minutes after the next start, once |
+| Mac asleep | Wall-clock dates; the hourly wait counts sleep time, so the look comes soon after waking |
+| Clock set back, time zone or summer time | A date in the future is due; dates are absolute, so zones don't matter |
+| Low Power Mode, or macOS says the Mac is hot (`thermalState` serious or critical) | Waits for the next look |
+| On battery | Runs: about 3 s of processor time |
+| Always in Low Power Mode | Never runs; the card's note says so |
+| Scan, area scan, clean, confirm or its result, Put back under way | Waits for the next look |
+| One of those starts during the quiet scan | The result is dropped, nothing said |
+| Person presses Scan during it | Both only read; the person's scan stores the date |
+| A clean starts and ends during it | The figure can be a little high; the click scans again |
+| No Full Disk Access | Same as Smart Scan without it, less the guarded project folders |
+| Full Disk Access turned off since the last look | Read again before the scan |
+| Every project folder guarded | Old Projects finds nothing; the rest works |
+| A project folder contains a guarded one (home itself) | Left out whole |
+| Project folder on a drive that isn't there | Nothing found, as today |
+| A dead network drive (with Full Disk Access) | This scan hangs; the storage alerts and the app go on; the next start begins again |
+| Item vanishes during the scan | `stillThere` drops it |
+| Another note is up | No scan; tries at the next look |
+| Its own note is still up at the next due date | No scan and no second note; a click scans again anyway |
+| Leftovers or storage note replaces it | It's owed: a new scan at the next look where it can be told. The last scan's date stays |
+| Disk nearly full while its note is up | The storage note takes its place; it would otherwise be held back by a less important one |
+| Menu bar window opened | The note closes, as the others do; it counts as told |
+| Icon hidden, notifications not allowed or never asked | No scan, macOS isn't asked, Settings says so |
+| Notification clicked after Dustbunny quit | macOS starts the app; the handler is set at launch (`listenForClicks`), then Home and a scan. `openMain` does nothing if `AppModel.shared` isn't there yet: maintainer check |
+| Notification clicked days later | Scans again, so the figure on it doesn't matter |
+| Picks made by hand, then Show me | Scans again, which picks anew, as "Scan again" does; picks from tools with their own scan stay |
+| Update installs during it | The app quits; no date was stored, so it runs after the start |
+| Two copies running, another user logged in | Each has its own settings and only reads |
+| Privacy | The note has sizes only, no names or paths; only a date and the owed flag are stored |
+| Languages | N/A: English only, as the app; sizes through `Bytes.format` |
+| Accessibility | A standard picker with a label; the note is the existing view |
+
+Regression risks: `CLI.report`'s output (CLITests pin it, and its caller keeps the same function); the storage and leftovers notes after the change to `note` (existing tests, plus one on giving way); clicks on their notifications (test on the ID); `AppModel.scan()` gets one line that stores a date.
+
+### Tests
+New, `Tests/MonitorTests/ScheduledScanTests.swift` (settings through `temporaryDefaults`, files in a temporary home):
+- `testOffUntilAskedFor`: no value and an unknown value are never due (R1)
+- `testDueOncePerPeriod`: each length just under and at the limit, no date, a date in the future, a note owed, three months missed is due once (R2)
+- `testQuietRootsLeaveOutWhatMacOSAsksAbout`: Documents, a folder in it, a link into it, home itself, iCloud Drive and `/Volumes` go; `~/www` and `~/Documents2` stay; with Full Disk Access all stay (R5)
+- `testWaitsWhenInTheWay`: each busy state alone, Low Power Mode and heat, on the pure rule (R6)
+- `testSpeaksOnlyFromOneGigabyte`: just under and at the limit; a lot to look through but little to pick stays quiet (R7)
+- `testTextSaysWhatCanGoAndWhatToLookThrough`: with and without the second figure; no path or name (R7)
+- `testQuietScanCountsWhatTheCommandLineDoes`: `quietScan` on a fake home with a free, an open-app and a hidden cache and a project in Documents: exact totals, equal to `CLI.report`'s for the same project folders; the home unchanged (R3, R4, R5)
+- `testClickOpensTheRightPlace`: `scheduled-scan`, both storage IDs, `leftovers` and an unknown ID (R8)
+- `testAStorageNoteTakesItsPlaceButNotTheOtherWay` (as a pure rule), `testAReplacedNoteIsOwedAndKeepsTheDate`
+
+Updated: StorageAlertsTests only if `note`'s new shape needs it; its count of 6 keys stays, as no kind is added. CLITests: no change expected; a change there would be a regression.
+
+E2E: no UI test setup in this repo, none added. Each test is proven by breaking the code it covers, as in earlier phases.
+
+Run with: `swift test --filter ScheduledScanTests`, then `swift build` and `swift test`.
+
+Maintainer checks (need a real run or eyes):
+- With the setting on and no date stored, the note comes about 5 minutes after start and Show me opens Home with a new scan
+- The same with the icon hidden and notifications allowed; the notification clicked after quitting Dustbunny
+- Without Full Disk Access and with a project folder in Documents: no question from macOS
+- The Settings card by eye
+
+### Assumptions
+- `Task.sleep` counts time asleep (it uses the continuous clock), as `StorageAlerts` already relies on. If not, the look comes up to an hour of awake time later.
+- Running the quiet scan as `.utility` keeps the Mac responsive; not measured inside the app. `dustbunny scan` was measured at normal priority.
+- Resolving a link whose target is in a guarded folder doesn't make macOS ask (listing its contents does). Covered by the third maintainer check.
+
+### Out-of-scope observations
+- The storage alerts use `hasFullDiskAccess` without reading it again first; a stale "on" there only measures the Trash as empty. Left as is.
+- A manual scan with a project folder in Documents and no Full Disk Access makes macOS ask, as designed: the person is there.
+
+## Implementation notes
+2026-12-23, all six steps done in order.
+
+- Results: a build from scratch and `swift build` without warnings; `swift test` 266 core (5 skipped), 278 monitor (12 new), 62 helper (1 skipped), 0 failures. CLITests, ScanReportTests, StorageAlertsTests and LeftoverOfferTests unchanged and green.
+- Deliberate breaks: 33 tried, 32 caught. The one missed was a second spelling of the guarded folders for a home reached through a link: resolving links gives the same answer, so the code was removed and its test kept. With such a home (rare) a folder in Documents is resolved before it is left out, which only looks its path up and lists nothing (third assumption, third maintainer check). The 7 breaks on `quietRoots` were run again after that, all caught.
+- Rendered pictures looked at, light and dark: the card off, with no scan yet, with each hint alone and with all three; the note with and without the second figure. Nothing cut off. Not in the repo.
+
+Deviations from the plan, none changing scope:
+- The look's order of questions is a function that is handed what it asks (`look(_:now:inTheWay:canTell:scan:tell:)`), so it is tested too: `testALookScansOnlyWhenItCanTell` and `testWhatHappensDuringTheScanDropsItsResult` are extra tests.
+- After the scan the whole "in the way" rule is asked again, Low Power Mode and heat included, not only the busy states: the result is dropped and the next look tries again.
+- Full Disk Access is read again right before the scan, after "can anyone be told" and "in the way" instead of before them.
+- The date is stored as a number (seconds since 1970), so the Settings card follows it by itself on macOS 14.
+- The picker is a segmented control, as the app's other pickers.
+- `quietRoots` ignores letter case, as most Macs do.
+- The "can't tell" hint also shows when macOS hides the icon behind the notch, as the scan itself decides by that. It is looked at when Settings opens and a second after the icon's switch changes.
+
+Not tested by code: the loop's timing, `AppModel.scan()` storing the date (a test would scan the real home), a note really being replaced on screen (its rule and the owed flag are), and the click opening Home. They're in the maintainer checks or for `/deep-test`.
+
+## Decisions
+The maintainer's standing answer (2026-12-23): "pick suggested solutions, don't ask me anything unless absolutely needed". Each line is the recommended option taken on the maintainer's standing answer; none was answered one by one. No choice needs a new permission or touches a hard rule.
+
+| Question | Options | Taken |
+|----------|---------|-------|
+| **Build it now** (roadmap: "decide before building") | A. yes; B. leave it as a proposal | A: the maintainer asked for this phase |
+| **What starts it** | A. a look once an hour inside the running app; B. a login agent that also works when closed; C. `NSBackgroundActivityScheduler` | A: no new background item |
+| **App not running** | A. made up once after the next start, and Settings points to Open at login; B. skip missed scans | A |
+| **On or off at first** | A. off; B. on, weekly | A: a scan nobody asked for would surprise |
+| **How often** | A. a picker: never, day, week, month; B. a switch, always weekly; C. day and time | A: one control, no clock to manage |
+| **Which areas** | A. Smart Scan's; B. also Large Files and Downloads; C. let the person choose | A: same as the Scan button, never asks about Downloads or Documents |
+| **Battery** | A. wait in Low Power Mode and when the Mac is hot; B. only when plugged in | A: about 3 s of work; some laptops are rarely plugged in |
+| **No Full Disk Access** | A. scan without it, leaving out project folders macOS would ask about; B. don't scan; C. let macOS ask | A: no question appears with nobody there |
+| **Something already running** | A. wait for the next look; B. queue it right after | A |
+| **When it speaks** | A. 1 GB or more that Smart Scan would pick; B. any find; C. everything found counts | A: small caches always come back, and "Check first" finds aren't a promise |
+| **How often it speaks** | A. after each scheduled scan over the limit; B. once until cleared, like the storage alerts | A: the period chosen is the limit on notes. With B, caches on a developer's Mac rarely fall far enough, so it would speak once and never again |
+| **How it's told** | A. the existing note under the icon, or a notification when that's hidden and already allowed; B. always a notification | A: never asks for a permission |
+| **What the click opens** | A. Home with a new scan; B. the stored finds | A: nothing old can reach Clean up |
+| **What is kept** | A. only the date of the last scan and whether a note is owed; B. also the finds or a log | A: the README says Dustbunny keeps almost nothing |
+| **Scans by hand** | A. count, so the next one moves; B. don't count | A |
+| **Two notes at once** | A. a storage note takes the scheduled scan's place, not the other way round; B. first come, first served | A: a full disk matters more |
+
+## Questions
+None open.

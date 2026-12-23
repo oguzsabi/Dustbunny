@@ -100,6 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             SystemAccess.shared.start()
             LeftoverAlert.listenForClicks()
             StorageAlerts.shared.start()
+            ScheduledScan.shared.start()
             LeftoverWatcher.shared.start(folders: AppModel.applicationFolders(home: AppModel.home), home: AppModel.home,
                                          fullDiskAccess: FullDiskAccess.isGranted(home: AppModel.home))
         }

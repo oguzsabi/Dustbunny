@@ -149,19 +149,25 @@ enum CLI {
         }
     }
 
-    /// The same scan, filters and picks as the app's Scan button (`AppModel.scan`). Reads only.
+    /// `report` for the command line, which has nothing else to do meanwhile: it waits for the scan.
     static func report(areas: [Area], home: URL, settings: AppModel.SettingsReader, fullDiskAccess: Bool,
                        running: [RunningApp], applicationFolders: [URL]? = nil, tempRoot: URL = Rules.systemTemp,
                        appNames: [String: String] = [:],
-                       protected: @escaping (URL) -> Bool = MoveCheck.needsPassword, now: Date = Date()) -> ScanReport {
-        let roots = AppModel.savedProjectRoots(settings, home: home)
+                       protected: @escaping @Sendable (URL) -> Bool = { MoveCheck.needsPassword($0) }, now: Date = Date()) -> ScanReport {
         let hidden = AppModel.savedIgnored(settings)
         let env = ScanEnvironment.live(home: home,
                                        applicationFolders: applicationFolders ?? AppModel.applicationFolders(home: home),
-                                       projectRoots: roots, fullDiskAccess: fullDiskAccess, tempRoot: tempRoot,
-                                       appNames: appNames)
+                                       projectRoots: AppModel.savedProjectRoots(settings, home: home),
+                                       fullDiskAccess: fullDiskAccess, tempRoot: tempRoot, appNames: appNames)
+        return wait { await report(areas: areas, env: env, hidden: hidden, running: running, protected: protected, now: now) }
+    }
+
+    /// The same scan, filters and picks as the app's Scan button (`AppModel.scan`). Reads only. Never needs the main
+    /// thread, which the command line blocks while it waits.
+    static func report(areas: [Area], env: ScanEnvironment, hidden: Set<String>, running: [RunningApp],
+                       protected: @Sendable (URL) -> Bool = { MoveCheck.needsPassword($0) }, now: Date = Date()) async -> ScanReport {
         let rules = Rules.all.filter { areas.contains($0.area) }
-        let found = AppModel.stillThere(wait { await Scanner(env: env).scan(rules) })
+        let found = AppModel.stillThere(await Scanner(env: env).scan(rules))
         let lockedBy = { (f: Finding) in AppModel.blockingApp(for: f, running: running) }
         // Each path asked once, for the pre-picks and the report.
         let isProtected = Dictionary(found.map { ($0.url.path, protected($0.url)) }, uniquingKeysWith: { a, _ in a })
@@ -170,8 +176,8 @@ enum CLI {
         let lock = { (f: Finding) in AppModel.lock(f, blockedBy: lockedBy, needsPassword: { isProtected[$0.path] ?? false }) }
         return ScanReport(found: found, hidden: hidden,
                           preselected: AppModel.prePicks(found, blockedBy: lock, ignored: hidden),
-                          lockedBy: lockedBy, needsPassword: needsPassword, areas: areas, projectRoots: roots, home: home,
-                          fullDiskAccess: fullDiskAccess, version: version, scannedAt: now)
+                          lockedBy: lockedBy, needsPassword: needsPassword, areas: areas, projectRoots: env.projectRoots, home: env.home,
+                          fullDiskAccess: env.fullDiskAccess, version: version, scannedAt: now)
     }
 
     /// Runs async work from the synchronous start of the program. The scan runs off the main thread.

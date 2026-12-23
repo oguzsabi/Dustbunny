@@ -187,6 +187,9 @@ The person can change settings in the app (⌘,): project folders, the menu bar 
 | `menuBarShowsBunny` | bool | Show the bunny next to the figures (it always shows when there are none) |
 | `showInDock` | bool | Always show the Dock icon (default: only while a window is open) |
 | `updateChecks` | string | `automatic` (check GitHub once a day), `manual` (only Check now); unset until the person answers. Only the person decides this |
+| `scheduledScan` | string | How often Dustbunny scans by itself while it runs: `never` (the default), `day`, `week` or `month`. It only tells the person what it found |
+| `lastScan` | number | When the last Smart Scan in the app ended, in seconds since 1970. Written by the app; the command line doesn't change it |
+| `scheduledScanOwed` | bool | Another note took the scheduled scan's place before the person answered it, so it scans again at its next hourly look. Written by the app |
 
 Open at login is a macOS login item, not a setting here: the person turns it on in the app's Settings → Permissions or in System Settings → General → Login Items.
 

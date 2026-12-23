@@ -77,8 +77,9 @@ final class StorageAlerts {
     /// Remembered as told only once it was shown: with another note up, the next look tries again.
     private func tell(_ kind: Kind, bytes: Int64, _ now: (tell: Bool, told: Bool), _ d: UserDefaults) async {
         if now.tell {
-            guard await LeftoverAlert.note(Self.text(kind, bytes: bytes), kind: kind,
-                                           button: kind == .trash ? "Look…" : "Open Dustbunny", action: { Self.open(kind) }) else { return }
+            guard await LeftoverAlert.note(Self.text(kind, bytes: bytes), id: kind.notificationID,
+                                           button: kind == .trash ? "Look…" : "Open Dustbunny",
+                                           replaced: { Self.replaced(kind) }, action: { Self.open(kind) }) else { return }
         }
         d.set(now.told, forKey: kind.toldKey)
     }
