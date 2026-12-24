@@ -4,6 +4,7 @@ import IOKit
 import IOKit.ps
 import CoreWLAN
 import SystemConfiguration
+import DustbunnyCore
 
 // Small readers over public system APIs. No networking, nothing stored or sent.
 // None of these touch the UI; the sampler calls them off the main thread.
@@ -47,6 +48,7 @@ enum MemoryReader {
         guard kr == KERN_SUCCESS else { return nil }
         let b = MonitorMath.memoryBreakdown(
             total: total, pageSize: pageSize,
+            freePages: UInt64(stats.free_count), speculativePages: UInt64(stats.speculative_count),
             internalPages: UInt64(stats.internal_page_count), purgeablePages: UInt64(stats.purgeable_count),
             externalPages: UInt64(stats.external_page_count), wiredPages: UInt64(stats.wire_count),
             compressorPages: UInt64(stats.compressor_page_count))
@@ -107,7 +109,9 @@ enum CPUReader {
 
 enum BatteryReader {
     /// Nil on Macs without an internal battery.
-    static func read() -> BatterySnapshot? {
+    /// `withHealth` also asks macOS for the battery's wear, once an hour (about 0.15 s). Without it, the last answer
+    /// is used.
+    static func read(withHealth: Bool = false) -> BatterySnapshot? {
         guard let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let list = IOPSCopyPowerSourcesList(info)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
         var source: [String: Any]?
@@ -132,7 +136,9 @@ enum BatteryReader {
         case .onBattery: MonitorMath.validMinutes(source[kIOPSTimeToEmptyKey] as? Int)
         default: nil
         }
-        let condition = (source["BatteryHealthCondition"] as? String) ?? (source[kIOPSBatteryHealthKey] as? String) ?? "Normal"
+        let (health, healthAsked) = BatteryHealthReader.read(ask: withHealth)
+        let condition = health?.condition ?? MonitorMath.batteryCondition(
+            (source["BatteryHealthCondition"] as? String) ?? (source[kIOPSBatteryHealthKey] as? String))
 
         let reg = smartBatteryProperties()
         let batteryData = reg["BatteryData"] as? [String: Any]
@@ -155,6 +161,7 @@ enum BatteryReader {
         return BatterySnapshot(
             percent: max(0, min(100, percent)), state: state, minutesRemaining: minutes, condition: condition,
             cycleCount: reg["CycleCount"] as? Int,
+            maximumCapacity: health?.maximumCapacity, healthAsked: healthAsked,
             healthPercent: MonitorMath.batteryHealthPercent(fullCharge: full, design: design),
             adapterWatts: watts, adapterName: adapterName,
             voltage: voltageMV.map { Double($0) / 1000 }, powerWatts: power)
@@ -168,6 +175,58 @@ enum BatteryReader {
         guard IORegistryEntryCreateCFProperties(service, &props, kCFAllocatorDefault, 0) == KERN_SUCCESS,
               let dict = props?.takeRetainedValue() as? [String: Any] else { return [:] }
         return dict
+    }
+}
+
+/// The battery's wear as System Settings shows it. No public call gives it, and the battery's own capacities give
+/// another figure, so it comes from `system_profiler` (fixed arguments, no shell). Its other text isn't kept.
+enum BatteryHealthReader {
+    static let arguments = ["-json", "SPPowerDataType"]
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var last: (health: BatteryHealth?, until: TimeInterval)?
+
+    /// `asked` is false until macOS was asked once.
+    static func read(ask: Bool) -> (health: BatteryHealth?, asked: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = WallClock.now
+        if let last, !ask || now < last.until { return (last.health, true) }
+        guard ask else { return (nil, false) }
+        let health = SystemText.run("/usr/sbin/system_profiler", arguments).flatMap(MonitorMath.parseBatteryHealth)
+        last = (health, now + (health == nil ? 300 : 3600))
+        return (health, true)
+    }
+}
+
+/// Seconds that also pass while the Mac sleeps, unlike `systemUptime`, so nothing kept from before a sleep looks new.
+enum WallClock {
+    static var now: TimeInterval { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1e9 }
+}
+
+/// Runs a system tool that prints what it knows and ends: fixed path and arguments, no shell, the C locale.
+enum SystemText {
+    /// Nil if it fails, or takes longer than `limit` seconds: then it's asked to stop, and a second later made to.
+    static func run(_ path: String, _ arguments: [String], limit: TimeInterval = 10) -> Data? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = arguments
+        p.environment = ["LC_ALL": "C", "PATH": "/usr/bin:/bin:/usr/sbin"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        p.standardInput = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        let ask = DispatchWorkItem { if p.isRunning { p.terminate() } }
+        let make = DispatchWorkItem { if p.isRunning { kill(p.processIdentifier, SIGKILL) } }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + limit, execute: ask)
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + limit + 1, execute: make)
+        let start = WallClock.now
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        ask.cancel()
+        make.cancel()
+        guard WallClock.now - start < limit else { return nil }
+        return p.terminationStatus == 0 && p.terminationReason == .exit ? data : nil
     }
 }
 
@@ -218,32 +277,30 @@ final class NetworkReader {
     /// bridges aren't counted twice.
     static func isCounted(_ name: String) -> Bool { name.hasPrefix("en") }
 
-    /// 64-bit byte counters since boot from `NET_RT_IFLIST2` (the getifaddrs `if_data` counters are 32-bit and wrap).
+    /// Bytes in and out since startup, from the kernel's own record of each interface (`IFMIB_IFDATA`), as `netstat`
+    /// counts them. `NET_RT_IFLIST2` and `getifaddrs` look simpler, but macOS cuts what they give an app to 32 bits:
+    /// they start again from 0 every 4 GB.
     static func counters() -> (inBytes: UInt64, outBytes: UInt64) {
-        var mib: [Int32] = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0]
-        var len = 0
-        guard sysctl(&mib, 6, nil, &len, nil, 0) == 0, len > 0 else { return (0, 0) }
-        var buf = [UInt8](repeating: 0, count: len)
-        guard sysctl(&mib, 6, &buf, &len, nil, 0) == 0 else { return (0, 0) }
+        guard let list = if_nameindex() else { return (0, 0) }
+        defer { if_freenameindex(list) }
         var inBytes: UInt64 = 0, outBytes: UInt64 = 0
-        buf.withUnsafeBytes { raw in
-            var offset = 0
-            var name = [CChar](repeating: 0, count: Int(IF_NAMESIZE) + 1)
-            while offset + MemoryLayout<if_msghdr>.size <= len {
-                let hdr = raw.loadUnaligned(fromByteOffset: offset, as: if_msghdr.self)
-                let msgLen = Int(hdr.ifm_msglen)
-                guard msgLen > 0 else { break }
-                if Int32(hdr.ifm_type) == RTM_IFINFO2, offset + MemoryLayout<if_msghdr2>.size <= len {
-                    let m = raw.loadUnaligned(fromByteOffset: offset, as: if_msghdr2.self)
-                    if if_indextoname(UInt32(m.ifm_index), &name) != nil, isCounted(String(cString: name)) {
-                        inBytes &+= m.ifm_data.ifi_ibytes
-                        outBytes &+= m.ifm_data.ifi_obytes
-                    }
-                }
-                offset += msgLen
+        var next = list
+        while next.pointee.if_index != 0, let name = next.pointee.if_name {
+            if isCounted(String(cString: name)), let d = data(of: next.pointee.if_index) {
+                inBytes &+= d.ifmd_data.ifi_ibytes
+                outBytes &+= d.ifmd_data.ifi_obytes
             }
+            next += 1
         }
         return (inBytes, outBytes)
+    }
+
+    private static func data(of interface: UInt32) -> ifmibdata? {
+        var mib = [CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, Int32(interface), IFDATA_GENERAL]
+        var data = ifmibdata()
+        var size = MemoryLayout<ifmibdata>.size
+        guard sysctl(&mib, u_int(mib.count), &data, &size, nil, 0) == 0, size == MemoryLayout<ifmibdata>.size else { return nil }
+        return data
     }
 
     static func primaryInterface() -> String? {
@@ -314,12 +371,18 @@ enum StorageReader {
         return vols.sorted { ($0.isStartup ? 0 : 1, $0.name) < ($1.isStartup ? 0 : 1, $1.name) }
     }
 
+    /// Free space as the main window counts it: with what macOS clears by itself, and the plain figure on a drive it
+    /// keeps no such figure for (exFAT, FAT).
+    static func free(total: Int64, important: Int64?, plain: Int?) -> Int64 {
+        max(0, min(total, DiskSize.free(important: important, plain: plain)))
+    }
+
     private static func volume(at url: URL, values: URLResourceValues? = nil) -> VolumeInfo? {
         guard let rv = values ?? (try? url.resourceValues(forKeys: Set(keys))),
               let total = rv.volumeTotalCapacity, total > 0 else { return nil }
-        let free = rv.volumeAvailableCapacityForImportantUsage ?? Int64(rv.volumeAvailableCapacity ?? 0)
+        let free = free(total: Int64(total), important: rv.volumeAvailableCapacityForImportantUsage, plain: rv.volumeAvailableCapacity)
         return VolumeInfo(name: rv.volumeLocalizedName ?? rv.volumeName ?? url.lastPathComponent,
-                          path: url.path, total: Int64(total), free: max(0, min(Int64(total), free)),
+                          path: url.path, total: Int64(total), free: free,
                           isStartup: rv.volumeIsRootFileSystem == true || url.path == "/",
                           isInternal: rv.volumeIsInternal, format: rv.volumeLocalizedFormatDescription)
     }
@@ -334,7 +397,7 @@ enum ProcessReader {
         p.executableURL = URL(fileURLWithPath: "/bin/ps")
         // Numbers only. A process name can contain a line break, which could fake a row; names come from
         // the system by process ID instead (`processName`).
-        p.arguments = ["-Aeo", "pid=,ppid=,pcpu=,rss=,uid="]
+        p.arguments = ["-Aeo", "pid=,ppid=,pcpu=,uid="]
         p.environment = ["LC_ALL": "C", "PATH": "/usr/bin:/bin"]
         let pipe = Pipe()
         p.standardOutput = pipe
@@ -346,7 +409,7 @@ enum ProcessReader {
         return MonitorMath.parseProcessList(String(decoding: data, as: UTF8.self), name: processName)
     }
 
-    /// Adds each process's path and, for this account's processes, its start time and the energy it used
+    /// Adds each process's path and, for this account's processes, its start time, its memory and the energy it used
     /// since `marks` (the previous sample's readings, replaced by this sample's).
     static func addDetails(_ processes: [ProcessSample], marks: inout [Int32: EnergyMark]) -> [ProcessSample] {
         let me = getuid()
@@ -358,6 +421,7 @@ enum ProcessReader {
             if s.uid == me, let u = usage(s.pid) {
                 let mark = EnergyMark(start: u.start, nanojoules: u.nanojoules, time: now)
                 s.startTime = u.start
+                s.memory = u.footprint
                 s.energyWatts = MonitorMath.watts(previous: marks[s.pid], current: mark)
                 next[s.pid] = mark
             }
@@ -374,14 +438,14 @@ enum ProcessReader {
         return String(cString: buf)
     }
 
-    /// Start time and energy used so far. Only works for this account's processes.
-    static func usage(_ pid: Int32) -> (start: UInt64, nanojoules: UInt64)? {
+    /// Start time, energy used so far and memory footprint. Only works for this account's processes.
+    static func usage(_ pid: Int32) -> (start: UInt64, nanojoules: UInt64, footprint: UInt64)? {
         var info = rusage_info_v6()
         let ok = withUnsafeMutablePointer(to: &info) { p in
             p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V6, $0) }
         }
         guard ok == 0 else { return nil }
-        return (info.ri_proc_start_abstime, info.ri_energy_nj)
+        return (info.ri_proc_start_abstime, info.ri_energy_nj, info.ri_phys_footprint)
     }
 
     /// Adds each process's network rates from `reader` (nil until it has two readings).
@@ -394,11 +458,70 @@ enum ProcessReader {
         }
     }
 
-    /// The executable name of `pid`, from the kernel. Nil if the process is gone.
+    /// Fills in the memory of the processes that have none yet: other accounts', which only `others` knows.
+    static func addMemory(_ processes: [ProcessSample], from others: [Int32: OtherMemoryReader.Entry]) -> [ProcessSample] {
+        processes.map { p in
+            guard p.memory == nil, let e = others[p.pid], e.name == p.name else { return p }
+            var s = p
+            s.memory = e.bytes
+            return s
+        }
+    }
+
+    /// The executable name of `pid`, from the kernel. Nil if the process is gone. The kernel gives the short name only of
+    /// this account's processes, and cuts it at 31 characters; for longer ones and the others, macOS's own among them,
+    /// it's the last part of the path.
     static func processName(_ pid: Int32) -> String? {
         var buf = [CChar](repeating: 0, count: 256)
-        guard proc_name(pid, &buf, UInt32(buf.count)) > 0 else { return nil }
-        return String(cString: buf)
+        let length = proc_name(pid, &buf, UInt32(buf.count))
+        let short = length > 0 ? String(cString: buf) : ""
+        if length > 0, length < 31 { return short }
+        guard let full = path(pid).map({ ($0 as NSString).lastPathComponent }) else { return length > 0 ? short : nil }
+        return full.hasPrefix(short) ? full : short
+    }
+}
+
+// MARK: - Memory of other accounts' processes
+
+/// macOS tells a process's footprint only to its own account, so for the others (macOS's own services) it comes from
+/// `/usr/bin/top` (fixed arguments, no shell). That takes 0.4 s of processor time, so a reading is kept for a while.
+/// Not thread-safe: each queue has its own.
+final class OtherMemoryReader {
+    /// The name goes with it: a process ID may belong to another program by the time the figure is used.
+    struct Entry: Equatable { var name: String; var bytes: UInt64 }
+
+    static let arguments = ["-l", "1", "-F", "-R", "-stats", "pid,mem"]
+    private let top: () -> Data?
+    private var last: (time: TimeInterval, entries: [Int32: Entry]) = (-.infinity, [:])
+    private var retry: TimeInterval = -.infinity
+
+    /// `limit` is how many seconds `top` may take.
+    init(limit: TimeInterval = 10) {
+        top = { SystemText.run("/usr/bin/top", Self.arguments, limit: limit) }
+    }
+
+    /// For tests.
+    init(top: @escaping () -> Data?) { self.top = top }
+
+    /// Without an answer from `top`, the last one is used until it's twice `maxAge` old, and `top` is asked again after
+    /// a minute, or sooner when figures are wanted more often.
+    func read(maxAge: TimeInterval, now: TimeInterval = WallClock.now) -> [Int32: Entry] {
+        if now - last.time < maxAge || now < retry { return kept(maxAge, now) }
+        let sizes = top().map { MonitorMath.parseTopMemory(String(decoding: $0, as: UTF8.self)) } ?? [:]
+        guard !sizes.isEmpty else {
+            retry = now + min(60, maxAge)
+            return kept(maxAge, now)
+        }
+        var entries: [Int32: Entry] = [:]
+        for (pid, bytes) in sizes {
+            if let name = ProcessReader.processName(pid) { entries[pid] = Entry(name: name, bytes: bytes) }
+        }
+        last = (now, entries)
+        return entries
+    }
+
+    private func kept(_ maxAge: TimeInterval, _ now: TimeInterval) -> [Int32: Entry] {
+        now - last.time < maxAge * 2 ? last.entries : [:]
     }
 }
 

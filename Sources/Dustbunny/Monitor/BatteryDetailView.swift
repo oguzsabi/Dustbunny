@@ -64,8 +64,10 @@ struct BatteryDetailView: View {
         Card(padding: 16) {
             VStack(spacing: 9) {
                 SectionTitle(text: "Health")
-                StatRow(label: "Condition", value: b.condition, dot: b.condition == "Normal" || b.condition == "Good" ? Theme.mint : Theme.peach)
-                if let h = b.healthPercent {
+                if let c = b.condition { StatRow(label: "Condition", value: c, dot: c == "Normal" ? Theme.mint : Theme.peach) }
+                if let m = b.maximumCapacity {
+                    StatRow(label: "Maximum capacity", value: "\(m)%")
+                } else if b.healthAsked, let h = b.healthPercent {
                     StatRow(label: "Full charge vs. when new", value: "\(h)%")
                 }
                 if let c = b.cycleCount { StatRow(label: "Charge cycles", value: "\(c)") }

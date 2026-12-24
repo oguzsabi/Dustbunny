@@ -3,7 +3,7 @@
 // Based on freedomtan/sensors (https://github.com/freedomtan/sensors, commit 595f675),
 // BSD 3-Clause License, Copyright (c) 2016-2018, "freedom" Koan-Sin Tan.
 // The full license text is in ThirdParty/freedomtan-sensors-LICENSE.txt.
-// Changes: reduced to temperature reading only, client cached, memory released.
+// Changes: reduced to temperature reading only, client cached, memory released, the hottest kept of sensors that share a name.
 
 #import "DustbunnySensors.h"
 #include <IOKit/hidsystem/IOHIDEventSystemClient.h>
@@ -37,7 +37,7 @@ NSDictionary<NSString *, NSNumber *> *DBReadTemperatures(void) {
         }
         CFArrayRef services = IOHIDEventSystemClientCopyServices(client);
         if (!services) { return @{}; }
-        NSMutableDictionary *out = [NSMutableDictionary dictionary];
+        NSMutableDictionary<NSString *, NSNumber *> *out = [NSMutableDictionary dictionary];
         for (CFIndex i = 0; i < CFArrayGetCount(services); i++) {
             IOHIDServiceClientRef sc = (IOHIDServiceClientRef)CFArrayGetValueAtIndex(services, i);
             NSString *name = CFBridgingRelease(IOHIDServiceClientCopyProperty(sc, CFSTR("Product")));
@@ -45,7 +45,7 @@ NSDictionary<NSString *, NSNumber *> *DBReadTemperatures(void) {
             if (!event) { continue; }
             double value = IOHIDEventGetFloatValue(event, IOHIDEventFieldBase(kIOHIDEventTypeTemperature));
             CFRelease(event);
-            if (name && value > 0 && value < 150) { out[name] = @(value); }
+            if (name && value > 0 && value < 150 && value > out[name].doubleValue) { out[name] = @(value); }
         }
         CFRelease(services);
         return out;

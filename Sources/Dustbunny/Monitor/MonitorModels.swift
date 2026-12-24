@@ -72,12 +72,27 @@ struct CPUSnapshot: Sendable, Equatable {
     var bootDate: Date?
 }
 
-struct TemperatureSummary: Sendable, Equatable {
-    var cpuAverage: Double?
-    var cpuMax: Double?
-    var battery: Double?
+/// The processor's temperature.
+enum CPUHeat: Sendable, Equatable {
+    /// The hottest core, in °C.
+    case degrees(Double)
+    /// Cores that sleep report 40 as a stand-in. When that's the highest figure, every core that's awake is cooler.
+    case under40
+}
 
-    static let empty = TemperatureSummary(cpuAverage: nil, cpuMax: nil, battery: nil)
+struct TemperatureSummary: Sendable, Equatable {
+    var cpu: CPUHeat?
+    /// The average of the sensors around the chip: cooler than the cores by tens of degrees under load. Shown, as the
+    /// chip's, only on a Mac that doesn't give the processor's.
+    var chip: Double?
+    var battery: Double?
+    /// macOS's own word for how hot the Mac is. Colours and the "running hot" note follow it: a processor is built to
+    /// reach 100° and more under full load, so degrees alone don't tell.
+    var heat = ProcessInfo.ThermalState.nominal
+
+    static let empty = TemperatureSummary()
+
+    var isHot: Bool { heat == .serious || heat == .critical }
 }
 
 enum ChargeState: Sendable, Equatable {
@@ -98,9 +113,15 @@ struct BatterySnapshot: Sendable, Equatable {
     var state: ChargeState
     /// Minutes to empty (on battery) or to full (charging). Nil when unknown or still calculating.
     var minutesRemaining: Int?
-    var condition: String
+    /// "Normal" or "Service recommended", as System Settings says it. Nil when macOS doesn't tell.
+    var condition: String?
     var cycleCount: Int?
-    /// Full charge capacity as a percentage of the design capacity.
+    /// macOS's own "Maximum Capacity", the one in System Settings.
+    var maximumCapacity: Int? = nil
+    /// Whether macOS was asked for it yet. Until then `healthPercent` isn't shown in its place.
+    var healthAsked = false
+    /// Full charge capacity as a percentage of the design capacity, for Macs without `maximumCapacity`. Not the same
+    /// figure: macOS counts it its own way (98% where this gives 96%).
     var healthPercent: Int?
     var adapterWatts: Int?
     var adapterName: String?
@@ -167,7 +188,8 @@ struct ProcessSample: Sendable, Equatable, Identifiable {
     var ppid: Int32 = 0
     /// Percent of one core, can exceed 100 for busy multi-threaded processes.
     var cpu: Double
-    var rssBytes: UInt64
+    /// Its memory footprint, the figure Activity Monitor shows. Nil when not measured.
+    var memory: UInt64?
     var uid: UInt32
     var name: String
     /// The executable's path, from the kernel. Nil when the process is gone or the system won't say.
@@ -181,6 +203,12 @@ struct ProcessSample: Sendable, Equatable, Identifiable {
     /// Wi-Fi and wired traffic since the last sample, in bytes a second (from `nettop`). Nil when not measured.
     var netDown: Double?
     var netUp: Double?
+}
+
+/// What macOS says of the battery's wear.
+struct BatteryHealth: Sendable, Equatable {
+    var maximumCapacity: Int?
+    var condition: String?
 }
 
 /// Bytes a process has sent and received over its open connections, from one `nettop` reading.
@@ -205,15 +233,19 @@ struct HistoryPoint: Sendable, Identifiable, Equatable {
 // MARK: - Pure helpers
 
 enum MonitorMath {
-    /// Activity Monitor style memory figures from `vm_statistics64` page counts.
-    static func memoryBreakdown(total: UInt64, pageSize: UInt64, internalPages: UInt64, purgeablePages: UInt64,
+    /// Activity Monitor's memory figures from `vm_statistics64` page counts. Used is what's neither free nor a cached
+    /// file, so it's a little more than app, wired and compressed memory together: it also counts what macOS sets aside
+    /// at startup. `freePages` includes the speculative ones (files read ahead), which count as used.
+    static func memoryBreakdown(total: UInt64, pageSize: UInt64, freePages: UInt64, speculativePages: UInt64,
+                                internalPages: UInt64, purgeablePages: UInt64,
                                 externalPages: UInt64, wiredPages: UInt64, compressorPages: UInt64)
         -> (used: UInt64, app: UInt64, wired: UInt64, compressed: UInt64, cached: UInt64, free: UInt64) {
         let app = (internalPages > purgeablePages ? internalPages - purgeablePages : 0) * pageSize
         let wired = wiredPages * pageSize
         let compressed = compressorPages * pageSize
         let cached = (externalPages + purgeablePages) * pageSize
-        let used = min(total, app + wired + compressed)
+        let unused = ((freePages > speculativePages ? freePages - speculativePages : 0) + externalPages) * pageSize
+        let used = total > unused ? total - unused : 0
         return (used, app, wired, compressed, cached, total - used)
     }
 
@@ -286,13 +318,67 @@ enum MonitorMath {
         return Double(current - previous) / seconds
     }
 
-    /// CPU die (names containing "tdie") average and max, plus the battery gas gauge. Ignores implausible values.
-    static func summarizeTemperatures(_ sensors: [String: Double]) -> TemperatureSummary {
+    /// The processor's temperature from the controller's figure. Nil for anything no working processor has.
+    static func cpuHeat(_ celsius: Double) -> CPUHeat? {
+        guard celsius > 5, celsius < 130 else { return nil } // false for NAN too
+        return celsius == 40 ? .under40 : .degrees(celsius)
+    }
+
+    /// The processor's temperature, the average around the chip (names containing "tdie") and the battery gas gauge.
+    /// Ignores implausible values.
+    static func summarizeTemperatures(_ sensors: [String: Double], cpu: Double = .nan,
+                                      heat: ProcessInfo.ThermalState = .nominal) -> TemperatureSummary {
         let plausible = sensors.filter { $0.value > 5 && $0.value < 130 }
         let dies = plausible.filter { $0.key.lowercased().contains("tdie") }.map(\.value)
         let battery = plausible.first { $0.key.lowercased().contains("gas gauge") }?.value
-        return TemperatureSummary(cpuAverage: dies.isEmpty ? nil : dies.reduce(0, +) / Double(dies.count),
-                                  cpuMax: dies.max(), battery: battery)
+        return TemperatureSummary(cpu: cpuHeat(cpu), chip: dies.isEmpty ? nil : dies.reduce(0, +) / Double(dies.count),
+                                  battery: battery, heat: heat)
+    }
+
+    /// macOS's battery figures from `system_profiler -json SPPowerDataType`. The percentage is written the way the
+    /// language does ("98%", "%98", "98 %"), so only its digits are read.
+    static func parseBatteryHealth(_ json: Data) -> BatteryHealth? {
+        guard let root = try? JSONSerialization.jsonObject(with: json) as? [String: Any],
+              let sections = root["SPPowerDataType"] as? [[String: Any]],
+              let info = sections.lazy.compactMap({ $0["sppower_battery_health_info"] as? [String: Any] }).first
+        else { return nil }
+        let digits = (info["sppower_battery_health_maximum_capacity"] as? String)?.compactMap(\.wholeNumberValue) ?? []
+        let percent = digits.count <= 3 ? digits.reduce(0) { $0 * 10 + $1 } : 0
+        return BatteryHealth(maximumCapacity: (1...100).contains(percent) ? percent : nil,
+                             condition: batteryCondition(info["sppower_battery_health"] as? String))
+    }
+
+    /// The words System Settings uses for macOS's battery states. Nil for one it doesn't know, never a guess.
+    static func batteryCondition(_ state: String?) -> String? {
+        switch state {
+        case "Good", "Normal": "Normal"
+        case "Fair", "Poor", "Check Battery", "Permanent Battery Failure", "Service Recommended": "Service recommended"
+        default: nil
+        }
+    }
+
+    /// Each process's memory from `top -stats pid,mem`: a line `PID MEM`, then a process ID and a size a line, such as
+    /// `410  988M`. A process ID listed twice is dropped.
+    static func parseTopMemory(_ text: String) -> [Int32: UInt64] {
+        let lines = text.split(whereSeparator: \.isNewline).map { $0.split(separator: " ") }
+        guard let header = lines.firstIndex(of: ["PID", "MEM"]) else { return [:] }
+        var out: [Int32: UInt64] = [:]
+        var seen: [Int32: Int] = [:]
+        for f in lines[(header + 1)...] {
+            guard f.count == 2, let pid = Int32(f[0]), pid >= 0 else { continue }
+            seen[pid, default: 0] += 1
+            out[pid] = topBytes(f[1])
+        }
+        return out.filter { seen[$0.key] == 1 }
+    }
+
+    /// "988M" to bytes; `top` may end a size with + or -.
+    static func topBytes(_ size: Substring) -> UInt64? {
+        var s = size
+        if s.last == "+" || s.last == "-" { s.removeLast() }
+        guard let unit = s.last, let power = ["B", "K", "M", "G", "T"].firstIndex(of: String(unit)),
+              let n = UInt64(s.dropLast()), n < 1 << 20 else { return nil }
+        return n << (10 * UInt64(power))
     }
 
     /// Full charge capacity as % of design capacity, capped at 100. Nil if either value is missing.
@@ -307,7 +393,7 @@ enum MonitorMath {
         return m
     }
 
-    /// Parses `ps -Aeo pid=,ppid=,pcpu=,rss=,uid=` output (C locale): five numbers a line, nothing else. A line
+    /// Parses `ps -Aeo pid=,ppid=,pcpu=,uid=` output (C locale): four numbers a line, nothing else. A line
     /// with anything more is dropped, and each name comes from `name` by process ID, never from the text.
     /// A process ID listed twice is dropped altogether.
     static func parseProcessList(_ text: String, name: (Int32) -> String?) -> [ProcessSample] {
@@ -315,11 +401,11 @@ enum MonitorMath {
         var seen: [Int32: Int] = [:]
         for line in text.split(whereSeparator: \.isNewline) {
             let fields = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
-            guard fields.count == 5, let pid = Int32(fields[0]), pid > 0, let ppid = Int32(fields[1]),
-                  let cpu = Double(fields[2]), let rss = UInt64(fields[3]), let uid = UInt32(fields[4]) else { continue }
+            guard fields.count == 4, let pid = Int32(fields[0]), pid > 0, let ppid = Int32(fields[1]),
+                  let cpu = Double(fields[2]), let uid = UInt32(fields[3]) else { continue }
             seen[pid, default: 0] += 1
             guard let n = name(pid), !n.isEmpty else { continue }
-            out.append(ProcessSample(pid: pid, ppid: ppid, cpu: cpu, rssBytes: rss * 1024, uid: uid, name: n))
+            out.append(ProcessSample(pid: pid, ppid: ppid, cpu: cpu, uid: uid, name: n))
         }
         return out.filter { seen[$0.pid] == 1 }
     }
@@ -369,14 +455,14 @@ struct HealthSummary: Sendable, Equatable {
     var subtitle: String
 
     static func evaluate(memory: MemorySnapshot?, cpu: CPULoad?, startup: VolumeInfo?,
-                         battery: BatterySnapshot?, cpuTemp: Double?) -> HealthSummary {
+                         battery: BatterySnapshot?, isHot: Bool) -> HealthSummary {
         var issues: [String] = []
         if let memory, memory.pressure == .critical { issues.append("memory is very tight") }
         if let startup, startup.total > 0 {
             let freeFraction = Double(startup.free) / Double(startup.total)
             if freeFraction < 0.05 || startup.free < 5_000_000_000 { issues.append("your disk is almost full") }
         }
-        if let cpuTemp, cpuTemp >= 95 { issues.append("it's running hot") }
+        if isHot { issues.append("it's running hot") }
         if !issues.isEmpty {
             let text = issues.joined(separator: ", ")
             return HealthSummary(level: .attention, title: "Your Mac needs a hand",

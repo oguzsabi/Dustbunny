@@ -15,6 +15,8 @@ final class MonitorSampler {
         static let processes = Features(rawValue: 1 << 0)
         static let volumes = Features(rawValue: 1 << 1)
         static let addresses = Features(rawValue: 1 << 2)
+        /// The memory of other accounts' processes too, macOS's own among them (with `.processes`).
+        static let memoryOfAll = Features(rawValue: 1 << 3)
         /// Each process's network traffic (with `.processes`).
         static let networkByApp = Features(rawValue: 1 << 4)
     }
@@ -138,7 +140,7 @@ final class MonitorSampler {
 
     var summary: HealthSummary {
         HealthSummary.evaluate(memory: memory, cpu: cpu?.load, startup: startup, battery: battery,
-                               cpuTemp: temperatures.cpuMax)
+                               isHot: temperatures.isHot)
     }
 
     // MARK: Visibility
@@ -346,6 +348,7 @@ final class SamplingEngine: @unchecked Sendable {
     private var energyMarks: [Int32: EnergyMark] = [:]
     private let networkUsage = NetworkUsageReader()
     private let network = NetworkReader()
+    private let otherMemory = OtherMemoryReader()
 
     func sample(_ features: MonitorSampler.Features, reads: MonitorSampler.Reads, resetBaselines: Bool) async -> Result {
         await withCheckedContinuation { continuation in
@@ -377,10 +380,13 @@ final class SamplingEngine: @unchecked Sendable {
         if !features.contains(.networkByApp) { networkUsage.reset() }
         var processes = features.contains(.processes) ? ProcessReader.addDetails(ProcessReader.read(), marks: &energyMarks) : nil
         if features.contains(.networkByApp), let p = processes { processes = ProcessReader.addNetwork(p, from: networkUsage) }
+        if features.contains(.memoryOfAll), let p = processes {
+            processes = ProcessReader.addMemory(p, from: otherMemory.read(maxAge: 10))
+        }
         r.processes = processes
         if reads.contains(.memory) { r.memory = MemoryReader.read() }
         if reads.contains(.temperatures) { r.temperatures = TemperatureReader.read() }
-        if reads.contains(.battery) { r.battery = BatteryReader.read() }
+        if reads.contains(.battery) { r.battery = BatteryReader.read(withHealth: reads == .all) }
         if reads.contains(.network) { r.network = network.read(includeAddresses: features.contains(.addresses)) }
         if reads.contains(.startup) { r.startup = StorageReader.startup() }
         if features.contains(.volumes) { r.volumes = StorageReader.localVolumes() }

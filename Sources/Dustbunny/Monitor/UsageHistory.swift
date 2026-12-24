@@ -64,7 +64,7 @@ enum UsageMath {
     /// Apps kept a period: the busiest few by each measure.
     static let appsPerMeasure = 6
 
-    /// `ps -Aeo pid=,ppid=,rss=,uid=,time=` in the C locale: four numbers and a processor time a line.
+    /// `ps -Aeo pid=,ppid=,uid=,time=` in the C locale: three numbers and a processor time a line.
     /// Same defences as `parseProcessList`: anything more is dropped, names come from the kernel, and a
     /// process ID listed twice is dropped altogether.
     static func parseProcessTimes(_ text: String, name: (Int32) -> String?) -> [ProcessTime] {
@@ -72,11 +72,11 @@ enum UsageMath {
         var seen: [Int32: Int] = [:]
         for line in text.split(whereSeparator: \.isNewline) {
             let f = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
-            guard f.count == 5, let pid = Int32(f[0]), pid > 0, let ppid = Int32(f[1]), let rss = UInt64(f[2]),
-                  let uid = UInt32(f[3]), let cpu = cpuSeconds(f[4]) else { continue }
+            guard f.count == 4, let pid = Int32(f[0]), pid > 0, let ppid = Int32(f[1]),
+                  let uid = UInt32(f[2]), let cpu = cpuSeconds(f[3]) else { continue }
             seen[pid, default: 0] += 1
             guard let n = name(pid), !n.isEmpty else { continue }
-            out.append(ProcessTime(pid: pid, ppid: ppid, rssBytes: rss * 1024, uid: uid, cpuSeconds: cpu, name: n))
+            out.append(ProcessTime(pid: pid, ppid: ppid, uid: uid, cpuSeconds: cpu, name: n))
         }
         return out.filter { seen[$0.pid] == 1 }
     }
@@ -220,8 +220,8 @@ enum UsageMath {
         }
     }
 
-    /// What the listed apps don't account for: macOS, apps too small to keep, other accounts. Never below
-    /// zero, so the rows never add up past the total (memory shared between apps is counted in each).
+    /// What the listed apps don't account for: the ones too small to keep, what macOS sets aside and, for energy,
+    /// other accounts' processes. Never below zero, so the rows never add up past the total (memory shared between apps is counted in each).
     static func other(total: Double?, listed: [AppTotal]) -> Double? {
         guard let total else { return nil }
         return max(0, total - listed.reduce(0) { $0 + $1.value })
@@ -258,7 +258,8 @@ enum UsageMath {
 struct ProcessTime: Sendable, Equatable {
     var pid: Int32
     var ppid: Int32
-    var rssBytes: UInt64
+    /// Its memory footprint, as in `ProcessSample`. Nil when not measured.
+    var memory: UInt64?
     var uid: UInt32
     var cpuSeconds: Double
     var name: String
@@ -333,6 +334,8 @@ final class UsageRecorder: @unchecked Sendable {
     private var ticksSinceSave = 0
     private var last: Baseline?
     private let network = NetworkUsageReader()
+    /// Quitting waits for a reading that has begun, so `top` gets little time here.
+    private let otherMemory = OtherMemoryReader(limit: 3)
 
     struct Baseline {
         var time: TimeInterval
@@ -396,7 +399,7 @@ final class UsageRecorder: @unchecked Sendable {
     private func tick() {
         let now = Date()
         let uptime = ProcessInfo.processInfo.systemUptime
-        guard let reading = Self.read(network: network) else { return }
+        guard let reading = Self.read(network: network, otherMemory: otherMemory) else { return }
         defer { last = reading.baseline(time: uptime) }
         // The first reading, or one after the Mac slept, only sets where the next one starts.
         guard let prev = last, uptime - prev.time > 5, uptime - prev.time < Self.interval * 2.5 else { return }
@@ -454,7 +457,7 @@ final class UsageRecorder: @unchecked Sendable {
                 var a = apps[key] ?? AppUsage(key: key, name: name, cpu: 0, cpuPeak: 0, memory: 0, memoryPeak: 0,
                                               energy: 0, netIn: 0, netOut: 0)
                 a.cpu += cpu
-                a.memory += Double(p.rssBytes)
+                a.memory += Double(p.memory ?? 0)
                 a.energy += joules
                 a.netIn += net.0
                 a.netOut += net.1
@@ -484,11 +487,15 @@ final class UsageRecorder: @unchecked Sendable {
         return ("p:" + name, name)
     }
 
-    static func read(network: NetworkUsageReader) -> Reading? {
+    static func read(network: NetworkUsageReader, otherMemory: OtherMemoryReader) -> Reading? {
         guard let text = runPS() else { return nil }
         let me = getuid()
+        // Every 10 minutes is enough for macOS's own services, and keeps this reading cheap.
+        let others = otherMemory.read(maxAge: 600)
         let procs = UsageMath.parseProcessTimes(text, name: ProcessReader.processName).map { p in
+            var p = p
             let u = p.uid == me ? ProcessReader.usage(p.pid) : nil
+            p.memory = u?.footprint ?? others[p.pid].flatMap { $0.name == p.name ? $0.bytes : nil }
             return (p: p, path: ProcessReader.path(p.pid), start: u?.start, energy: u?.nanojoules)
         }
         let counters = NetworkReader.counters()
@@ -500,7 +507,7 @@ final class UsageRecorder: @unchecked Sendable {
     private static func runPS() -> String? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/ps")
-        p.arguments = ["-Aeo", "pid=,ppid=,rss=,uid=,time="]
+        p.arguments = ["-Aeo", "pid=,ppid=,uid=,time="]
         p.environment = ["LC_ALL": "C", "PATH": "/usr/bin:/bin"]
         let pipe = Pipe()
         p.standardOutput = pipe

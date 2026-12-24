@@ -4,14 +4,16 @@ import XCTest
 /// The pure parts of the menu bar monitor: parsing and arithmetic, no system calls.
 final class MonitorMathTests: XCTestCase {
     func testMemoryBreakdown() {
-        let m = MonitorMath.memoryBreakdown(total: 1000 * 16, pageSize: 16, internalPages: 300, purgeablePages: 50,
+        // 460 pages free, 10 of them read ahead, and 100 with files: 450 used, 50 more than app + wired + compressed.
+        let m = MonitorMath.memoryBreakdown(total: 1000 * 16, pageSize: 16, freePages: 460, speculativePages: 10,
+                                            internalPages: 300, purgeablePages: 50,
                                             externalPages: 100, wiredPages: 100, compressorPages: 50)
         XCTAssertEqual(m.app, 250 * 16)
         XCTAssertEqual(m.wired, 100 * 16)
         XCTAssertEqual(m.compressed, 50 * 16)
         XCTAssertEqual(m.cached, 150 * 16)
-        XCTAssertEqual(m.used, 400 * 16)
-        XCTAssertEqual(m.free, 600 * 16)
+        XCTAssertEqual(m.used, 450 * 16)
+        XCTAssertEqual(m.free, 550 * 16)
     }
 
     func testCPULoadHandlesWrappingCounters() throws {
@@ -35,10 +37,10 @@ final class MonitorMathTests: XCTestCase {
     func testTemperatures() {
         let t = MonitorMath.summarizeTemperatures(["PMU tdie1": 50, "PMU tdie2": 54, "PMU tdie3": 400,
                                                    "gas gauge battery": 30, "other": 70])
-        XCTAssertEqual(t.cpuAverage, 52)
-        XCTAssertEqual(t.cpuMax, 54)
+        XCTAssertEqual(t.chip, 52)
+        XCTAssertNil(t.cpu, "sensors around the chip aren't the processor's")
         XCTAssertEqual(t.battery, 30)
-        XCTAssertNil(MonitorMath.summarizeTemperatures([:]).cpuAverage)
+        XCTAssertNil(MonitorMath.summarizeTemperatures([:]).chip)
     }
 
     func testBatteryHelpers() {
@@ -53,11 +55,11 @@ final class MonitorMathTests: XCTestCase {
 
     func testParseProcessList() {
         let text = """
-          123   456   12.5  20480   501
-            1     0    0.0   1024     0
+          123   456   12.5   501
+            1     0    0.0     0
         garbage line
-           77     1    abc    10    501
-          123   12.5  20480   501
+           77     1    abc   501
+          123   12.5   501
         """
         let names: [Int32: String] = [123: "Google Chrome Helper", 1: "launchd", 77: "bad"]
         let p = MonitorMath.parseProcessList(text, name: { names[$0] })
@@ -65,7 +67,7 @@ final class MonitorMathTests: XCTestCase {
         XCTAssertEqual(p[0].pid, 123)
         XCTAssertEqual(p[0].ppid, 456)
         XCTAssertEqual(p[0].name, "Google Chrome Helper")
-        XCTAssertEqual(p[0].rssBytes, 20480 * 1024)
+        XCTAssertNil(p[0].memory, "ps doesn't give the figure Activity Monitor shows")
         XCTAssertEqual(p[0].cpu, 12.5)
         XCTAssertEqual(p[1].uid, 0)
     }
@@ -75,15 +77,15 @@ final class MonitorMathTests: XCTestCase {
     // dropped altogether.
     func testProcessNamesCantFakeRows() {
         let text = """
-          123   1   12.5  20480   501
-          123   1   99.0  99999   501
-          200   1    1.0    100   501 Safari
-          300   1    2.0    200   501
+          123   1   12.5   501
+          123   1   99.0   501
+          200   1    1.0   501 Safari
+          300   1    2.0   501
         """
         let p = MonitorMath.parseProcessList(text, name: { "proc\($0)" })
         XCTAssertEqual(p.map(\.pid), [300])
         XCTAssertEqual(p.first?.name, "proc300")
-        XCTAssertEqual(MonitorMath.parseProcessList("  5 1 1.0 10 501", name: { _ in nil }), [], "gone processes are left out")
+        XCTAssertEqual(MonitorMath.parseProcessList("  5 1 1.0 501", name: { _ in nil }), [], "gone processes are left out")
     }
 
     func testFormatting() {

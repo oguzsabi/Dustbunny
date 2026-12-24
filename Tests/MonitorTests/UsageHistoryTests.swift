@@ -27,20 +27,19 @@ final class UsageHistoryTests: XCTestCase {
 
     func testProcessTimes() {
         let text = """
-          100     1   2048   501   209:33.42
-          200     1   1024     0     0:00.03
-          300     1   1024   501  1-02:03:04
-          400     1   1024   501     12:60.00
-          500     1   1024   501     ab:cd
-          600     1   1024   501     0:01.00 extra
-          700     1   1024   501     0:01.00
-          700     1   1024   501     0:09.00
+          100     1   501   209:33.42
+          200     1     0     0:00.03
+          300     1   501  1-02:03:04
+          400     1   501     12:60.00
+          500     1   501     ab:cd
+          600     1   501     0:01.00 extra
+          700     1   501     0:01.00
+          700     1   501     0:09.00
         """
         let p = UsageMath.parseProcessTimes(text, name: { "proc\($0)" })
         XCTAssertEqual(p.map(\.pid), [100, 200])
         XCTAssertEqual(p[0].cpuSeconds, 209 * 60 + 33.42, accuracy: 0.001)
-        XCTAssertEqual(p[0].rssBytes, 2048 * 1024)
-        XCTAssertEqual(UsageMath.parseProcessTimes("  5 1 10 501 0:01.00", name: { _ in nil }), [], "gone processes")
+        XCTAssertEqual(UsageMath.parseProcessTimes("  5 1 501 0:01.00", name: { _ in nil }), [], "gone processes")
     }
 
     // MARK: Merging

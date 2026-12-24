@@ -182,13 +182,26 @@ enum MonitorTheme {
         return b.percent <= 10 ? danger : b.percent <= 20 ? Theme.peach : Theme.mint
     }
 
-    static func tempColor(_ c: Double) -> Color {
-        c >= 95 ? danger : c >= 80 ? Theme.peach : Theme.mint
+    static func heatColor(_ heat: ProcessInfo.ThermalState) -> Color {
+        switch heat {
+        case .nominal: Theme.mint
+        case .fair: Theme.peach
+        case .serious, .critical: danger
+        @unknown default: Theme.peach
+        }
     }
 }
 
 enum MonitorFormat {
     static func bytes<T: BinaryInteger>(_ b: T) -> String { Bytes.format(b) }
+
+    /// An amount of memory. macOS counts memory in 1,024s and disks in 1,000s, so a Mac sold with 24 GB says 24 GB.
+    static func memory<T: BinaryInteger>(_ b: T) -> String {
+        let f = ByteCountFormatter()
+        f.countStyle = .memory
+        f.allowedUnits = [.useKB, .useMB, .useGB, .useTB]
+        return f.string(fromByteCount: Int64(clamping: b))
+    }
 
     /// Short form for the menu bar: "207 GB", "9.5 GB".
     static func compactBytes(_ b: Int64) -> String {
@@ -210,6 +223,12 @@ enum MonitorFormat {
     static func percent(_ fraction: Double) -> String { "\(Int((fraction * 100).rounded()))%" }
 
     static func temp(_ c: Double) -> String { "\(Int(c.rounded()))°C" }
+    static func temp(_ cpu: CPUHeat) -> String {
+        switch cpu {
+        case .degrees(let c): temp(c)
+        case .under40: "Under 40°C"
+        }
+    }
 }
 
 // MARK: - Building blocks
@@ -579,7 +598,7 @@ struct TopProcessList: View {
         switch metric {
         case .network: "Down · up now"
         case .cpu: "% of one core"
-        case .memory: "Real memory"
+        case .memory: "Memory now"
         case .energy: reading == .processorOnly ? "% of one core" : "Watts right now"
         }
     }
@@ -602,8 +621,8 @@ struct TopProcessList: View {
             return pick(processes, id: { "\($0.pid)" }, by: { $0.cpu > $1.cpu })
                 .map { processRow($0, lookup, value: String(format: "%.1f%%", $0.cpu)) }
         case .memory:
-            return pick(processes, id: { "\($0.pid)" }, by: { $0.rssBytes > $1.rssBytes })
-                .map { processRow($0, lookup, value: MonitorFormat.bytes($0.rssBytes)) }
+            return pick(processes.filter { $0.memory != nil }, id: { "\($0.pid)" }, by: { $0.memory ?? 0 > $1.memory ?? 0 })
+                .map { processRow($0, lookup, value: MonitorFormat.memory($0.memory ?? 0)) }
         case .energy:
             guard reading != .waiting else { return [] }
             let measured = processes.filter { $0.energyWatts != nil }

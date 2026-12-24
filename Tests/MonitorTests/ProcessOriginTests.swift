@@ -11,7 +11,7 @@ final class ProcessOriginTests: XCTestCase {
 
     private func sample(_ pid: Int32, ppid: Int32 = 1, uid: UInt32 = 501, path: String?, name: String = "proc",
                         start: UInt64? = 77, watts: Double? = nil, cpu: Double = 0) -> ProcessSample {
-        ProcessSample(pid: pid, ppid: ppid, cpu: cpu, rssBytes: 0, uid: uid, name: name, path: path,
+        ProcessSample(pid: pid, ppid: ppid, cpu: cpu, uid: uid, name: name, path: path,
                       startTime: start, energyWatts: watts)
     }
 

@@ -108,7 +108,7 @@ struct MonitorPopover: View {
                     Spacer(minLength: 2)
                     Pill(text: m.pressure.title, color: MonitorTheme.color(m.pressure))
                 }
-                Text("\(MonitorFormat.bytes(m.used)) of \(MonitorFormat.bytes(m.total))").font(.rounded(11)).foregroundStyle(Theme.muted)
+                Text("\(MonitorFormat.memory(m.used)) of \(MonitorFormat.memory(m.total))").font(.rounded(11)).foregroundStyle(Theme.muted)
                 MeterBar(fraction: m.usedFraction, colors: [MonitorTheme.color(m.pressure).opacity(0.7), MonitorTheme.color(m.pressure)], height: 6)
             } else {
                 placeholder
@@ -124,8 +124,8 @@ struct MonitorPopover: View {
                 HStack(alignment: .firstTextBaseline) {
                     BigValue(text: MonitorFormat.percent(load.total))
                     Spacer(minLength: 2)
-                    if let t = sampler.temperatures.cpuAverage {
-                        Pill(text: MonitorFormat.temp(t), color: MonitorTheme.tempColor(sampler.temperatures.cpuMax ?? t))
+                    if let t = sampler.temperatures.cpu {
+                        Pill(text: MonitorFormat.temp(t), color: MonitorTheme.heatColor(sampler.temperatures.heat))
                     }
                 }
                 Text("busy").font(.rounded(11)).foregroundStyle(Theme.muted)

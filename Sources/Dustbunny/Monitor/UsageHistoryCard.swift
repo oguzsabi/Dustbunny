@@ -61,7 +61,7 @@ struct UsageHistoryCard: View {
         let shown = Array(ranked.prefix(Self.listed))
         let rest = UsageMath.other(total: UsageMath.total(periods, metric, cores: cores), listed: shown)
         let app = shown.first { $0.key == picked }
-        HistoryChart(series: chartSeries(periods, app: app), percent: false, height: 120, label: axisLabel, showTime: true,
+        HistoryChart(series: chartSeries(periods, app: app), percent: false, height: 120, label: { Self.axisLabel($0, metric) }, showTime: true,
                      emptyText: periods.isEmpty ? "The first reading comes a minute after Dustbunny starts."
                                                 : emptyChartText,
                      breakAfter: 2.5 * UsageMath.bucket)
@@ -89,10 +89,10 @@ struct UsageHistoryCard: View {
     }
 
     private func chartSeries(_ periods: [UsagePeriod], app: UsageMath.AppTotal?) -> [HistoryChart.Series] {
-        let total = UsageMath.series(periods, metric, cores: cores)
+        let total = Self.onAxis(UsageMath.series(periods, metric, cores: cores), metric)
         var out: [HistoryChart.Series] = total.isEmpty ? [] : [.init(id: totalName, points: total, color: color)]
         if let app {
-            out.append(.init(id: app.name, points: UsageMath.series(periods, metric, app: app.key, cores: cores),
+            out.append(.init(id: app.name, points: Self.onAxis(UsageMath.series(periods, metric, app: app.key, cores: cores), metric),
                              color: Theme.pink))
         }
         return out
@@ -144,7 +144,7 @@ struct UsageHistoryCard: View {
         }
         .padding(.vertical, 4)
         .padding(.horizontal, 6)
-        .help("macOS, other accounts and apps too small to list")
+        .help(otherText)
     }
 
     @ViewBuilder private func icon(_ key: String) -> some View {
@@ -191,10 +191,21 @@ struct UsageHistoryCard: View {
         metric == .energy ? "The Mac's own draw is measured only while on battery." : "Gathering a few readings…"
     }
 
+    /// What "Everything else" is.
+    private var otherText: String {
+        switch metric {
+        case .cpu, .network: "Apps and services too small to list"
+        case .memory: "Apps and services too small to list, and memory macOS sets aside"
+        case .energy: "macOS, other accounts and apps too small to list"
+        }
+    }
+
     private var footnote: String {
         switch metric {
-        case .cpu, .memory:
+        case .cpu:
             "One reading a minute, kept for a day. Apps count with their helpers."
+        case .memory:
+            "One reading a minute, every ten for macOS's own services, kept for a day. Apps count with their helpers."
         case .energy:
             "Your apps and what they started; the Mac's draw only while on battery. One reading a minute, kept for a day."
         case .network:
@@ -207,7 +218,8 @@ struct UsageHistoryCard: View {
     static func value(_ v: Double, _ metric: UsageMetric) -> String {
         switch metric {
         case .cpu: return String(format: v >= 10 ? "%.0f%%" : "%.1f%%", v)
-        case .memory, .network: return MonitorFormat.bytes(Int64(max(0, v)))
+        case .memory: return MonitorFormat.memory(Int64(max(0, v)))
+        case .network: return MonitorFormat.bytes(Int64(max(0, v)))
         case .energy:
             let wh = v / 3600
             if wh > 0, wh < 0.01 { return "< " + String(format: "%.2f Wh", 0.01) }
@@ -224,10 +236,17 @@ struct UsageHistoryCard: View {
         }
     }
 
-    private func axisLabel(_ v: Double) -> String {
+    /// Memory is drawn in GB of 1,024s, so the axis gets round numbers of them.
+    static func onAxis(_ points: [HistoryPoint], _ metric: UsageMetric) -> [HistoryPoint] {
+        guard metric == .memory else { return points }
+        return points.map { HistoryPoint(date: $0.date, value: $0.value / Double(1 << 30)) }
+    }
+
+    /// `v` as `onAxis` gives it.
+    static func axisLabel(_ v: Double, _ metric: UsageMetric) -> String {
         switch metric {
         case .cpu: "\(Int(v.rounded()))%"
-        case .memory: MonitorFormat.compactBytes(Int64(max(0, v)))
+        case .memory: String(format: "%g GB", v)
         case .energy: v >= 10 ? String(format: "%.0f W", v) : String(format: "%.1f W", v)
         case .network: MonitorFormat.rate(v)
         }

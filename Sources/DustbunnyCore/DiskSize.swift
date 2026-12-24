@@ -62,7 +62,7 @@ public enum DiskSize {
     }
 
     /// macOS says 0 (or nothing) for important use on drives it doesn't keep that figure for: the plain one counts then.
-    static func free(important: Int64?, plain: Int?) -> Int64 {
+    public static func free(important: Int64?, plain: Int?) -> Int64 {
         if let important, important > 0 { return important }
         return Int64(plain ?? 0)
     }

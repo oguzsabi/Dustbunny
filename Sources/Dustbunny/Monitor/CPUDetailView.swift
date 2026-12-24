@@ -76,11 +76,13 @@ struct CPUDetailView: View {
                     StatRow(label: "Load average (1, 5, 15 min)",
                             value: avg.map { String(format: "%.2f", $0) }.joined(separator: "  "))
                 }
-                if let t = sampler.temperatures.cpuAverage {
-                    StatRow(label: "Temperature", value: MonitorFormat.temp(t), dot: MonitorTheme.tempColor(t), note: "average")
-                }
-                if let t = sampler.temperatures.cpuMax {
-                    StatRow(label: "Hottest spot", value: MonitorFormat.temp(t), dot: MonitorTheme.tempColor(t))
+                let temps = sampler.temperatures
+                if let t = temps.cpu {
+                    StatRow(label: "Temperature", value: MonitorFormat.temp(t), dot: MonitorTheme.heatColor(temps.heat),
+                            note: "hottest core")
+                } else if let t = temps.chip {
+                    StatRow(label: "Around the chip", value: MonitorFormat.temp(t), dot: MonitorTheme.heatColor(temps.heat),
+                            note: "the cores can be hotter")
                 }
                 if let cpu = sampler.cpu {
                     StatRow(label: "Cores", value: coresText(cpu))

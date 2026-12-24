@@ -5,7 +5,7 @@ struct MemoryDetailView: View {
 
     var body: some View {
         DetailScaffold(title: "Memory", subtitle: subtitle, symbol: "memorychip.fill", color: Theme.lavender,
-                       token: MonitorWindowID.memory, features: [.processes]) {
+                       token: MonitorWindowID.memory, features: [.processes, .memoryOfAll]) {
             if let m = sampler.memory {
                 pressureCard(m)
                 breakdownCard(m)
@@ -26,7 +26,7 @@ struct MemoryDetailView: View {
 
     private var subtitle: String {
         guard let m = sampler.memory else { return "Looking at your memory" }
-        return "\(MonitorFormat.bytes(m.used)) used of \(MonitorFormat.bytes(m.total))"
+        return "\(MonitorFormat.memory(m.used)) used of \(MonitorFormat.memory(m.total))"
     }
 
     private func pressureCard(_ m: MemorySnapshot) -> some View {
@@ -78,15 +78,15 @@ struct MemoryDetailView: View {
                     .init(id: "compressed", value: Double(m.compressed), color: Theme.teal),
                     .init(id: "cached", value: Double(min(m.cached, m.free)), color: Theme.sky.opacity(0.45)),
                 ], total: Double(m.total))
-                StatRow(label: "App memory", value: MonitorFormat.bytes(m.app), dot: Theme.lavender)
-                StatRow(label: "Wired (kept by macOS)", value: MonitorFormat.bytes(m.wired), dot: Theme.pink)
-                StatRow(label: "Compressed", value: MonitorFormat.bytes(m.compressed), dot: Theme.teal)
-                StatRow(label: "Cached files", value: MonitorFormat.bytes(m.cached), dot: Theme.sky.opacity(0.6),
+                StatRow(label: "App memory", value: MonitorFormat.memory(m.app), dot: Theme.lavender)
+                StatRow(label: "Wired (kept by macOS)", value: MonitorFormat.memory(m.wired), dot: Theme.pink)
+                StatRow(label: "Compressed", value: MonitorFormat.memory(m.compressed), dot: Theme.teal)
+                StatRow(label: "Cached files", value: MonitorFormat.memory(m.cached), dot: Theme.sky.opacity(0.6),
                         note: "freed when needed")
                 Divider().overlay(Theme.cardLine)
-                StatRow(label: "Used", value: MonitorFormat.bytes(m.used))
-                StatRow(label: "Swap used", value: m.swapTotal > 0 ? "\(MonitorFormat.bytes(m.swapUsed)) of \(MonitorFormat.bytes(m.swapTotal))" : "None")
-                StatRow(label: "Installed", value: MonitorFormat.bytes(m.total))
+                StatRow(label: "Used", value: MonitorFormat.memory(m.used), note: "with what macOS sets aside")
+                StatRow(label: "Swap used", value: m.swapTotal > 0 ? "\(MonitorFormat.memory(m.swapUsed)) of \(MonitorFormat.memory(m.swapTotal))" : "None")
+                StatRow(label: "Installed", value: MonitorFormat.memory(m.total))
             }
         }
     }
