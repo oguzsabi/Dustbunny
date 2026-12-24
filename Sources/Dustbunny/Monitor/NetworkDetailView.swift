@@ -22,7 +22,7 @@ struct NetworkDetailView: View {
                 connectionCard(n)
                 if !n.addresses.isEmpty { addressesCard(n.addresses) }
             }
-            Text("Dustbunny only reads your Mac's own counters. It never connects to the internet.")
+            Text("This window only reads your Mac's own counters. It sends nothing.")
                 .font(.rounded(11)).foregroundStyle(Theme.muted)
         }
         .frame(minWidth: 460, minHeight: 480)

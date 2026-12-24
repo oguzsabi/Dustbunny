@@ -458,6 +458,17 @@ enum ProcessReader {
         }
     }
 
+    /// The memory of every process, or, when the others' wasn't read (`others` is nil), of none: a list of this account's
+    /// only would look whole without macOS's own at the top.
+    static func withMemory(_ processes: [ProcessSample], _ others: [Int32: OtherMemoryReader.Entry]?) -> [ProcessSample] {
+        if let others { return addMemory(processes, from: others) }
+        return processes.map { p in
+            var s = p
+            s.memory = nil
+            return s
+        }
+    }
+
     /// Fills in the memory of the processes that have none yet: other accounts', which only `others` knows.
     static func addMemory(_ processes: [ProcessSample], from others: [Int32: OtherMemoryReader.Entry]) -> [ProcessSample] {
         processes.map { p in

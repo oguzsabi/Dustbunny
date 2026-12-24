@@ -380,8 +380,8 @@ final class SamplingEngine: @unchecked Sendable {
         if !features.contains(.networkByApp) { networkUsage.reset() }
         var processes = features.contains(.processes) ? ProcessReader.addDetails(ProcessReader.read(), marks: &energyMarks) : nil
         if features.contains(.networkByApp), let p = processes { processes = ProcessReader.addNetwork(p, from: networkUsage) }
-        if features.contains(.memoryOfAll), let p = processes {
-            processes = ProcessReader.addMemory(p, from: otherMemory.read(maxAge: 10))
+        if let p = processes {
+            processes = ProcessReader.withMemory(p, features.contains(.memoryOfAll) ? otherMemory.read(maxAge: 10) : nil)
         }
         r.processes = processes
         if reads.contains(.memory) { r.memory = MemoryReader.read() }

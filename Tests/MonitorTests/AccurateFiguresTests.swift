@@ -111,6 +111,17 @@ final class AccurateFiguresTests: XCTestCase {
         XCTAssertEqual(out.map(\.memory), [10, nil, 5, nil])
     }
 
+    /// The Memory window took a reading made for another window, and listed the biggest without WindowServer.
+    func testAReadingWithoutMacOSsMemoryListsNone() async {
+        let engine = SamplingEngine()
+        let cpuOnly = await engine.sample(.processes, reads: [], resetBaselines: true).processes ?? []
+        XCTAssertGreaterThan(cpuOnly.count, 20)
+        XCTAssertTrue(cpuOnly.allSatisfy { $0.memory == nil })
+        let whole = await engine.sample([.processes, .memoryOfAll], reads: [], resetBaselines: false).processes ?? []
+        XCTAssertNotNil(whole.first { $0.pid == getpid() }?.memory)
+        XCTAssertNotNil(whole.first { $0.pid == 1 }?.memory)
+    }
+
     /// They were missing from every list: macOS doesn't tell their short names (read only).
     func testMacOSsOwnProcessesAreListed() throws {
         XCTAssertEqual(ProcessReader.processName(1), "launchd")
