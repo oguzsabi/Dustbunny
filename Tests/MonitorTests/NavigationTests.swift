@@ -9,14 +9,14 @@ final class NavigationTests: XCTestCase {
         trail.go(.area(.junk))
         trail.open(.history)
         XCTAssertEqual(trail.screens, [.history])
-        XCTAssertFalse(trail.canGoBack)
+        XCTAssertNil(trail.previous)
     }
 
     func testGoingFromAScreenLeadsBack() {
         var trail = NavTrail()
         trail.go(.area(.junk))
         XCTAssertEqual(trail.screens, [.home, .area(.junk)])
-        XCTAssertTrue(trail.canGoBack)
+        XCTAssertEqual(trail.previous, .home)
         trail.back()
         XCTAssertEqual(trail.screens, [.home])
         trail.back()

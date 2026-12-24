@@ -113,6 +113,9 @@ The README makes promises to users. Code that breaks one is a bug, whatever else
 - `swift test` runs everything (XCTest): `Tests/DustbunnyCoreTests` for the core, `Tests/MonitorTests` for the menu
   bar helper. Run the commands; never assume they pass. Quote failures in full.
 - Tests never touch the real home folder or the real Trash.
+- Anything that changes what the main window shows (a screen, a button that leads somewhere, a list that can empty) is
+  also drawn in a test, in `MainWindowTests`: checking the data behind it missed a crash on Back up to 2.7.2. Before a
+  release, run that suite once more with `CFFIXED_USER_HOME=<empty folder>`, which adds the screens that read the Mac.
 - Agents can't judge how the app looks or feels. A person checks UI by eye; agents can build, run and point out
   layout bugs in screenshots of Dustbunny's own windows.
 

@@ -166,7 +166,8 @@ struct NavTrail: Equatable {
 
     var current: Screen { screens.last ?? .home }
     var root: Screen { screens.first ?? .home }
-    var canGoBack: Bool { screens.count > 1 }
+    /// The screen Back leads to: nil on the first one.
+    var previous: Screen? { screens.dropLast().last }
 
     /// From the sidebar: starts a new trail.
     mutating func open(_ screen: Screen) { screens = [screen] }

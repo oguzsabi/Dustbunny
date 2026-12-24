@@ -165,7 +165,7 @@ struct RootView: View {
                     if !model.hasFullDiskAccess && model.screen.benefitsFromFullDiskAccess && !model.fdaBannerDismissed {
                         FullDiskAccessBanner()
                     }
-                    if model.trail.canGoBack { BackBar() }
+                    BackBar()
                     // minHeight 0: a tall screen scrolls inside its own lists instead of pushing the window content up.
                     detail.frame(minHeight: 0, maxHeight: .infinity, alignment: .top).clipped()
                 }
@@ -298,18 +298,24 @@ struct Sidebar: View {
 
 /// Back at the top left of a screen reached from another one. Past two steps it also shows the way here,
 /// and each earlier step can be clicked.
+///
+/// It decides by itself whether there's anything to show. With that left to the window, going back to the first
+/// screen crashed: SwiftUI drew the bar once more, with no screen before the one on show, before taking it away.
 struct BackBar: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let screens = model.trail.screens
+        if let previous = model.trail.previous { bar(model.trail.screens, previous: previous) }
+    }
+
+    private func bar(_ screens: [Screen], previous: Screen) -> some View {
         HStack(spacing: 8) {
             Button { model.back() } label: {
-                Label(screens.count == 2 ? screens[0].title : "Back", systemImage: "chevron.left")
+                Label(screens.count == 2 ? previous.title : "Back", systemImage: "chevron.left")
             }
             .buttonStyle(SoftButtonStyle())
             .keyboardShortcut("[", modifiers: .command)
-            .help("Back to \(screens[screens.count - 2].title) (⌘[)")
+            .help("Back to \(previous.title) (⌘[)")
 
             if screens.count > 2 {
                 ForEach(Array(screens.enumerated()), id: \.offset) { i, screen in
