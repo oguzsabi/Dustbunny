@@ -22,6 +22,8 @@ struct SettingsView: View {
         case general = "General", cleaning = "Cleaning", permissions = "Permissions"
     }
 
+    private static let width: CGFloat = 560
+
     init(page: Page = .general) { _page = State(initialValue: page) }
 
     var body: some View {
@@ -44,7 +46,10 @@ struct SettingsView: View {
                         permissions
                     }
                 }
-                .padding([.horizontal, .bottom], 24).padding(.top, 4)
+                // As wide on every page: a scroll bar that takes room comes and goes with a page's length.
+                .frame(width: Self.width - 48)
+                .padding([.leading, .bottom], 24).padding(.top, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .id(page) // each page starts at its top
         }
@@ -59,7 +64,7 @@ struct SettingsView: View {
         } message: {
             Text("The last day's readings are removed and can't be put back. Recording goes on if it's turned on.")
         }
-        .frame(width: 560, height: 640)
+        .frame(width: Self.width, height: 640)
     }
 
     private var header: some View {
@@ -375,12 +380,12 @@ struct BusyButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        Button { if !busy { action() } } label: {
             Text(title).opacity(busy ? 0 : 1)
                 .overlay { if busy { ProgressView().controlSize(.small) } }
         }
         .buttonStyle(SoftButtonStyle(tint: tint))
-        .disabled(busy)
+        .allowsHitTesting(!busy) // not disabled, which would fade the spinner
         .accessibilityLabel(busy ? "\(title), working" : title)
     }
 }
