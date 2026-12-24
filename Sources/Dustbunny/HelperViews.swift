@@ -9,11 +9,12 @@ struct HelperSettingsRows: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             SystemSwitch(title: "Remove protected items without a password",
-                         note: "After an administrator allows it once, a small helper moves apps and files macOS protects to your Trash, puts them back from History, and runs Maintenance's tasks, without asking for your password each time. It runs as macOS's system account, does only those things, checks every request itself, and never deletes anything. Only administrators of this Mac can use it. With it off, Dustbunny asks for your password as before.",
-                         isOn: HelperSettingsRows.looksOn(helper.state)) { on in
+                         note: "A helper with system rights does it, once an administrator allows it.",
+                         more: "After an administrator allows it once, a small helper moves apps and files macOS protects to your Trash, puts them back from History, and runs Maintenance's tasks, without asking for your password each time. It runs as macOS's system account, does only those things, checks every request itself, and never deletes anything. Only administrators of this Mac can use it. With it off, Dustbunny asks for your password as before.",
+                         isOn: HelperSettingsRows.looksOn(helper.state),
+                         usable: !helper.busy && !HelperSettingsRows.isUnavailable(helper.state) && helper.state != .stoppedByMacOS) { on in
                 if on { await helper.turnOn() } else { await helper.turnOff() }
             }
-            .disabled(helper.busy || HelperSettingsRows.isUnavailable(helper.state) || helper.state == .stoppedByMacOS)
             status
             if let problem = helper.problem { Text(problem).font(.rounded(12.5)).foregroundStyle(Theme.muted) }
         }
@@ -54,10 +55,9 @@ struct HelperSettingsRows: View {
                 Button("Show me") { helper.openLoginItems() }.buttonStyle(SoftButtonStyle(tint: Theme.mint))
             }
             if helper.reinstallAdvised { reinstallAdvice }
-        case .checking:
-            SettingsRow("Checking…", muted: true) { ProgressView().controlSize(.small) }
-        case .on:
-            SettingsRow("On. An administrator allowed it.", muted: true) { EmptyView() }
+        case .checking, .on:
+            // The switch says it; a line that comes and goes would move the rest.
+            EmptyView()
         case .stoppedByMacOS:
             VStack(alignment: .leading, spacing: 8) {
                 Text("macOS turned Dustbunny's helper off, most likely because its program was changed after it was allowed. That can mean something tampered with Dustbunny. Until it's set up again, Dustbunny asks for your password as before.")

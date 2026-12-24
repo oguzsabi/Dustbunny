@@ -82,7 +82,7 @@ The first prints the version installed, the second the latest release (`v` plus 
 
 ## Update
 
-The person can update from the app in one click: "Update to …" in the sidebar, the menu bar window or Settings → Updates, then **Install and restart**. That's the easiest way; let them press it. From the command line: if it came from Homebrew, run `brew upgrade --cask dustbunny`. Otherwise:
+The person can update from the app in one click: "Update to …" in the sidebar, the menu bar window or Settings → General, then **Install and restart**. That's the easiest way; let them press it. From the command line: if it came from Homebrew, run `brew upgrade --cask dustbunny`. Otherwise:
 
 1. Download and check the new DMG as in [Install](#install).
 2. Quit the app if it is running:

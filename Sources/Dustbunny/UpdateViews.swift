@@ -124,45 +124,58 @@ struct UpdateSheet: View {
     }
 }
 
-/// Updates in Settings: the version, the daily check switch, Check now and Install.
+/// Updates in Settings: the daily check switch, how the last look went, Check now and Install.
 struct UpdatesSettingsCard: View {
     private let updates = UpdateModel.shared
 
     var body: some View {
         SettingsCard(symbol: "arrow.down.circle.fill", color: Theme.sky, title: "Updates",
-                     note: "Dustbunny asks GitHub, where it's published, for the latest version: only that question, with nothing about you or your Mac. New versions are checked to be signed by Dustbunny's developer before they're installed.") {
-            Toggle("Check for new versions once a day", isOn: Binding(
+                     more: "Dustbunny asks GitHub, where it's published, for the latest version: only that question, with nothing about you or your Mac. New versions are checked to be signed by Dustbunny's developer before they're installed.") {
+            Toggle("Check once a day", isOn: Binding(
                 get: { updates.consent == .automatic },
                 set: { updates.answer(automatic: $0) }))
-            SettingsRow(status, muted: true) {
-                switch updates.state {
-                case .checking, .installing:
-                    ProgressView().controlSize(.small)
-                case .available(let offer):
-                    Button("Install \(offer.version.description) and restart") { Task { await updates.install() } }
-                        .buttonStyle(BubbleButtonStyle())
-                default:
-                    Button("Check now") { Task { await updates.check() } }.buttonStyle(SoftButtonStyle(tint: Theme.sky))
-                }
+            UpdateRow(state: updates.state, lastCheck: updates.lastCheck) {
+                Task { await updates.check() }
+            } install: {
+                Task { await updates.install() }
             }
         }
         .task { await updates.checkOnOpen() }
     }
+}
 
-    private var status: String {
-        switch updates.state {
+/// How the last look went, and the button for what comes next. It stays as tall while Dustbunny looks, finds something
+/// or fails, and the button turns into a spinner of its own size: the window under it used to jump.
+struct UpdateRow: View {
+    let state: UpdateModel.State
+    let lastCheck: Date?
+    let check: () -> Void
+    let install: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(Self.status(state, lastCheck: lastCheck)).font(.rounded(13)).foregroundStyle(Theme.muted)
+                .lineLimit(2).minimumScaleFactor(0.85).help(Self.status(state, lastCheck: lastCheck))
+            Spacer(minLength: 0)
+            switch state {
+            case .available, .installing:
+                BusyButton(title: "Install and restart", busy: state == .installing, tint: Theme.pink, action: install)
+            default:
+                BusyButton(title: "Check now", busy: state == .checking, tint: Theme.sky, action: check)
+            }
+        }
+        .frame(height: 34) // two lines of text
+    }
+
+    static func status(_ state: UpdateModel.State, lastCheck: Date?) -> String {
+        let ago = lastCheck.map { $0.formatted(.relative(presentation: .named)) }
+        switch state {
         case .checking: return "Looking…"
         case .installing: return "Installing…"
-        case .upToDate:
-            let when = updates.lastCheck.map { ", checked \($0.formatted(.relative(presentation: .named)))" } ?? ""
-            return "You have the latest version, \(Bundle.main.shortVersion)\(when)."
+        case .upToDate: return "Up to date" + (ago.map { ", checked \($0)" } ?? "") + "."
         case .available(let offer): return "Version \(offer.version) is ready."
         case .failed(let why): return why
-        case .idle:
-            if let last = updates.lastCheck {
-                return "Version \(Bundle.main.shortVersion), last checked \(last.formatted(.relative(presentation: .named)))."
-            }
-            return "Version \(Bundle.main.shortVersion)."
+        case .idle: return ago.map { "Last checked \($0)." } ?? "Not checked yet."
         }
     }
 }

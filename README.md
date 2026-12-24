@@ -118,7 +118,7 @@ Screenshots show a demo home folder, not a real one.
 
 When a new version is out, "Update to …" shows in the sidebar, the menu bar window and Settings. **Install and restart** downloads it from this repository's GitHub release, checks that it is signed by the same developer as the copy you're running (and is the version GitHub listed), puts it in place of the old one and opens it again. Settings and History stay.
 
-- Dustbunny asks once, on the home screen, whether to check once a day. Change it in Settings → Updates, where **Check now** always works.
+- Dustbunny asks once, on the home screen, whether to check once a day. Change it in Settings → General, where **Check now** always works.
 - It can't replace itself when it runs from the disk image or a folder you can't write to; it says so, and **Download it myself** opens the release page.
 - A copy you built yourself isn't signed by the developer, so it can't check a download and won't update itself.
 - To install it, Dustbunny opens the disk image with macOS's `hdiutil` (fixed arguments, read-only, hidden from Finder) and detaches it again.

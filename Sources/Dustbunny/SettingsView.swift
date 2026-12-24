@@ -2,7 +2,8 @@ import SwiftUI
 import AppKit
 import DustbunnyCore
 
-/// Settings (⌘,), drawn like the rest of the app: the pastel backdrop and a card per topic.
+/// Settings (⌘,), drawn like the rest of the app: the pastel backdrop and a card per topic, on three pages. A setting has
+/// at most one short line under it; the rest is behind its ⓘ.
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage("showMenuBarMonitor") private var showMenuBarMonitor = true
@@ -14,27 +15,42 @@ struct SettingsView: View {
     @State private var confirmClearUsage = false
     @State private var openHidden: Set<String> = []
     @State private var leavesOut = false
+    @State private var page: Page
     private let access = SystemAccess.shared
 
+    enum Page: String, CaseIterable {
+        case general = "General", cleaning = "Cleaning", permissions = "Permissions"
+    }
+
+    init(page: Page = .general) { _page = State(initialValue: page) }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                header
-                UpdatesSettingsCard()
-                permissions
-                menuBar
-                deletedApps
-                FinderServiceCard()
-                storageAlerts
-                scheduledScan
-                usageHistory
-                projects
-                hiddenItems
+        VStack(spacing: 0) {
+            header
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    switch page {
+                    case .general:
+                        UpdatesSettingsCard()
+                        menuBar
+                        usageHistory
+                    case .cleaning:
+                        scheduledScan
+                        alerts
+                        projects
+                        FinderServiceCard()
+                        hiddenItems
+                    case .permissions:
+                        permissions
+                    }
+                }
+                .padding([.horizontal, .bottom], 24).padding(.top, 4)
             }
-            .padding(24)
+            .id(page) // each page starts at its top
         }
         .background(Backdrop())
         .toggleStyle(SettingsToggleStyle())
+        .task { access.follow() }
         .onChange(of: showInDock) { AppPresence.update() }
         .onChange(of: showMenuBarMonitor) { AppPresence.update() }
         .confirmationDialog("Clear the usage history?", isPresented: $confirmClearUsage) {
@@ -47,29 +63,34 @@ struct SettingsView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 14) {
-            DustBunny(mood: .calm, size: 54, animated: false)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Settings").font(.rounded(24, .bold)).foregroundStyle(Theme.ink)
-                Text("Dustbunny \(Bundle.main.shortVersion)").font(.rounded(13)).foregroundStyle(Theme.muted)
+        HStack(spacing: 12) {
+            DustBunny(mood: .calm, size: 44, animated: false)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Settings").font(.rounded(20, .bold)).foregroundStyle(Theme.ink)
+                Text("Dustbunny \(Bundle.main.shortVersion)").font(.rounded(12)).foregroundStyle(Theme.muted)
             }
             Spacer()
+            Picker("Page", selection: $page) {
+                ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden().fixedSize()
         }
-        .padding(.bottom, 4)
+        .padding(.horizontal, 24).padding(.top, 18).padding(.bottom, 14)
     }
 
     /// Every switch macOS keeps for Dustbunny, in one place and always as macOS has it now.
     private var permissions: some View {
         SettingsCard(symbol: "hand.raised.fill", color: Theme.mint, title: "Permissions",
-                     note: "macOS keeps these switches too, in System Settings. They follow it while this window is open. Where macOS wants you to change one there yourself, Dustbunny opens the right page and shows you what to do.") {
+                     more: "macOS keeps these switches too, in System Settings. They follow it while this window is open. Where macOS wants you to change one there yourself, Dustbunny opens the right page and shows you what to do.") {
             SystemSwitch(title: "Full Disk Access",
-                         note: "Lets Dustbunny measure and clean places macOS guards: Mail attachments, browser data, other apps' containers. It works without it.",
+                         note: "Also cleans Mail attachments and browser data. Optional.",
+                         more: "Lets Dustbunny measure and clean places macOS guards: Mail attachments, browser data, other apps' containers and the Trash. Dustbunny works without it and leaves those out.",
                          isOn: access.isOn(.fullDiskAccess)) { await access.press(.fullDiskAccess, on: $0) }
             ReopenRow()
             Divider()
             HelperSettingsRows()
             Divider()
-            SystemSwitch(title: "Open at login", note: "At login only the menu bar helper starts; click it to open Dustbunny.",
+            SystemSwitch(title: "Open at login", note: "Starts only the menu bar icon.",
                          isOn: access.isOn(.login)) { await access.press(.login, on: $0) }
             if access.now.login == .waitingForApproval {
                 SettingsRow("Not allowed in Login Items.", muted: true) {
@@ -78,7 +99,8 @@ struct SettingsView: View {
             }
             if let problem = access.loginProblem { Text(problem).font(.rounded(12.5)).foregroundStyle(Theme.muted) }
             Divider()
-            SystemSwitch(title: "Notifications", note: "Only to tell you a deleted app left files behind, the Trash is big, the disk is nearly full or a scheduled scan found something, when the menu bar icon is hidden.",
+            SystemSwitch(title: "Notifications", note: "Used only while the menu bar icon is hidden.",
+                         more: "Dustbunny sends one when a deleted app left files behind, the Trash is big, the disk is nearly full or a scheduled scan found something. With the menu bar icon showing, a note under it says so instead.",
                          isOn: access.isOn(.notifications)) { await access.press(.notifications, on: $0) }
             if access.askingNotifications && !access.isOn(.notifications) {
                 Text("macOS is asking in the top right corner of your screen. Choose Allow there.")
@@ -87,40 +109,34 @@ struct SettingsView: View {
             }
             Divider()
             SystemSwitch(title: "Ask Finder to move things",
-                         note: "To empty the Trash, and to move items macOS protects while the helper is off. Finder asks for your password itself.",
+                         note: "Empties the Trash and moves protected items.",
+                         more: "Finder moves items macOS protects only while the helper above is off, and asks for your password itself.",
                          isOn: access.isOn(.finder)) { await access.press(.finder, on: $0) }
         }
-        .task { access.follow() }
     }
 
     private var menuBar: some View {
         SettingsCard(symbol: "menubar.rectangle", color: Theme.lavender, title: "Menu bar and Dock",
-                     note: "A quick look at storage, memory, CPU, battery and network. It measures while you have it open. Figures in the menu bar are read every few seconds (free space once a minute, battery every 30 seconds), and nothing at all when none is shown. Without “Show in the Dock”, the Dock icon shows only while a Dustbunny window is open\(showMenuBarMonitor ? "" : ", and always while the menu bar helper is off, so you can still reach the app").") {
+                     more: "A quick look at storage, memory, CPU, battery and network. It measures while you have it open. Figures in the menu bar are read every few seconds (free space once a minute, battery every 30 seconds), and nothing at all when none is shown. Without “Show in the Dock”, the Dock icon shows only while a Dustbunny window is open\(showMenuBarMonitor ? "" : ", and always while the menu bar helper is off, so you can still reach the app").") {
             Toggle("Show Dustbunny in the menu bar", isOn: $showMenuBarMonitor)
-            VStack(alignment: .leading, spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 MenuBarChoices(hasBattery: MonitorSampler.shared.hasBattery)
             }
-            .padding(.leading, 14)
+            .toggleStyle(ChipToggleStyle())
             .disabled(!showMenuBarMonitor)
             Toggle("Show in the Dock", isOn: $showInDock)
         }
     }
 
-    private var deletedApps: some View {
-        SettingsCard(symbol: "puzzlepiece.fill", color: Theme.peach, title: "When you delete an app",
-                     note: "Dustbunny notices an app leaving the Applications folder, however you delete it, while it runs in the menu bar or with a window open, and at its next start otherwise. It then offers to look at what the app left in your Library: a note under the menu bar icon, or a macOS notification when the icon is hidden. Nothing moves until you pick and confirm. With this off there's no note, and the files are still listed in Leftovers.") {
-            Toggle("Offer to clean up what deleted apps leave behind", isOn: $offerLeftovers)
-        }
-    }
-
-    private var storageAlerts: some View {
-        SettingsCard(symbol: "externaldrive.fill.badge.exclamationmark", color: Theme.pink, title: "When space runs low",
-                     note: "Looked at once an hour while Dustbunny runs, and told once: a note under the menu bar icon, or a notification when the icon is hidden and notifications are allowed. Nothing is emptied or cleaned by itself.") {
-            Toggle("Tell me when the Trash holds over \(Bytes.format(StorageAlerts.trashLimit))", isOn: $alertTrash)
+    private var alerts: some View {
+        SettingsCard(symbol: "bell.fill", color: Theme.peach, title: "Tell me when",
+                     more: "A note under the menu bar icon, or a notification when the icon is hidden and notifications are allowed. Nothing is cleaned or emptied until you confirm.\n\nDeleted apps: Dustbunny notices an app leaving the Applications folder, however you delete it, while it runs or at its next start, and offers to look at what the app left in your Library. With this off, those files are still listed in Leftovers.\n\nThe Trash and free space are looked at once an hour while Dustbunny runs, and told once.") {
+            Toggle("A deleted app leaves files behind", isOn: $offerLeftovers)
+            Toggle("The Trash holds over \(Bytes.format(StorageAlerts.trashLimit))", isOn: $alertTrash)
             if !model.hasFullDiskAccess {
-                Text("Needs Full Disk Access: macOS doesn't show the Trash without it.").font(.rounded(11.5)).foregroundStyle(Theme.muted)
+                Text("Needs Full Disk Access, in Permissions.").font(.rounded(11.5)).foregroundStyle(Theme.muted)
             }
-            Toggle("Tell me when less than \(Bytes.format(StorageAlerts.spaceLimit(total: model.disk?.total ?? .max))) is free", isOn: $alertSpace)
+            Toggle("Less than \(Bytes.format(StorageAlerts.spaceLimit(total: model.disk?.total ?? .max))) is free", isOn: $alertSpace)
         }
     }
 
@@ -135,7 +151,7 @@ struct SettingsView: View {
 
     private var usageHistory: some View {
         SettingsCard(symbol: "chart.xyaxis.line", color: Theme.mint, title: "Usage history",
-                     note: "One quiet reading a minute, also while no window is open, so Memory, Processor, Battery and Network can show the last 24 hours and the apps that used the most. Kept in Library/Application Support/Dustbunny/Usage History; scans list it, so you can clean it up like anything else.") {
+                     more: "One quiet reading a minute, also while no window is open, so Memory, Processor, Battery and Network can show the last 24 hours and the apps that used the most. Kept in Library/Application Support/Dustbunny/Usage History; scans list it, so you can clean it up like anything else.") {
             Toggle("Keep a day of usage history", isOn: $recordsUsage)
                 .disabled(!showMenuBarMonitor)
             SettingsRow("Saved on this Mac only", muted: true) {
@@ -145,8 +161,8 @@ struct SettingsView: View {
     }
 
     private var projects: some View {
-        SettingsCard(symbol: "folder.fill", color: Theme.sky, title: "Where your projects live",
-                     note: "Dustbunny looks here for node_modules and build folders in projects you haven't touched in 30 days.") {
+        SettingsCard(symbol: "folder.fill", color: Theme.sky, title: "Project folders",
+                     note: "Searched for build folders and node_modules you haven't used in 30 days.") {
             if model.projectRoots.isEmpty {
                 Text("No folders yet.").font(.rounded(13)).foregroundStyle(Theme.muted)
             }
@@ -168,10 +184,13 @@ struct SettingsView: View {
     }
 
     private var hiddenItems: some View {
-        SettingsCard(symbol: "eye.slash.fill", color: Theme.butter, title: "Hidden items", note: nil) {
-            SettingsRow("\(model.ignored.count) item\(model.ignored.count == 1 ? "" : "s") hidden with “Never show this again”") {
-                Button("Show all again") { model.ignored = [] }.buttonStyle(SoftButtonStyle())
-                    .disabled(model.ignored.isEmpty)
+        SettingsCard(symbol: "eye.slash.fill", color: Theme.butter, title: "Hidden items") {
+            if model.ignored.isEmpty {
+                Text("Nothing is hidden.").foregroundStyle(Theme.muted)
+            } else {
+                SettingsRow("\(model.ignored.count) item\(model.ignored.count == 1 ? "" : "s") hidden with “Never show this again”") {
+                    Button("Show all again") { model.ignored = [] }.buttonStyle(SoftButtonStyle())
+                }
             }
             ForEach(model.hiddenGroups) { group in
                 Divider()
@@ -207,10 +226,8 @@ struct SettingsView: View {
 struct FinderServiceCard: View {
     var body: some View {
         SettingsCard(symbol: "contextualmenu.and.cursorarrow", color: Theme.lavender, title: "Uninstall from Finder",
-                     note: "Dustbunny opens with the app picked, and nothing moves until you confirm. It works for the apps the Uninstaller lists.") {
-            Text("Right-click an app in Finder and choose “Uninstall with Dustbunny”. If you don't see it, look under Services in the same menu.")
-                .foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
-            SettingsRow("To turn it off: Keyboard Shortcuts, then Services.", muted: true) {
+                     more: "If you don't see the item, look under Services in the same menu. Dustbunny opens with the app picked, and nothing moves until you confirm. It works for the apps the Uninstaller lists.\n\nTo turn it off, open Keyboard settings, then Keyboard Shortcuts, then Services.") {
+            SettingsRow("Right-click an app, then “Uninstall with Dustbunny”.") {
                 Button("Keyboard settings") {
                     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
                 }
@@ -240,7 +257,8 @@ struct ScheduledScanCard: View {
 
     var body: some View {
         SettingsCard(symbol: "calendar", color: Theme.sky, title: "Scheduled scan",
-                     note: "The same scan as the Scan button, while Dustbunny runs. A note tells you when \(Bytes.format(ScheduledScan.worthwhile)) or more is safe to clean. It waits in Low Power Mode and never cleans by itself.") {
+                     note: "Tells you when \(Bytes.format(ScheduledScan.worthwhile)) or more is safe to clean. Never cleans by itself.",
+                     more: "The same scan as the Scan button, while Dustbunny runs. It waits in Low Power Mode, and one missed while Dustbunny was closed is made up later.") {
             Picker("Scheduled scan", selection: $every) {
                 ForEach(ScheduledScan.Every.allCases, id: \.self) { Text($0.title).tag($0) }
             }
@@ -249,12 +267,12 @@ struct ScheduledScanCard: View {
                 Text(ScheduledScan.lastScanText(last, canTell: canTell)).foregroundStyle(Theme.ink)
                 if !canTell {
                     // Without this one nothing runs at all, so it stands out from the hints below.
-                    Text("It won't scan now, as it couldn't tell you: the menu bar icon is hidden and notifications are off. Turn on Notifications, above, or bring the icon back.")
+                    Text("It won't scan now: the menu bar icon is hidden and notifications are off, so it couldn't tell you. Turn one of them on.")
                         .font(.rounded(12.5, .bold)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
                 }
-                if !opensAtLogin { hint("Dustbunny has to be running. Open at login, above, takes care of that.") }
+                if !opensAtLogin { hint("Dustbunny has to be running. Open at login, in Permissions, takes care of that.") }
                 if leavesOut {
-                    hint("Without Full Disk Access it leaves out project and tool folders kept in Documents, Desktop, Downloads, a cloud folder or another drive.")
+                    hint("Without Full Disk Access it skips folders in Documents, Desktop, Downloads, the cloud and other drives.")
                 }
             }
         }
@@ -274,12 +292,13 @@ struct ScheduledScanCard: View {
     }
 }
 
-/// One topic in Settings: an icon and title, its controls, and a line on what they do.
+/// One topic in Settings: an icon and title, its controls, and a short line on what they do. `more` is behind an ⓘ.
 struct SettingsCard<Content: View>: View {
     let symbol: String
     let color: Color
     let title: String
-    let note: String?
+    var note: String?
+    var more: String?
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -288,6 +307,7 @@ struct SettingsCard<Content: View>: View {
                 HStack(spacing: 10) {
                     IconBlob(symbol: symbol, color: color, size: 28)
                     Text(title).font(.rounded(15, .bold)).foregroundStyle(Theme.ink)
+                    if let more { MoreButton(title: title, text: more) }
                 }
                 VStack(alignment: .leading, spacing: 10) { content }
                     .font(.rounded(13))
@@ -301,20 +321,67 @@ struct SettingsCard<Content: View>: View {
     }
 }
 
+/// The ⓘ next to a setting: the whole explanation, only for who wants it.
+struct MoreButton: View {
+    let title: String
+    let text: String
+    @State private var open = false
+
+    var body: some View {
+        Button { open.toggle() } label: {
+            Image(systemName: "info.circle").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
+                .contentShape(Rectangle().inset(by: -5))
+        }
+        .buttonStyle(.plain)
+        .help("More about this").accessibilityLabel("More about \(title)")
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            Text(text).font(.rounded(12.5)).foregroundStyle(Theme.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: 290, alignment: .leading)
+                .padding(16)
+        }
+    }
+}
+
 /// A switch macOS also has a say in: it shows what's so now, and a press only asks for a change.
 struct SystemSwitch: View {
     let title: String
     let note: String
+    var more: String?
     let isOn: Bool
+    /// Only the switch: its ⓘ still says what it's for.
+    var usable = true
     let press: (Bool) async -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Toggle(title, isOn: Binding(get: { isOn }, set: { on in Task { await press(on) } }))
-            Text(note).font(.rounded(11.5)).foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.trailing, 60)
+                .disabled(!usable)
+            HStack(spacing: 6) {
+                Text(note).font(.rounded(11.5)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let more { MoreButton(title: title, text: more) }
+            }
+            .padding(.trailing, 60)
         }
+    }
+}
+
+/// A button that turns into a spinner without changing size, so nothing around it moves.
+struct BusyButton: View {
+    let title: String
+    let busy: Bool
+    var tint = Theme.lavender
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).opacity(busy ? 0 : 1)
+                .overlay { if busy { ProgressView().controlSize(.small) } }
+        }
+        .buttonStyle(SoftButtonStyle(tint: tint))
+        .disabled(busy)
+        .accessibilityLabel(busy ? "\(title), working" : title)
     }
 }
 
@@ -370,6 +437,32 @@ struct SettingsToggleStyle: ToggleStyle {
                 .contentShape(Capsule())
                 .opacity(enabled ? 1 : 0.45)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: configuration.isOn)
+        }
+    }
+}
+
+/// Small choices next to each other: a filled chip is on.
+struct ChipToggleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View { Chip(configuration: configuration) }
+
+    private struct Chip: View {
+        let configuration: Configuration
+        @Environment(\.isEnabled) private var enabled
+        var body: some View {
+            let on = configuration.isOn
+            Button { configuration.isOn.toggle() } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: on ? "checkmark" : "plus").font(.system(size: 9, weight: .bold))
+                    configuration.label.font(.rounded(12, .semibold)).lineLimit(1)
+                }
+                .foregroundStyle(on ? Theme.lavender : Theme.muted)
+                .frame(maxWidth: .infinity).padding(.vertical, 7)
+                .background(on ? Theme.lavender.opacity(0.18) : Theme.wash.opacity(0.7), in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .opacity(enabled ? 1 : 0.45)
+            .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
         }
     }
 }
