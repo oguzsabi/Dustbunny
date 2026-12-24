@@ -1,10 +1,10 @@
 # Phase 29: "Uninstall with Dustbunny" in Finder
 
 ## Resume here
-- Stage: built and reviewed, not released. The last step, `/deep-test` round 2 on the review's fixes, is done (2026-12-23), not committed
-- Next: commit. Then build and install, for the maintainer's checks: M0 and M1 first; if M1 fails, see "If the check fails". M0 to M9 are all open
+- Stage: built, tested, reviewed and released in v2.7.0 (2026-12-24)
+- Next: the maintainer's checks still open, M0 and M2 to M9. Of M1, done on macOS 27: the item shows for an app in Applications, and choosing it opens the Uninstaller with the app on top and ticked. Open: an app in Downloads
 - Open questions: none
-- Working tree: v2 at c19947f (everything up to `/deep-review`) plus round 2's fixes and tests, uncommitted. The build of 3c084e1 is installed
+- Working tree: clean at v2.7.0
 
 ## Flow
 | Step | Status | Round | Outcome |

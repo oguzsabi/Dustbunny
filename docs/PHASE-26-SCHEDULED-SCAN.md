@@ -1,10 +1,10 @@
 # Phase 26: scheduled scan
 
 ## Resume here
-- Stage: built, tested and reviewed (2026-12-23), not released. `/deep-test` round 2 on the review's fixes is done: 1 small bug fixed, all tests pass
-- Next: commit round 2 (`/deep-ship`). A push or a release needs the maintainer's yes
+- Stage: built, tested, reviewed (2026-12-23) and released in v2.7.0 (2026-12-24)
+- Next: the maintainer checks below
 - Open questions: none (every choice took the recommended option, see Decisions)
-- Working tree: v2 at 93d5908; round 2's edits (`Rules.swift`, two test files, this document, ROADMAP) are uncommitted
+- Working tree: clean at v2.7.0
 - Maintainer checks still open, each described where it's linked:
   - The note comes by itself about 5 minutes after start, Show me opens Home with a new scan, and Settings then says "Last scan: now" (Tests in the plan, round 1)
   - The same as a notification, with the icon hidden, also clicked after quitting Dustbunny (plan)
